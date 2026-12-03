@@ -3,9 +3,9 @@
 
 """Shared presentation for desktop-managed shortcuts and manual toggle setup.
 
-The Settings window and the onboarding page both show this: the `--toggle` command to
-bind by hand, per-desktop steps and settings launchers, and `portal_presentation` for
-the Flatpak's GlobalShortcuts session.
+The Settings window and the onboarding page both show this: the lines that bind the
+`--toggle` command by hand, per-desktop steps and settings launchers, and
+`portal_presentation` for the Flatpak's GlobalShortcuts session.
 """
 
 from __future__ import annotations
@@ -85,35 +85,72 @@ def open_keyboard_settings() -> bool:
         return False
 
 
-def setup_steps() -> str:
-    """Return short instructions for binding the toggle command on this desktop.
+@dataclass(frozen=True)
+class ConfigLine:
+    """A line to copy into a shortcut setup, and where it goes."""
 
-    A config snippet for tiling WMs, a custom-shortcut walkthrough where a settings GUI
-    exists, else a generic line. The view shows the copyable command itself.
+    text: str
+    place: str
+
+
+def toggle_lines() -> tuple[ConfigLine, ...]:
+    """Return the lines that bind the toggle command on this desktop.
+
+    Config lines on Hyprland and Sway, which keep their keys in a config file, else
+    the bare command for a custom shortcut.
     """
     names = environment.desktop_names()
     cmd = toggle_command_str()
-    # Super+Shift+D is free in the stock configs and is not the native default, so a
-    # desktop binding and a native listener never both toggle on one press.
     if "hyprland" in names:
-        return (
-            "Add to your Hyprland config and reload. In hyprland.lua:\n"
-            f'    hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("{cmd}"))\n'
-            f"In hyprland.conf:\n    bind = SUPER SHIFT, D, exec, {cmd}"
-        )
+        return _hyprland_lines(f'hl.dsp.exec_cmd("{cmd}")', f"exec, {cmd}")
     if "sway" in names:
         return (
-            "Add to your Sway config and reload:\n"
-            f"    bindsym --no-repeat Mod4+Shift+d exec {cmd}"
+            ConfigLine(f"bindsym --no-repeat Mod4+Shift+d exec {cmd}", "Sway config"),
         )
+    return (ConfigLine(cmd, "Bind this command to a key"),)
+
+
+def portal_lines() -> tuple[ConfigLine, ...]:
+    """Return the config lines that give the portal shortcut a key, where it needs any.
+
+    Only Hyprland's portal leaves the key to its config file.
+    """
+    if "hyprland" not in environment.desktop_names():
+        return ()
+    name = f"{APP_ID}:{SHORTCUT_ID}"
+    return _hyprland_lines(f'hl.dsp.global("{name}")', f"global, {name}")
+
+
+def _hyprland_lines(lua_action: str, conf_action: str) -> tuple[ConfigLine, ...]:
+    # Super+Shift+D is free in the stock configs and is not the native default, so a
+    # desktop binding and a native listener never both toggle on one press.
+    return (
+        ConfigLine(f'hl.bind("SUPER + SHIFT + D", {lua_action})', "hyprland.lua"),
+        ConfigLine(f"bind = SUPER SHIFT, D, {conf_action}", "hyprland.conf"),
+    )
+
+
+def setup_steps() -> str:
+    """Return short instructions for binding `toggle_lines()` on this desktop."""
+    names = environment.desktop_names()
+    # The command can't tell a held key from a tap, which is why Settings offers no
+    # input mode here.
+    lead = (
+        "This command starts and stops dictation, so Hold while you talk isn't "
+        "available with it. "
+    )
+    if "hyprland" in names:
+        return lead + "Add one of these lines to your Hyprland config and reload."
+    if "sway" in names:
+        return lead + "Add this line to your Sway config and reload."
     if keyboard_settings_argv():
-        return (
-            "Open keyboard settings, add a custom shortcut, paste the command shown, "
+        return lead + (
+            "Open keyboard settings, add a custom shortcut, paste the command, "
             "and press the key you want to use."
         )
-    return (
+    return lead + (
         "In your desktop's keyboard-shortcut settings, add a custom shortcut that runs "
-        "the command shown and assign it a key."
+        "the command and assign it a key."
     )
 
 
@@ -121,12 +158,7 @@ def _in_key_settings(lead: str) -> str:
     """Return `lead` and where this desktop sets the portal shortcut's key."""
     names = environment.desktop_names()
     if "hyprland" in names:
-        name = f"{APP_ID}:{SHORTCUT_ID}"
-        return (
-            f"{lead} in your Hyprland config, then reload. In hyprland.lua:\n"
-            f'    hl.bind("SUPER + SHIFT + D", hl.dsp.global("{name}"))\n'
-            f"In hyprland.conf:\n    bind = SUPER SHIFT, D, global, {name}"
-        )
+        return f"{lead} with one of these lines in your Hyprland config, then reload."
     if "gnome" in names:
         # GNOME lists portal shortcuts under the app, not in its keyboard settings.
         return f"{lead} in Settings → Apps → Quoth → Global Shortcuts."
@@ -138,8 +170,9 @@ class PortalPresentation:
     """What a setup view shows for the GlobalShortcuts session's current state.
 
     `action` labels the button that calls `PortalShortcuts.configure`, None for no
-    button, and `can_configure` says whether it is enabled. `manual` shows the toggle
-    command to bind by hand; `ready` means a key is bound.
+    button, and `can_configure` says whether it is enabled. `manual` shows
+    `toggle_lines()` to bind by hand, `in_config` shows `portal_lines()`, and `ready`
+    means a key is bound.
     """
 
     title: str
@@ -147,6 +180,7 @@ class PortalPresentation:
     action: str | None = None
     can_configure: bool = False
     manual: bool = False
+    in_config: bool = False
     ready: bool = False
 
 
@@ -160,6 +194,7 @@ def portal_presentation(owner) -> PortalPresentation:
             else _in_key_settings("Change this shortcut"),
             action="Change shortcut" if owner.version >= 2 else None,
             can_configure=owner.version >= 2,
+            in_config=owner.version < 2,
             ready=True,
         )
     if owner.status == "needs-key":
@@ -171,13 +206,10 @@ def portal_presentation(owner) -> PortalPresentation:
             else _in_key_settings("Assign it a key"),
             action="Choose a key" if owner.version >= 2 else None,
             can_configure=owner.version >= 2,
+            in_config=True,
         )
     if owner.status == "unavailable":
-        return PortalPresentation(
-            "Bind a dictation key",
-            "Tap your shortcut to start and stop dictation. " + setup_steps(),
-            manual=True,
-        )
+        return PortalPresentation("Bind a dictation key", setup_steps(), manual=True)
     title, description, action = {
         "checking": (
             "Checking shortcut support",

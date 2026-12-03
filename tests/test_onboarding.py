@@ -490,8 +490,8 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch)
     status.announce = Mock()
     medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
-    assistant._copy_command("quoth --toggle")
-    copied = "Copied. Now bind it in your keyboard settings."
+    assistant._copy("quoth --toggle")
+    copied = "Copied. Follow the steps above to bind it."
     assert status.get_label() == copied
     status.announce.assert_called_once_with(copied, medium)
 
@@ -515,7 +515,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     shortcut = assistant._nav.get_visible_page()
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
-    assert not assistant._portal_manual_command.get_visible()
+    assert not any(row.get_visible() for row in assistant._portal_manual_lines)
     assert not hasattr(assistant, "_keycap")
     assert portal.configure_calls == 0
 
@@ -549,7 +549,7 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
     assistant._advance()
     assistant._advance()
 
-    assert assistant._portal_manual_command.get_visible()
+    assert all(row.get_visible() for row in assistant._portal_manual_lines)
     assert not assistant._portal_shortcut_modes.get_visible()
     assistant.notify_toggle_detected()
     assert assistant._shortcut_next.get_sensitive()

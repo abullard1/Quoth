@@ -215,7 +215,8 @@ class OnboardingAssistant:
         self._portal_shortcut_page: Adw.StatusPage | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
         self._portal_shortcut_modes: Gtk.Box | None = None
-        self._portal_manual_command: Gtk.Box | None = None
+        self._portal_manual_lines: list[Gtk.Box] = []
+        self._portal_config_lines: list[Gtk.Box] = []
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
@@ -976,7 +977,7 @@ class OnboardingAssistant:
             description=shortcut_setup.setup_steps(),
         )
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self._append_command(box)
+        self._append_lines(box, shortcut_setup.toggle_lines())
         self._append_open_settings(box)
 
         self._shortcut_status = Gtk.Label(
@@ -997,7 +998,12 @@ class OnboardingAssistant:
 
         modes = self._mode_toggles()
         box.append(modes)
-        self._portal_manual_command = self._append_command(box)
+        self._portal_manual_lines = self._append_lines(
+            box, shortcut_setup.toggle_lines()
+        )
+        self._portal_config_lines = self._append_lines(
+            box, shortcut_setup.portal_lines()
+        )
         self._portal_manual_open = self._append_open_settings(box)
 
         self._shortcut_status = Gtk.Label(wrap=True)
@@ -1012,25 +1018,35 @@ class OnboardingAssistant:
         self._refresh_portal_shortcut()
         return self._chrome("Shortcut", status, actions)
 
-    def _append_command(self, box: Gtk.Box) -> Gtk.Box:
-        """Append the toggle command, selectable, beside a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
-        cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        cmd_row.set_halign(Gtk.Align.CENTER)
-        cmd_label = Gtk.Label(label=command, selectable=True)
-        cmd_label.add_css_class("monospace")
-        copy = Gtk.Button(
-            icon_name="edit-copy-symbolic",
-            tooltip_text="Copy command",
-            valign=Gtk.Align.CENTER,
-        )
-        copy.add_css_class("flat")
-        copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy command"])
-        copy.connect("clicked", lambda _button: self._copy_command(command))
-        cmd_row.append(cmd_label)
-        cmd_row.append(copy)
-        box.append(cmd_row)
-        return cmd_row
+    def _append_lines(
+        self, box: Gtk.Box, lines: tuple[shortcut_setup.ConfigLine, ...]
+    ) -> list[Gtk.Box]:
+        """Append each line, selectable, beside a button that copies it."""
+        rows = []
+        for line in lines:
+            place = Gtk.Label(label=line.place)
+            place.add_css_class("dim-label")
+            place.add_css_class("caption")
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            row.append(place)
+            text = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            text.set_halign(Gtk.Align.CENTER)
+            row.append(text)
+            label = Gtk.Label(label=line.text, selectable=True, wrap=True)
+            label.add_css_class("monospace")
+            copy = Gtk.Button(
+                icon_name="edit-copy-symbolic",
+                tooltip_text="Copy",
+                valign=Gtk.Align.CENTER,
+            )
+            copy.add_css_class("flat")
+            copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy"])
+            copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
+            text.append(label)
+            text.append(copy)
+            box.append(row)
+            rows.append(row)
+        return rows
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
         """Append a button opening the desktop's keyboard settings, where it has any."""
@@ -1073,7 +1089,10 @@ class OnboardingAssistant:
                 self._portal_shortcut_action.set_label(info.action)
             self._portal_shortcut_action.set_sensitive(info.can_configure)
             self._portal_shortcut_modes.set_visible(info.ready)
-            self._portal_manual_command.set_visible(info.manual)
+            for row in self._portal_manual_lines:
+                row.set_visible(info.manual)
+            for row in self._portal_config_lines:
+                row.set_visible(info.in_config)
             if self._portal_manual_open is not None:
                 self._portal_manual_open.set_visible(info.manual)
             self._shortcut_status.set_visible(info.ready or info.manual)
@@ -1088,10 +1107,10 @@ class OnboardingAssistant:
         self._shortcut_status.set_label(text)
         self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
-    def _copy_command(self, command: str) -> None:
-        self._win.get_clipboard().set(command)
+    def _copy(self, text: str) -> None:
+        self._win.get_clipboard().set(text)
         if not self._shortcut_confirmed:
-            self._say_shortcut_status("Copied. Now bind it in your keyboard settings.")
+            self._say_shortcut_status("Copied. Follow the steps above to bind it.")
 
     def _on_open_keyboard_settings(self, _btn: Gtk.Button) -> None:
         if not shortcut_setup.open_keyboard_settings():

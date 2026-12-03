@@ -48,6 +48,8 @@ def _feedback_value(active: bool) -> str:
 # Settings window is rebuilt on every open, so a per-instance provider would pile up.
 _ROW_CSS: Gtk.CssProvider | None = None
 
+_TOGGLE_HELP = "If Quoth isn't running, the command only starts it"
+
 
 @dataclass
 class UpdateBridge:
@@ -124,7 +126,8 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_unsubscribe: Callable[[], None] | None = None
         self._portal_shortcut_row: Adw.ActionRow | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
-        self._manual_shortcut_row: Adw.ActionRow | None = None
+        self._manual_rows: list[Adw.ActionRow] = []
+        self._config_rows: list[Adw.ActionRow] = []
         self._manual_open_row: Adw.ActionRow | None = None
         # Update surfaces (only built when the app supplies a bridge).
         self._update_bridge = update_bridge
@@ -426,7 +429,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         )
         self._shortcut_group = group
         page.add(group)
-        self._add_command_row(group)
+        self._add_line_rows(group, shortcut_setup.toggle_lines(), _TOGGLE_HELP)
         self._add_open_settings_row(group)
 
     def _build_portal_shortcut_group(self, page: Adw.PreferencesPage) -> None:
@@ -446,7 +449,10 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_shortcut_action = action
 
         self._add_mode_row(group, "How the shortcut controls recording")
-        self._manual_shortcut_row = self._add_command_row(group)
+        self._manual_rows = self._add_line_rows(
+            group, shortcut_setup.toggle_lines(), _TOGGLE_HELP
+        )
+        self._config_rows = self._add_line_rows(group, shortcut_setup.portal_lines())
         self._manual_open_row = self._add_open_settings_row(group)
 
     def _add_mode_row(self, group: Adw.PreferencesGroup, subtitle: str) -> None:
@@ -463,26 +469,34 @@ class SettingsWindow(Adw.PreferencesWindow):
         group.add(mode_row)
         self._mode_row = mode_row
 
-    def _add_command_row(self, group: Adw.PreferencesGroup) -> Adw.ActionRow:
-        """Add the toggle command with a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
-        cmd_row = Adw.ActionRow(
-            title=command,
-            subtitle="Bind this command to a key",
-            tooltip_text="If Quoth isn't running, the command only starts it",
-        )
-        cmd_row.add_css_class("monospace")
-        copy = Gtk.Button(
-            icon_name="edit-copy-symbolic",
-            valign=Gtk.Align.CENTER,
-            tooltip_text="Copy command",
-        )
-        copy.add_css_class("flat")
-        copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy command"])
-        copy.connect("clicked", lambda _button: self._copy_command(command))
-        cmd_row.add_suffix(copy)
-        group.add(cmd_row)
-        return cmd_row
+    def _add_line_rows(
+        self,
+        group: Adw.PreferencesGroup,
+        lines: tuple[shortcut_setup.ConfigLine, ...],
+        tooltip: str | None = None,
+    ) -> list[Adw.ActionRow]:
+        """Add a row per line, each with a button that copies it."""
+        rows = []
+        for line in lines:
+            row = Adw.ActionRow(
+                use_markup=False, title_selectable=True, tooltip_text=tooltip
+            )
+            # Set once markup is off, or Pango parses any `<` or `&` in the line.
+            row.set_title(line.text)
+            row.set_subtitle(line.place)
+            row.add_css_class("monospace")
+            copy = Gtk.Button(
+                icon_name="edit-copy-symbolic",
+                valign=Gtk.Align.CENTER,
+                tooltip_text="Copy",
+            )
+            copy.add_css_class("flat")
+            copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy"])
+            copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
+            row.add_suffix(copy)
+            group.add(row)
+            rows.append(row)
+        return rows
 
     def _add_open_settings_row(
         self, group: Adw.PreferencesGroup
@@ -511,13 +525,16 @@ class SettingsWindow(Adw.PreferencesWindow):
             self._portal_shortcut_action.set_label(info.action)
         self._portal_shortcut_action.set_sensitive(info.can_configure)
         self._mode_row.set_visible(info.ready)
-        self._manual_shortcut_row.set_visible(info.manual)
+        for row in self._manual_rows:
+            row.set_visible(info.manual)
+        for row in self._config_rows:
+            row.set_visible(info.in_config)
         if self._manual_open_row is not None:
             self._manual_open_row.set_visible(info.manual)
 
-    def _copy_command(self, command: str):
-        self.get_clipboard().set(command)
-        self.show_toast("Command copied")
+    def _copy(self, text: str):
+        self.get_clipboard().set(text)
+        self.show_toast("Copied")
 
     def _on_open_keyboard_settings(self, _row):
         if not shortcut_setup.open_keyboard_settings():

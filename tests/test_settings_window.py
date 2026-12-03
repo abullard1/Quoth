@@ -232,7 +232,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
     dialog = settings_window(config, portal_shortcuts=portal)
 
     assert dialog._portal_shortcut_row.get_title() == "Checking shortcut support"
-    assert not dialog._manual_shortcut_row.get_visible()
+    assert not any(row.get_visible() for row in dialog._manual_rows)
     assert dialog._hotkey_row is None
     assert portal.configure_calls == 0
 
@@ -260,7 +260,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
     )
 
     portal.change("unavailable")
-    assert dialog._manual_shortcut_row.get_visible()
+    assert all(row.get_visible() for row in dialog._manual_rows)
     assert not dialog._mode_row.get_visible()
 
     dialog._on_settings_close()
@@ -311,6 +311,29 @@ def test_native_shortcut_remains_without_portal(settings_window):
     dialog.refresh_listener(ListenerState.AVAILABLE)
     assert dialog._recording_group.get_visible()
     assert not dialog._recording_group.get_description()
+
+
+def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
+    # Hyprland keeps its keys in a config file, so the line to add is what is copied.
+    from gi.repository import Gtk
+
+    from quoth import environment
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    monkeypatch.setattr(environment, "in_flatpak", lambda: False)
+    dialog = settings_window(listener_state=ListenerState.STOPPED)
+    clipboard = MagicMock()
+    monkeypatch.setattr(dialog, "get_clipboard", lambda: clipboard)
+
+    conf = "bind = SUPER SHIFT, D, exec, quoth --toggle"
+    row = next(
+        r
+        for r in descendants(dialog._shortcut_group)
+        if getattr(r, "get_title", None) and r.get_title() == conf
+    )
+    next(w for w in descendants(row) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once_with(conf)
+    assert "Hold while you talk" in dialog._shortcut_group.get_description()
 
 
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
