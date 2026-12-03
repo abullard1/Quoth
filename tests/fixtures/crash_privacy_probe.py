@@ -154,6 +154,7 @@ native_envelope = transports[-1].envelopes[-1]
 native = native_envelope.get_event()
 assert (native["release"], native["environment"]) == ("quoth@0.0.9", "production")
 assert native["tags"]["openvino_active"] == "true"
+assert native["fingerprint"] == ["{{ default }}", "Segmentation fault"]
 (native_crash,) = native["exception"]["values"]
 assert native_crash["type"] == "NativeCrash"
 assert native_crash["mechanism"] == {"type": "faulthandler", "handled": False}

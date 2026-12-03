@@ -338,12 +338,9 @@ def test_the_saved_context_reads_back_only_what_quoth_writes(tmp_path, monkeypat
         json.dumps({**written, "environment": "has spaces", "user": "alice"})
     )
 
-    release, _ = crash_reports._identity()
-    assert crash_reports._saved_context() == {
-        "release": release,
-        "device": "NPU",
-        "openvino_active": "true",
-    }
+    assert set(written) == {"release", "environment", "device", "openvino_active"}
+    del written["environment"]
+    assert crash_reports._saved_context() == written
     assert not log.previous_crash_context.exists()
 
 

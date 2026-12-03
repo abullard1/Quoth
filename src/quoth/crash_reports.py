@@ -54,13 +54,14 @@ _CURRENT_THREAD = re.compile(
     r"^Current thread 0x[0-9a-f]+ .*?\n(.*?)(?:\n\n|\Z)", re.M | re.S
 )
 _NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
+_NATIVE_SIGNAL = re.compile(r"^Fatal Python error: ([\w ]+)$", re.M)
 # A Quoth module under site-, dist-packages or a checkout's src, never the vendored SDK.
 # The greedy start finds the innermost package in a checkout such as ~/src/quoth, and
 # `[\w/]` rejects dotted directories, so a frame in the checkout's .venv stays out.
 _APP_FILE = re.compile(
     r"^.*/(?:site-packages|dist-packages|src)/(quoth/(?!_vendor/)[\w/]+)\.py$"
 )
-# What `_save_context` writes; read back strictly, since the file sits on disk.
+# What `save_context` writes; read back strictly, since the file sits on disk.
 _CONTEXT_KEYS = ("release", "environment", "device", "openvino_active")
 _CONTEXT_VALUE = re.compile(r"[\w.@+-]{1,80}")
 _enabled = False
@@ -101,14 +102,14 @@ def note_device(device: str) -> None:
     """Record the requested backend (CPU, GPU, NPU) for reports and native crashes."""
     global _device
     _device = device
-    _save_context()
+    save_context()
 
 
 def note_context(openvino_active: bool | None) -> None:
     """Record whether the NPU offload initialised (None clears it), as note_device."""
     global _openvino_active
     _openvino_active = openvino_active
-    _save_context()
+    save_context()
 
 
 def report_native_crash() -> None:
@@ -133,9 +134,13 @@ def report_native_crash() -> None:
     if frames := _native_frames(stack):
         exception["stacktrace"] = {"frames": frames}
     context = _saved_context()
+    # A crash on a thread Python doesn't run (a ggml or driver worker) has no frames
+    # of its own; its signal still tells an abort from a segfault.
+    signal = _NATIVE_SIGNAL.search(stack)
     event = {
         "exception": {"values": [exception]},
         "level": "fatal",
+        "fingerprint": ["{{ default }}", signal[1] if signal else "unknown"],
         # None, for a crashed run that saved no context, lets the SDK use this run's.
         "release": context.pop("release", None),
         "environment": context.pop("environment", None),
@@ -229,10 +234,10 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     contexts.pop("trace", None)
     if not contexts:
         event.pop("contexts", None)
-    # A native crash carries the backend of the run that crashed, never this run's;
-    # an event's own tags win over this run's.
-    backend = {} if native else _backend_tags()
-    event["tags"] = {**_tags(), **backend, **event.get("tags", {})}
+    event.setdefault("tags", {}).update(_tags())
+    # A native crash carries the backend of the run that crashed, never this run's.
+    if not native:
+        event["tags"].update(_backend_tags())
     return _scrub(event)
 
 
@@ -245,7 +250,7 @@ def _backend_tags() -> dict[str, str]:
     return tags
 
 
-def _save_context() -> None:
+def save_context() -> None:
     """Keep the release and backend beside crash.log, for a native crash's report."""
     release, environment = _identity()
     context = {"release": release, "environment": environment, **_backend_tags()}

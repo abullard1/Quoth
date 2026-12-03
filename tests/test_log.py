@@ -163,6 +163,20 @@ def test_previous_crash_is_kept_for_the_next_launch(
     assert not log.crash_context.exists()
 
 
+def test_a_stack_never_keeps_an_older_crashs_context(monkeypatch, crash_dir):
+    (crash_dir / "crash.log").write_text("Fatal Python error: Aborted\n")
+    (crash_dir / "crash.prev.json").write_text("{}")
+
+    def unwritable(*_args, **_kwargs):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(log, "open", unwritable, raising=False)
+    log.install_crash_hooks()
+
+    assert log.previous_crash_log.exists()
+    assert not log.previous_crash_context.exists()
+
+
 def test_an_unusable_crash_context_never_stops_crash_capture(monkeypatch, crash_dir):
     (crash_dir / "crash.log").write_text("Fatal Python error: Aborted\n")
     (crash_dir / "crash.prev.json").mkdir()
