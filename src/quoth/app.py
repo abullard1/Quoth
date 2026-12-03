@@ -1837,7 +1837,8 @@ def main() -> int:
     GLib.set_application_name("Quoth")
     # Importing Gtk sets every locale category from the environment. A decimal-comma
     # LC_NUMERIC makes the OpenVINO encoder return garbage on the NPU, so numbers
-    # stay in the C locale; set before any thread starts, since setlocale is global.
+    # stay in the C locale. setlocale is process-wide, so this runs before Quoth
+    # starts its own threads.
     locale.setlocale(locale.LC_NUMERIC, "C")
     app = QuothApp()
     return app.run(sys.argv)
