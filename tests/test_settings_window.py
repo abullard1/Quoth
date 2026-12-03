@@ -330,7 +330,7 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     row = next(
         r
         for r in descendants(dialog._shortcut_group)
-        if getattr(r, "get_title", None) and r.get_title() == conf
+        if getattr(r, "get_subtitle", None) and r.get_subtitle() == conf
     )
     next(w for w in descendants(row) if isinstance(w, Gtk.Button)).emit("clicked")
     clipboard.set.assert_called_once_with(conf)

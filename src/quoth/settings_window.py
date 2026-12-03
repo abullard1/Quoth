@@ -473,12 +473,16 @@ class SettingsWindow(Adw.PreferencesWindow):
         """Add a row per line, each with a button that copies it."""
         rows = {}
         for line in lines:
+            # A property row: the caption names the line, which is the selectable value.
             row = Adw.ActionRow(
-                use_markup=False, title_selectable=True, tooltip_text=line.note or None
+                use_markup=False,
+                subtitle_selectable=True,
+                tooltip_text=line.note or None,
             )
             # Set once markup is off, or Pango parses any `<` or `&` in the line.
-            row.set_title(line.text)
-            row.set_subtitle(line.caption)
+            row.set_title(line.caption)
+            row.set_subtitle(line.text)
+            row.add_css_class("property")
             row.add_css_class("monospace")
             row.add_suffix(brand.copy_button(line.text, self._copy))
             group.add(row)

@@ -116,8 +116,8 @@ def manual_setup() -> ManualSetup:
     # The command can't tell a held key from a tap, which is why Settings offers no
     # input mode here.
     lead = (
-        "A desktop shortcut only starts and stops dictation, so "
-        f"{MODE_LABELS[PUSH_TO_HOLD]} isn't available with it. "
+        f"This shortcut toggles dictation, so {MODE_LABELS[PUSH_TO_HOLD]} isn't "
+        "available with it. "
     )
     note = "If Quoth isn't running, the command only starts it"
     # Super+Shift+D is free in the stock Hyprland and Sway configs and is not the
