@@ -263,17 +263,28 @@ def test_each_report_leaves_a_local_trace_without_its_contents(monkeypatch, capl
     assert {r.levelname for r in caplog.records} == {"DEBUG"}
 
 
-def test_an_installed_package_keeps_its_frames_in_app():
+@pytest.mark.filterwarnings("ignore:The send_default_pii option:DeprecationWarning")
+def test_only_quoths_frames_are_app_code_wherever_it_runs(monkeypatch):
+    from sentry_sdk.client import _get_options
     from sentry_sdk.utils import set_in_app_in_frames
 
-    options = crash_reports._options()
+    # Started from the home folder, which also holds a uv-managed Python.
+    monkeypatch.chdir(Path.home())
+    options = _get_options(**crash_reports._options())
+    stdlib = f"{Path.home()}/.local/share/uv/python/cpython-3.12/lib/python3.12/json.py"
     frames = [
         {"module": "quoth.whisper", "abs_path": "/app/lib/site-packages/quoth/a.py"},
         {"module": "urllib.request", "abs_path": "/usr/lib/dist-packages/urllib.py"},
+        {"module": "json", "abs_path": stdlib},
     ]
-    set_in_app_in_frames(frames, None, options["in_app_include"])
+    set_in_app_in_frames(
+        frames,
+        options["in_app_exclude"],
+        options["in_app_include"],
+        options["project_root"],
+    )
 
-    assert [frame["in_app"] for frame in frames] == [True, False]
+    assert [frame.get("in_app") for frame in frames] == [True, False, None]
 
 
 # A 3.14 dump from a package in dist-packages: the crashing thread need not come first,
