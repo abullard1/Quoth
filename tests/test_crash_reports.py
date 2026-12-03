@@ -261,3 +261,16 @@ def test_each_report_leaves_a_local_trace_without_its_contents(monkeypatch, capl
         "Error report not sent (network)",
     ]
     assert {r.levelname for r in caplog.records} == {"DEBUG"}
+
+
+def test_an_installed_package_keeps_its_frames_in_app():
+    from sentry_sdk.utils import set_in_app_in_frames
+
+    options = crash_reports._options()
+    frames = [
+        {"module": "quoth.whisper", "abs_path": "/app/lib/site-packages/quoth/a.py"},
+        {"module": "urllib.request", "abs_path": "/usr/lib/dist-packages/urllib.py"},
+    ]
+    set_in_app_in_frames(frames, None, options["in_app_include"])
+
+    assert [frame["in_app"] for frame in frames] == [True, False]

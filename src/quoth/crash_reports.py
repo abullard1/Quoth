@@ -140,6 +140,9 @@ def _options() -> dict:
         "auto_session_tracking": False,
         "send_client_reports": False,
         "spotlight": False,
+        # An installed package lives under dist- or site-packages, which the SDK would
+        # otherwise mark as library code, hiding Quoth's frames from grouping.
+        "in_app_include": ["quoth"],
         "ignore_errors": [KeyboardInterrupt],
         # An allowlist prevents a future SDK default from collecting more data.
         "default_integrations": False,
