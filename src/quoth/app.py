@@ -589,8 +589,9 @@ class QuothApp(Adw.Application):
                 on_quit=self.quit,
                 update_available=lambda: self._updates.available,
                 view_release=self._open_release_page,
-                last_dictation_available=lambda: self._controller.last_text is not None,
-                copy_last_dictation=self._copy_last_dictation,
+                recent_dictations=lambda: self._controller.recent,
+                copy_dictation=self._copy_dictation,
+                clear_dictations=self._clear_dictations,
             ),
             icon_theme_path=str(icon_dir) if icon_dir else "",
         )
@@ -988,6 +989,9 @@ class QuothApp(Adw.Application):
             self.withdraw_notification("quoth-status")
         if self._tray:
             self._tray.set_state(state.value)
+            if state is RecordingState.IDLE:
+                # A finished dictation joins Recent dictations; nudge hosts that cache.
+                self._tray.refresh_menu()
         if self._dictation_service is not None:
             self._dictation_service.publish(state.value)
 
@@ -1055,18 +1059,20 @@ class QuothApp(Adw.Application):
             button=("View release", "app.view-release"),
         )
 
-    def _copy_last_dictation(self) -> None:
-        text = self._controller.last_text
-
+    def _copy_dictation(self, text: str) -> None:
         def copy() -> None:
             # A silent failure would leave the previous clipboard for the next paste.
             if not copy_text(text):
                 GLib.idle_add(
-                    self._show_error, "Copy failed", "Couldn't copy the last dictation."
+                    self._show_error, "Copy failed", "Couldn't copy the dictation."
                 )
 
         # wl-copy may host-spawn under Flatpak; keep it off the main thread.
-        threading.Thread(target=copy, name="copy-last", daemon=True).start()
+        threading.Thread(target=copy, name="copy-dictation", daemon=True).start()
+
+    def _clear_dictations(self) -> None:
+        self._controller.forget_recent()
+        self._tray.refresh_menu()
 
     def _open_release_page(self) -> None:
         """Open the GitHub releases page, the one update path every install has."""
@@ -1614,6 +1620,10 @@ class QuothApp(Adw.Application):
             self._controller.apply_keep_warm()
         elif name == "keep_warm_timeout":
             self._controller.reschedule_warm_timeout()
+        elif name == "recent_dictations":
+            self._controller.limit_recent()
+            if self._tray:
+                self._tray.refresh_menu()
         elif name == "notify_updates":
             # Enabling it checks now (instant feedback), bypassing the throttle.
             if value:
