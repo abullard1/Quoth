@@ -18,7 +18,6 @@ of startup.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import getpass
 import json
@@ -54,6 +53,12 @@ _CURRENT_THREAD = re.compile(
     r"^Current thread 0x[0-9a-f]+ .*?\n(.*?)(?:\n\n|\Z)", re.M | re.S
 )
 _NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
+# A module of the installed package or of a checkout's src, never the vendored SDK;
+# the greedy start takes the last such directory, as in a checkout at ~/src/quoth.
+_APP_FILE = re.compile(
+    r"^.*/(?:site-packages|dist-packages|src)/(quoth/(?!_vendor/)[\w/]+)\.py$"
+)
+_CONTEXT_KEYS = ("release", "environment", "device", "openvino_active")
 _CONTEXT_VALUE = re.compile(r"[\w.@+-]{1,80}")
 _enabled = False
 _reported: set[tuple] = set()
@@ -124,8 +129,17 @@ def report_native_crash() -> None:
     }
     if frames := _native_frames(stack):
         exception["stacktrace"] = {"frames": frames}
+    # The SDK fills in this run's release for a crashed run that saved none.
+    tags = _saved_context()
+    event = {
+        "exception": {"values": [exception]},
+        "level": "fatal",
+        "release": tags.pop("release", None),
+        "environment": tags.pop("environment", None),
+        "tags": tags,
+    }
     sentry_sdk.capture_event(
-        {"exception": {"values": [exception]}, "level": "fatal", **_saved_context()},
+        event,
         hint={"attachments": [Attachment(bytes=stack.encode(), filename="crash.log")]},
     )
     logger.info("Queued the previous session's native crash report")
@@ -230,64 +244,44 @@ def _backend_tags() -> dict[str, str]:
 def _save_context() -> None:
     """Keep the release and backend beside crash.log, for a native crash's report."""
     release, environment = _identity()
-    context = {"release": release, "environment": environment, "tags": _backend_tags()}
-    # Replaced whole, so a crash mid-write leaves the previous context, not half one.
-    temporary = log.crash_context.with_suffix(".tmp")
+    context = {"release": release, "environment": environment, **_backend_tags()}
     try:
-        temporary.write_text(json.dumps(context))
-        temporary.replace(log.crash_context)
+        log.crash_context.write_text(json.dumps(context))
     except OSError as e:
         logger.debug("Crash context not saved ({})", e)
 
 
-def _saved_context() -> dict:
+def _saved_context() -> dict[str, str]:
     """Return the crashed run's saved context, keeping only values Quoth writes."""
-    path = log.previous_crash_context
     try:
-        saved = json.loads(path.read_text())
+        saved = json.loads(log.previous_crash_context.read_text())
+        log.previous_crash_context.unlink()
     except (OSError, ValueError):
         return {}
-    finally:
-        with contextlib.suppress(OSError):
-            path.unlink(missing_ok=True)
-
-    def plain(value) -> bool:
-        return isinstance(value, str) and bool(_CONTEXT_VALUE.fullmatch(value))
-
-    if not isinstance(saved, dict) or not isinstance(saved.get("tags"), dict):
+    if not isinstance(saved, dict):
         return {}
-    context = {
-        key: saved[key] for key in ("release", "environment") if plain(saved.get(key))
-    }
-    context["tags"] = {
+    return {
         key: value
-        for key, value in saved["tags"].items()
-        if key in ("device", "openvino_active") and plain(value)
+        for key, value in saved.items()
+        if key in _CONTEXT_KEYS
+        and isinstance(value, str)
+        and _CONTEXT_VALUE.fullmatch(value)
     }
-    return context
 
 
 def _native_frames(stack: str) -> list[dict]:
     """Return the crashing thread's frames from a faulthandler dump, oldest first.
 
     Frames let Sentry tell one native crash from another, so each cause is its own
-    issue; Quoth's own modules are marked as app code wherever the package lives.
+    issue. Quoth's own frames get a module name, which `in_app_include` marks as app
+    code, as it does for any other report.
     """
     current = _CURRENT_THREAD.search(stack)
     frames = []
     for path, line, function in _NATIVE_FRAME.findall(current[1] if current else ""):
-        _, package, relative = path.rpartition("/quoth/")
-        in_app = bool(package) and not relative.startswith("_vendor/")
-        frame = {
-            "filename": path,
-            "abs_path": path,
-            "function": function,
-            "lineno": int(line),
-            "in_app": in_app,
-        }
-        if in_app:
-            frame["filename"] = f"quoth/{relative}"
-            frame["module"] = "quoth." + relative.removesuffix(".py").replace("/", ".")
+        frame = {"abs_path": path, "function": function, "lineno": int(line)}
+        if app := _APP_FILE.match(path):
+            frame["module"] = app[1].replace("/", ".")
         frames.append(frame)
     return frames[::-1]
 

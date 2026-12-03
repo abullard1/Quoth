@@ -153,6 +153,27 @@ def test_previous_crash_is_kept_for_the_next_launch(monkeypatch, tmp_path, stack
     assert not context.exists()
 
 
+def test_an_unusable_crash_context_never_stops_crash_capture(monkeypatch, tmp_path):
+    (tmp_path / "crash.log").write_text("Fatal Python error: Aborted\n")
+    (tmp_path / "crash.prev.json").mkdir()
+    for name, file in (
+        ("crash_log", "crash.log"),
+        ("previous_crash_log", "crash.prev.log"),
+        ("crash_context", "crash.json"),
+        ("previous_crash_context", "crash.prev.json"),
+    ):
+        monkeypatch.setattr(log, name, tmp_path / file)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    enabled = []
+    monkeypatch.setattr(faulthandler, "enable", lambda **_: enabled.append(True))
+    log.install_crash_hooks()
+    log._crash_file.close()
+
+    assert enabled == [True]
+
+
 def _run(script: str, state_home) -> subprocess.CompletedProcess:
     """Run `script` in a fresh process, as the app runs, against `state_home`."""
     env = os.environ.copy()

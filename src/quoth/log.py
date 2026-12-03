@@ -18,6 +18,7 @@ home directory, which names the user, as `~`. Every message also masks a Bluetoo
 address, as in an audio node's name, since it identifies the hardware.
 """
 
+import contextlib
 import faulthandler
 import os
 import pickle
@@ -278,14 +279,17 @@ def install_crash_hooks() -> None:
     sys.unraisablehook = _log_unraisable
     try:
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if crash_log.exists() and crash_log.stat().st_size:
+        crashed = crash_log.exists() and crash_log.stat().st_size > 0
+        if crashed:
             crash_log.replace(previous_crash_log)
-            previous_crash_context.unlink(missing_ok=True)
-            if crash_context.exists():
-                crash_context.replace(previous_crash_context)
-        crash_context.unlink(missing_ok=True)
         _crash_file = open(crash_log, "w")
     except OSError as e:
         logger.warning("Native crash stacks unavailable ({})", e)
         return
     faulthandler.enable(file=_crash_file, all_threads=True)
+    # The context travels with its stack; losing it only costs the report detail.
+    with contextlib.suppress(OSError):
+        if crashed:
+            previous_crash_context.unlink(missing_ok=True)
+            crash_context.replace(previous_crash_context)
+        crash_context.unlink(missing_ok=True)
