@@ -348,3 +348,18 @@ def test_the_context_is_saved_as_it_changes(tmp_path, monkeypatch):
         "device": "NPU",
         "openvino_active": "true",
     }
+
+
+def test_a_native_crash_never_takes_the_sending_runs_backend(monkeypatch):
+    monkeypatch.setattr(crash_reports, "_tags", lambda: {"install": "system"})
+    monkeypatch.setattr(crash_reports, "_device", "GPU")
+    monkeypatch.setattr(crash_reports, "_openvino_active", True)
+    native = {"exception": {"values": [{"type": "NativeCrash"}]}, "tags": {}}
+    error = {"exception": {"values": [{"type": "RuntimeError"}]}}
+
+    assert crash_reports._prepare(native, {})["tags"] == {"install": "system"}
+    assert crash_reports._prepare(error, {})["tags"] == {
+        "install": "system",
+        "device": "GPU",
+        "openvino_active": "true",
+    }

@@ -198,7 +198,8 @@ def _prepare(event: dict, hint: dict) -> dict | None:
         return None
     _reported.add(signature)
     logger.debug("Error report queued")
-    if not (len(values) == 1 and values[0].get("type") == "NativeCrash"):
+    native = len(values) == 1 and values[0].get("type") == "NativeCrash"
+    if not native:
         hint.pop("attachments", None)
     for exception in values:
         exception.pop("value", None)
@@ -211,26 +212,30 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     contexts.pop("trace", None)
     if not contexts:
         event.pop("contexts", None)
-    # A native crash already carries the crashed run's backend, which wins.
-    event["tags"] = {**_tags(), **_context()["tags"], **event.get("tags", {})}
+    # A native crash carries the backend of the run that crashed, never this run's.
+    backend = {} if native else _backend_tags()
+    event["tags"] = {**_tags(), **backend, **event.get("tags", {})}
     return _scrub(event)
 
 
-def _context() -> dict:
-    """Return the release and backend in effect, as Sentry event fields."""
-    release, environment = _identity()
+def _backend_tags() -> dict[str, str]:
     tags = {}
     if _device:
         tags["device"] = _device
     if _openvino_active is not None:
         tags["openvino_active"] = str(_openvino_active).lower()
-    return {"release": release, "environment": environment, "tags": tags}
+    return tags
 
 
 def _save_context() -> None:
-    """Keep the context beside crash.log, for a native crash's report to describe."""
+    """Keep the release and backend beside crash.log, for a native crash's report."""
+    release, environment = _identity()
+    context = {"release": release, "environment": environment, "tags": _backend_tags()}
+    # Replaced whole, so a crash mid-write leaves the previous context, not half one.
+    temporary = log.crash_context.with_suffix(".tmp")
     try:
-        log.crash_context.write_text(json.dumps(_context()))
+        temporary.write_text(json.dumps(context))
+        temporary.replace(log.crash_context)
     except OSError as e:
         logger.debug("Crash context not saved ({})", e)
 
