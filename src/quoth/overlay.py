@@ -132,14 +132,18 @@ class WaveformPill(Gtk.Window):
         self._hide_pending = False
         self._frozen_amplitudes = [0.0] * NUM_BARS
 
-        # Transparent background (scoped to this overlay only)
+        # The overlay draws everything itself, and its idle surface stays mapped, so no
+        # stylesheet may paint behind it. Priority beats selectors in GTK, so this sits
+        # above the desktop theme's gtk.css (USER) and Quoth's style.css (USER + 1).
         self.add_css_class("quoth-pill")
         css = Gtk.CssProvider()
-        css.load_from_string("window.quoth-pill { background: transparent; }")
+        css.load_from_string(
+            "window.quoth-pill, window.quoth-pill * { background: none; }"
+        )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             css,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER + 2,
         )
 
         # Layer-shell positioning where the compositor grants it, which only
