@@ -134,14 +134,13 @@ previous.write_text(
     f'  File "{Path.home()}/private/quoth/whisper.py", line 250 in __init__\n'
     f'  File "{Path.home()}/private/native.py", line 1 in run\n'
 )
-# Saved by a run of another release, desktop, backend and install location; the report
-# must use it.
+# Saved by a run of another release, backend and install location; the report must use
+# it, not this run's NPU.
 crashed_tags = {
     "distro": "Ubuntu 24.04.1 LTS",
     "desktop": "GNOME",
     "install": "system",
-    "device": "NPU",
-    "openvino_active": "true",
+    "device": "GPU",
 }
 Path(log.previous_crash_context).write_text(
     json.dumps(
@@ -211,7 +210,7 @@ for private in (
 ):
     assert private not in payload, private
 for event in events():
-    assert event["tags"]["device"] == "NPU"
+    assert event["tags"]["device"] == ("GPU" if event == native else "NPU")
     assert {"distro", "desktop", "install"} <= event["tags"].keys()
     assert not event.get("server_name")
     assert "message" not in event

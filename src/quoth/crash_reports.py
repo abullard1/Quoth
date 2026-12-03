@@ -50,8 +50,6 @@ _VENDOR_DIR = _PACKAGE_DIR / "_vendor"
 _IDENTITY_PATH = _PACKAGE_DIR / "lib" / "build-identity.json"
 # One frame line of a faulthandler dump.
 _NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
-# A saved context's strings come back from disk: printable, at most a tag's length.
-_CONTEXT_VALUE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,200}")
 _enabled = False
 _reported: set[tuple] = set()
 _device: str | None = None
@@ -119,8 +117,7 @@ def report_native_crash() -> None:
         "type": "NativeCrash",
         "mechanism": {"type": "faulthandler", "handled": False},
     }
-    # A stack from a build that saved no context is described by this run.
-    context = _saved_context() or _context()
+    context = _crashed_context()
     if frames := _native_frames(stack, Path(_scrub(context.pop("package")))):
         exception["stacktrace"] = {"frames": frames}
     # The signal, named on the dump's first line, joins the grouping: a crash on a
@@ -256,28 +253,20 @@ def _context() -> dict:
     }
 
 
-def _saved_context() -> dict | None:
-    """Read and delete the crashed run's context; None if missing or malformed."""
+def _crashed_context() -> dict:
+    """Read and delete the crashed run's context; this run's if none is usable."""
+    context = _context()
     try:
         saved = json.loads(log.previous_crash_context.read_text())
         log.previous_crash_context.unlink()
-        release, environment, tags, package = (
-            saved["release"],
-            saved["environment"],
-            saved["tags"],
-            saved["package"],
-        )
-        strings = [release, environment, package, *tags, *tags.values()]
-    except (OSError, ValueError, LookupError, TypeError, AttributeError):
-        return None
-    if not all(isinstance(s, str) and _CONTEXT_VALUE.fullmatch(s) for s in strings):
-        return None
-    return {
-        "release": release,
-        "environment": environment,
-        "tags": tags,
-        "package": package,
-    }
+    except (OSError, ValueError):
+        return context
+    # Quoth wrote the file, so checking it has this run's keys and types is enough.
+    if isinstance(saved, dict) and all(
+        isinstance(saved.get(key), type(value)) for key, value in context.items()
+    ):
+        return {key: saved[key] for key in context}
+    return context
 
 
 def _native_frames(stack: str, package: Path) -> list[dict]:

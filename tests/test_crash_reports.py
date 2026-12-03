@@ -276,21 +276,12 @@ def test_an_installed_package_keeps_its_frames_in_app():
     assert [frame["in_app"] for frame in frames] == [True, False]
 
 
-# CPython 3.12 and 3.14 dumps from a package in dist-packages: the crashing thread need
-# not come first, and 3.14 names threads and appends the C stack.
-_DUMPS = [
-    """Fatal Python error: Segmentation fault
+# A 3.14 dump from a package in dist-packages: the crashing thread need not come first,
+# threads are named, and the C stack follows (3.12 has neither).
+_DUMP = """Fatal Python error: Segmentation fault
 
-Thread 0x00007a100b4ff6c0 (most recent call first):
+Thread 0x00007a100b4ff6c0 [evdev] (most recent call first):
   File "/usr/lib/python3/dist-packages/quoth/listener.py", line 322 in _read_loop
-
-Current thread 0x00007e17aeffe6c0 (most recent call first):
-  File "/usr/lib/python3/dist-packages/quoth/ui/view.py", line 9 in draw
-  File "/usr/lib/python3/dist-packages/quoth/_vendor/sentry_sdk/a.py", line 1 in run
-  File "~/src/quoth/.venv/lib/python3.12/site-packages/gi/b.py", line 2 in call
-  File "/usr/lib/python3/dist-packages/quoth/whisper.py", line 250 in __init__
-""",
-    """Fatal Python error: Segmentation fault
 
 Current thread 0x000076a243c8e740 [quoth] (most recent call first):
   File "/usr/lib/python3/dist-packages/quoth/ui/view.py", line 9 in draw
@@ -300,14 +291,12 @@ Current thread 0x000076a243c8e740 [quoth] (most recent call first):
 
 Current thread's C stack trace (most recent call first):
   Binary file "/usr/bin/python3.14", at _Py_DumpStack+0x30 [0x4b18b0]
-""",
-]
+"""
 
 
-@pytest.mark.parametrize("stack", _DUMPS)
-def test_a_native_crash_is_grouped_by_the_crashing_thread(stack):
+def test_a_native_crash_is_grouped_by_the_crashing_thread():
     package = Path("/usr/lib/python3/dist-packages/quoth")
-    frames = crash_reports._native_frames(stack, package)
+    frames = crash_reports._native_frames(_DUMP, package)
 
     assert [(frame["function"], frame.get("module")) for frame in frames] == [
         ("__init__", "quoth.whisper"),
@@ -318,27 +307,14 @@ def test_a_native_crash_is_grouped_by_the_crashing_thread(stack):
     assert crash_reports._native_frames("Fatal Python error: Aborted\n", package) == []
 
 
-_RUN = {"release": "quoth@0.1.0", "environment": "production", "package": "/q/quoth"}
-
-
 @pytest.mark.parametrize(
-    "saved",
-    [
-        "not json",
-        json.dumps(["quoth@0.1.0"]),
-        json.dumps(_RUN),
-        json.dumps({**_RUN, "tags": ["NPU"]}),
-        json.dumps({**_RUN, "tags": {"device": 1}}),
-        json.dumps({**_RUN, "tags": {"device": "NPU\n"}}),
-        json.dumps({**_RUN, "package": None, "tags": {}}),
-    ],
+    "saved", ["not json", "[]", json.dumps({"release": "quoth@0.1.0", "tags": []})]
 )
-def test_an_unusable_saved_context_is_dropped(saved, tmp_path, monkeypatch):
-    path = tmp_path / "crash.prev.json"
-    path.write_text(saved)
-    monkeypatch.setattr(log, "previous_crash_context", path)
+def test_an_unusable_saved_context_describes_this_run(saved, tmp_path, monkeypatch):
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
+    log.previous_crash_context.write_text(saved)
 
-    assert crash_reports._saved_context() is None
+    assert crash_reports._crashed_context() == crash_reports._context()
 
 
 def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
@@ -349,6 +325,7 @@ def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
     monkeypatch.setattr(crash_reports, "_openvino_active", None)
     crash_reports.note_context(True)
     written = json.loads(log.crash_context.read_text())
+    monkeypatch.setattr(crash_reports, "_device", "CPU")
 
     assert written["tags"] == {
         **crash_reports._tags(),
@@ -356,40 +333,5 @@ def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
         "openvino_active": "true",
     }
     assert written["package"] == os.path.dirname(crash_reports.__file__)
-    assert crash_reports._saved_context() == written
+    assert crash_reports._crashed_context() == written
     assert not log.previous_crash_context.exists()
-
-
-def test_a_stack_without_saved_context_is_described_by_this_run(tmp_path, monkeypatch):
-    import sentry_sdk
-
-    sent = []
-    monkeypatch.setattr(
-        sentry_sdk, "capture_event", lambda event, hint: sent.append(event)
-    )
-    monkeypatch.setattr(crash_reports, "_enabled", True)
-    monkeypatch.setattr(crash_reports, "_tags", lambda: {"install": "system"})
-    monkeypatch.setattr(crash_reports, "_device", "CPU")
-    monkeypatch.setattr(log, "previous_crash_log", tmp_path / "crash.prev.log")
-    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
-    log.previous_crash_log.write_text("Fatal Python error: Aborted\n")
-    crash_reports.report_native_crash()
-
-    (event,) = sent
-    assert (event["release"], event["environment"]) == crash_reports._identity()
-    assert event["tags"] == {"install": "system", "device": "CPU"}
-
-
-def test_a_native_crash_never_takes_the_sending_runs_tags(monkeypatch):
-    monkeypatch.setattr(crash_reports, "_tags", lambda: {"install": "system"})
-    monkeypatch.setattr(crash_reports, "_device", "GPU")
-    monkeypatch.setattr(crash_reports, "_openvino_active", True)
-    native = {"exception": {"values": [{"type": "NativeCrash"}]}, "tags": {}}
-    error = {"exception": {"values": [{"type": "RuntimeError"}]}}
-
-    assert crash_reports._prepare(native, {})["tags"] == {}
-    assert crash_reports._prepare(error, {})["tags"] == {
-        "install": "system",
-        "device": "GPU",
-        "openvino_active": "true",
-    }

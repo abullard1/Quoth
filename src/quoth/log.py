@@ -279,16 +279,13 @@ def install_crash_hooks() -> None:
     sys.unraisablehook = _log_unraisable
     try:
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        last_run_crashed = crash_log.exists() and crash_log.stat().st_size
-        if last_run_crashed:
+        if crash_log.exists() and crash_log.stat().st_size:
             crash_log.replace(previous_crash_log)
-        # The context follows its stack, and a crash that saved none inherits no older
-        # one. Losing it costs the report detail, never crash capture.
-        with contextlib.suppress(OSError):
-            if last_run_crashed:
+            # The context follows its stack, and a crash that saved none inherits no
+            # older one. Losing it costs the report detail, never crash capture.
+            with contextlib.suppress(OSError):
                 previous_crash_context.unlink(missing_ok=True)
                 crash_context.replace(previous_crash_context)
-            crash_context.unlink(missing_ok=True)
         _crash_file = open(crash_log, "w")
     except OSError as e:
         logger.warning("Native crash stacks unavailable ({})", e)
