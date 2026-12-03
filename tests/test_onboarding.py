@@ -515,7 +515,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     shortcut = assistant._nav.get_visible_page()
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
-    assert not any(row.get_visible() for row in assistant._portal_manual_lines)
+    assert not any(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not hasattr(assistant, "_keycap")
     assert portal.configure_calls == 0
 
@@ -549,7 +549,7 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
     assistant._advance()
     assistant._advance()
 
-    assert all(row.get_visible() for row in assistant._portal_manual_lines)
+    assert all(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not assistant._portal_shortcut_modes.get_visible()
     assistant.notify_toggle_detected()
     assert assistant._shortcut_next.get_sensitive()
@@ -992,8 +992,10 @@ def test_copying_a_portal_line_says_so_while_the_shortcut_needs_its_key(
     clipboard = Mock()
     monkeypatch.setattr(assistant._win, "get_clipboard", lambda: clipboard)
 
-    rows = assistant._portal_config_lines
-    assert rows and all(row.get_visible() for row in rows)
+    rows = [r for r in assistant._portal_line_rows.values() if r.get_visible()]
+    assert len(rows) == 2
+    # Nothing to say yet, so the status leaves no gap below the lines.
+    assert not assistant._shortcut_status.get_visible()
     from gi.repository import Gtk
 
     next(w for w in descendants(rows[0]) if isinstance(w, Gtk.Button)).emit("clicked")

@@ -48,8 +48,6 @@ def _feedback_value(active: bool) -> str:
 # Settings window is rebuilt on every open, so a per-instance provider would pile up.
 _ROW_CSS: Gtk.CssProvider | None = None
 
-_TOGGLE_HELP = "If Quoth isn't running, the command only starts it"
-
 
 @dataclass
 class UpdateBridge:
@@ -126,8 +124,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_unsubscribe: Callable[[], None] | None = None
         self._portal_shortcut_row: Adw.ActionRow | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
-        self._manual_rows: list[Adw.ActionRow] = []
-        self._config_rows: list[Adw.ActionRow] = []
+        self._line_rows: dict[shortcut_setup.ConfigLine, Adw.ActionRow] = {}
         self._manual_open_row: Adw.ActionRow | None = None
         # Update surfaces (only built when the app supplies a bridge).
         self._update_bridge = update_bridge
@@ -423,13 +420,13 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _build_shortcut_group(self, page: Adw.PreferencesPage):
         """Offer a desktop shortcut when native keyboard capture is unavailable."""
+        setup = shortcut_setup.manual_setup()
         group = Adw.PreferencesGroup(
-            title="Dictation shortcut",
-            description=shortcut_setup.setup_steps(),
+            title="Dictation shortcut", description=setup.steps
         )
         self._shortcut_group = group
         page.add(group)
-        self._add_line_rows(group, shortcut_setup.toggle_lines(), _TOGGLE_HELP)
+        self._add_line_rows(group, setup.lines)
         self._add_open_settings_row(group)
 
     def _build_portal_shortcut_group(self, page: Adw.PreferencesPage) -> None:
@@ -449,10 +446,9 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_shortcut_action = action
 
         self._add_mode_row(group, "How the shortcut controls recording")
-        self._manual_rows = self._add_line_rows(
-            group, shortcut_setup.toggle_lines(), _TOGGLE_HELP
+        self._line_rows = self._add_line_rows(
+            group, shortcut_setup.portal_setup_lines()
         )
-        self._config_rows = self._add_line_rows(group, shortcut_setup.portal_lines())
         self._manual_open_row = self._add_open_settings_row(group)
 
     def _add_mode_row(self, group: Adw.PreferencesGroup, subtitle: str) -> None:
@@ -473,32 +469,20 @@ class SettingsWindow(Adw.PreferencesWindow):
         self,
         group: Adw.PreferencesGroup,
         lines: tuple[shortcut_setup.ConfigLine, ...],
-        tooltip: str | None = None,
-    ) -> list[Adw.ActionRow]:
+    ) -> dict[shortcut_setup.ConfigLine, Adw.ActionRow]:
         """Add a row per line, each with a button that copies it."""
-        rows = []
+        rows = {}
         for line in lines:
             row = Adw.ActionRow(
-                use_markup=False, title_selectable=True, tooltip_text=tooltip
+                use_markup=False, title_selectable=True, tooltip_text=line.note or None
             )
             # Set once markup is off, or Pango parses any `<` or `&` in the line.
             row.set_title(line.text)
-            row.set_subtitle(line.place)
+            row.set_subtitle(line.caption)
             row.add_css_class("monospace")
-            copy = Gtk.Button(
-                icon_name="edit-copy-symbolic",
-                valign=Gtk.Align.CENTER,
-                tooltip_text="Copy",
-            )
-            copy.add_css_class("flat")
-            copy.update_property(
-                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-                ["Copy", line.text],
-            )
-            copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
-            row.add_suffix(copy)
+            row.add_suffix(brand.copy_button(line.text, self._copy))
             group.add(row)
-            rows.append(row)
+            rows[line] = row
         return rows
 
     def _add_open_settings_row(
@@ -528,10 +512,8 @@ class SettingsWindow(Adw.PreferencesWindow):
             self._portal_shortcut_action.set_label(info.action)
         self._portal_shortcut_action.set_sensitive(info.can_configure)
         self._mode_row.set_visible(info.ready)
-        for row in self._manual_rows:
-            row.set_visible(info.manual)
-        for row in self._config_rows:
-            row.set_visible(info.in_config)
+        for line, row in self._line_rows.items():
+            row.set_visible(line in info.lines)
         if self._manual_open_row is not None:
             self._manual_open_row.set_visible(info.manual)
 

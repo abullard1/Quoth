@@ -11,10 +11,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from quoth import __version__
+from quoth import __version__, hotkey_capture
 from quoth.config import Config
 from quoth.listener import ListenerState
 from quoth.settings_window import UpdateBridge, _feedback_value
+from quoth.trigger import PUSH_TO_HOLD
 from tests.support import (
     FakePortalShortcuts,
     accessible_mismatch,
@@ -232,7 +233,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
     dialog = settings_window(config, portal_shortcuts=portal)
 
     assert dialog._portal_shortcut_row.get_title() == "Checking shortcut support"
-    assert not any(row.get_visible() for row in dialog._manual_rows)
+    assert not any(row.get_visible() for row in dialog._line_rows.values())
     assert dialog._hotkey_row is None
     assert portal.configure_calls == 0
 
@@ -260,7 +261,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
     )
 
     portal.change("unavailable")
-    assert all(row.get_visible() for row in dialog._manual_rows)
+    assert all(row.get_visible() for row in dialog._line_rows.values())
     assert not dialog._mode_row.get_visible()
 
     dialog._on_settings_close()
@@ -333,7 +334,8 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     )
     next(w for w in descendants(row) if isinstance(w, Gtk.Button)).emit("clicked")
     clipboard.set.assert_called_once_with(conf)
-    assert "Hold while you talk" in dialog._shortcut_group.get_description()
+    hold = hotkey_capture.MODE_LABELS[PUSH_TO_HOLD]
+    assert hold in dialog._shortcut_group.get_description()
 
 
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
@@ -620,9 +622,18 @@ def test_hyprland_portal_lines_show_while_the_shortcut_needs_its_key(
     portal.version = 1
     dialog = settings_window(Config(), portal_shortcuts=portal)
 
-    for status, shown in (("needs-key", True), ("ready", True), ("unavailable", False)):
-        portal.change(status)
-        assert all(row.get_visible() == shown for row in dialog._config_rows)
+    def shown():
+        return [
+            line.text for line, row in dialog._line_rows.items() if row.get_visible()
+        ]
+
+    portal.change("needs-key")
+    config_lines = shown()
+    assert len(config_lines) == 2 and all("global" in text for text in config_lines)
+    portal.change("ready", "Super+D")
+    assert shown() == config_lines
+    portal.change("unavailable")
+    assert len(shown()) == 2 and not any("global" in text for text in shown())
     portal.version = 2
     portal.change("ready", "Super+D")
-    assert not any(row.get_visible() for row in dialog._config_rows)
+    assert shown() == []

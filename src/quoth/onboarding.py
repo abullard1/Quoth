@@ -215,8 +215,7 @@ class OnboardingAssistant:
         self._portal_shortcut_page: Adw.StatusPage | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
         self._portal_shortcut_modes: Gtk.Box | None = None
-        self._portal_manual_lines: list[Gtk.Box] = []
-        self._portal_config_lines: list[Gtk.Box] = []
+        self._portal_line_rows: dict[shortcut_setup.ConfigLine, Gtk.Box] = {}
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
@@ -972,12 +971,10 @@ class OnboardingAssistant:
         self._reset_shortcut_demo()
 
     def _build_shortcut_sandbox(self) -> Adw.NavigationPage:
-        status = Adw.StatusPage(
-            title="Bind a key to dictate",
-            description=shortcut_setup.setup_steps(),
-        )
+        setup = shortcut_setup.manual_setup()
+        status = Adw.StatusPage(title="Bind a key to dictate", description=setup.steps)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self._append_lines(box, shortcut_setup.toggle_lines())
+        self._append_lines(box, setup.lines)
         self._append_open_settings(box)
 
         self._shortcut_status = Gtk.Label(
@@ -998,15 +995,12 @@ class OnboardingAssistant:
 
         modes = self._mode_toggles()
         box.append(modes)
-        self._portal_manual_lines = self._append_lines(
-            box, shortcut_setup.toggle_lines()
-        )
-        self._portal_config_lines = self._append_lines(
-            box, shortcut_setup.portal_lines()
+        self._portal_line_rows = self._append_lines(
+            box, shortcut_setup.portal_setup_lines()
         )
         self._portal_manual_open = self._append_open_settings(box)
 
-        self._shortcut_status = Gtk.Label(wrap=True)
+        self._shortcut_status = Gtk.Label(wrap=True, visible=False)
         self._shortcut_status.add_css_class("dim-label")
         box.append(self._shortcut_status)
         status.set_child(box)
@@ -1020,35 +1014,24 @@ class OnboardingAssistant:
 
     def _append_lines(
         self, box: Gtk.Box, lines: tuple[shortcut_setup.ConfigLine, ...]
-    ) -> list[Gtk.Box]:
+    ) -> dict[shortcut_setup.ConfigLine, Gtk.Box]:
         """Append each line, selectable, beside a button that copies it."""
-        rows = []
+        rows = {}
         for line in lines:
-            place = Gtk.Label(label=line.place)
-            place.add_css_class("dim-label")
-            place.add_css_class("caption")
+            caption = Gtk.Label(label=line.caption)
+            caption.add_css_class("dim-label")
+            caption.add_css_class("caption")
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            row.append(place)
+            row.append(caption)
             line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             line_box.set_halign(Gtk.Align.CENTER)
             row.append(line_box)
             label = Gtk.Label(label=line.text, selectable=True, wrap=True)
             label.add_css_class("monospace")
-            copy = Gtk.Button(
-                icon_name="edit-copy-symbolic",
-                tooltip_text="Copy",
-                valign=Gtk.Align.CENTER,
-            )
-            copy.add_css_class("flat")
-            copy.update_property(
-                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-                ["Copy", line.text],
-            )
-            copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
             line_box.append(label)
-            line_box.append(copy)
+            line_box.append(brand.copy_button(line.text, self._copy))
             box.append(row)
-            rows.append(row)
+            rows[line] = row
         return rows
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
@@ -1092,23 +1075,25 @@ class OnboardingAssistant:
                 self._portal_shortcut_action.set_label(info.action)
             self._portal_shortcut_action.set_sensitive(info.can_configure)
             self._portal_shortcut_modes.set_visible(info.ready)
-            for row in self._portal_manual_lines:
-                row.set_visible(info.manual)
-            for row in self._portal_config_lines:
-                row.set_visible(info.in_config)
+            for line, row in self._portal_line_rows.items():
+                row.set_visible(line in info.lines)
             if self._portal_manual_open is not None:
                 self._portal_manual_open.set_visible(info.manual)
-            self._shortcut_status.set_visible(info.ready or info.manual)
-            if not self._shortcut_confirmed and (info.ready or info.manual):
-                self._shortcut_status.set_label(
-                    "Waiting: press your new key to test it…"
-                )
+            # The status speaks wherever there is a key to test or a line to copy.
+            if not (info.ready or info.lines):
+                self._show_shortcut_status("")
+            elif not self._shortcut_confirmed and (info.ready or info.manual):
+                self._show_shortcut_status("Waiting: press your new key to test it…")
         self._refresh_ready()
+
+    def _show_shortcut_status(self, text: str) -> None:
+        """Show `text` as the shortcut status, hiding the status while it is empty."""
+        self._shortcut_status.set_label(text)
+        self._shortcut_status.set_visible(bool(text))
 
     def _say_shortcut_status(self, text: str) -> None:
         """Show `text` as the shortcut status and read it out, as a toast would be."""
-        self._shortcut_status.set_label(text)
-        self._shortcut_status.set_visible(True)
+        self._show_shortcut_status(text)
         self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
     def _copy(self, text: str) -> None:
