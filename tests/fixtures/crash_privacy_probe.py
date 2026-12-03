@@ -131,7 +131,7 @@ previous = Path(log.previous_crash_log)
 previous.write_text(
     "Fatal Python error: Segmentation fault\n\n"
     "Current thread 0x00007e17aeffe6c0 (most recent call first):\n"
-    f'  File "{Path.home()}/private/src/quoth/whisper.py", line 250 in __init__\n'
+    f'  File "{crash_reports._PACKAGE_DIR}/whisper.py", line 250 in __init__\n'
     f'  File "{Path.home()}/private/native.py", line 1 in run\n'
 )
 # Saved by a run of another release, desktop and backend; the report must use it.

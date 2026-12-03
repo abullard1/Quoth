@@ -48,19 +48,8 @@ NOTICE_HELP = "Opens the privacy notice in the browser"
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _VENDOR_DIR = _PACKAGE_DIR / "_vendor"
 _IDENTITY_PATH = _PACKAGE_DIR / "lib" / "build-identity.json"
-# A faulthandler dump's "Current thread" block runs to the next blank line (3.14 adds
-# the thread's name to its header); each frame is `  File "path", line N in name`.
-_CURRENT_THREAD = re.compile(
-    r"^Current thread 0x[0-9a-f]+ .*?\n(.*?)(?:\n\n|\Z)", re.M | re.S
-)
+# One frame line of a faulthandler dump.
 _NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
-_NATIVE_SIGNAL = re.compile(r"^Fatal Python error: ([\w ]+)$", re.M)
-# A Quoth module under site-, dist-packages or a checkout's src, never the vendored SDK.
-# The greedy start finds the innermost package in a checkout such as ~/src/quoth, and
-# `[\w/]` rejects dotted directories, so a frame in the checkout's .venv stays out.
-_APP_FILE = re.compile(
-    r"^.*/(?:site-packages|dist-packages|src)/(quoth/(?!_vendor/)[\w/]+)\.py$"
-)
 # A saved context's strings come back from disk: printable, at most a tag's length.
 _CONTEXT_VALUE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,200}")
 _enabled = False
@@ -134,13 +123,13 @@ def report_native_crash() -> None:
         exception["stacktrace"] = {"frames": frames}
     # A stack from a build that saved no context is described by this run.
     context = _saved_context() or _context()
-    # The signal joins the grouping, as a crash on a thread Python doesn't run (a ggml
-    # or driver worker) has no frames of its own to tell an abort from a segfault.
-    signal = _NATIVE_SIGNAL.search(stack)
+    # The signal, named on the dump's first line, joins the grouping: a crash on a
+    # thread Python doesn't run (a ggml or driver worker) has no frames of its own.
+    signal = stack.partition("\n")[0].removeprefix("Fatal Python error: ")
     event = {
         "exception": {"values": [exception]},
         "level": "fatal",
-        "fingerprint": ["{{ default }}", signal[1] if signal else "unknown"],
+        "fingerprint": ["{{ default }}", signal],
         **context,
     }
     sentry_sdk.capture_event(
@@ -282,15 +271,23 @@ def _saved_context() -> dict | None:
 def _native_frames(stack: str) -> list[dict]:
     """Return the crashing thread's frames from a faulthandler dump, oldest first.
 
-    Frames make each native crash cause its own Sentry issue. Quoth's own frames get a
-    `module`, which `in_app_include` marks as app code.
+    Frames make each native crash cause its own Sentry issue. Files of this installed
+    package, not its vendored SDK, get a `module`, which `in_app_include` marks as app
+    code. The stack is scrubbed, so the package path is too.
     """
-    current = _CURRENT_THREAD.search(stack)
+    package = Path(_scrub(str(_PACKAGE_DIR)))
+    vendor = package / "_vendor"
+    # Each thread is a block ending in a blank line, and only the crashing thread's
+    # header starts "Current thread 0x".
+    blocks = stack.split("\n\n")
+    current = next((b for b in blocks if b.startswith("Current thread 0x")), "")
     frames = []
-    for path, line, function in _NATIVE_FRAME.findall(current[1] if current else ""):
+    for path, line, function in _NATIVE_FRAME.findall(current):
         frame = {"abs_path": path, "function": function, "lineno": int(line)}
-        if app := _APP_FILE.match(path):
-            frame["module"] = app[1].replace("/", ".")
+        file = Path(path)
+        if file.is_relative_to(package) and not file.is_relative_to(vendor):
+            module = file.relative_to(package.parent).with_suffix("")
+            frame["module"] = ".".join(module.parts)
         frames.append(frame)
     return frames[::-1]
 

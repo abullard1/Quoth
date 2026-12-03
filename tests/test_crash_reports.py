@@ -276,8 +276,8 @@ def test_an_installed_package_keeps_its_frames_in_app():
     assert [frame["in_app"] for frame in frames] == [True, False]
 
 
-# CPython 3.12 and 3.14 dumps: the crashing thread need not come first, and 3.14
-# names threads and appends the C stack.
+# CPython 3.12 and 3.14 dumps from a package in dist-packages: the crashing thread need
+# not come first, and 3.14 names threads and appends the C stack.
 _DUMPS = [
     """Fatal Python error: Segmentation fault
 
@@ -288,7 +288,7 @@ Current thread 0x00007e17aeffe6c0 (most recent call first):
   File "/usr/lib/python3/dist-packages/quoth/ui/view.py", line 9 in draw
   File "/usr/lib/python3/dist-packages/quoth/_vendor/sentry_sdk/a.py", line 1 in run
   File "~/src/quoth/.venv/lib/python3.12/site-packages/gi/b.py", line 2 in call
-  File "~/src/quoth/src/quoth/whisper.py", line 250 in __init__
+  File "/usr/lib/python3/dist-packages/quoth/whisper.py", line 250 in __init__
 """,
     """Fatal Python error: Segmentation fault
 
@@ -305,7 +305,9 @@ Current thread's C stack trace (most recent call first):
 
 
 @pytest.mark.parametrize("stack", _DUMPS)
-def test_a_native_crash_is_grouped_by_the_crashing_thread(stack):
+def test_a_native_crash_is_grouped_by_the_crashing_thread(stack, monkeypatch):
+    package = Path("/usr/lib/python3/dist-packages/quoth")
+    monkeypatch.setattr(crash_reports, "_PACKAGE_DIR", package)
     frames = crash_reports._native_frames(stack)
 
     assert [(frame["function"], frame.get("module")) for frame in frames] == [
