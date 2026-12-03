@@ -134,8 +134,8 @@ def report_native_crash() -> None:
     if frames := _native_frames(stack):
         exception["stacktrace"] = {"frames": frames}
     context = _saved_context()
-    # A crash on a thread Python doesn't run (a ggml or driver worker) has no frames
-    # of its own; its signal still tells an abort from a segfault.
+    # The signal joins the grouping, as a crash on a thread Python doesn't run (a ggml
+    # or driver worker) has no frames of its own to tell an abort from a segfault.
     signal = _NATIVE_SIGNAL.search(stack)
     event = {
         "exception": {"values": [exception]},
