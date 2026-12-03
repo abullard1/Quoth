@@ -317,16 +317,26 @@ def test_a_native_crash_is_grouped_by_the_crashing_thread(stack):
     assert crash_reports._native_frames("Fatal Python error: Aborted\n") == []
 
 
-@pytest.mark.parametrize("saved", ["not json", '["quoth@0.1.0"]'])
+@pytest.mark.parametrize(
+    "saved",
+    [
+        "not json",
+        '["quoth@0.1.0"]',
+        '{"release": "quoth@0.1.0", "environment": "production"}',
+        '{"release": "quoth@0.1.0", "environment": "production", "tags": ["NPU"]}',
+        '{"release": "quoth@0.1.0", "environment": "production", "tags": {"a": 1}}',
+        '{"release": "quoth@0.1.0", "environment": "production", "tags": {"a": "b\\n"}}',
+    ],
+)
 def test_an_unusable_saved_context_is_dropped(saved, tmp_path, monkeypatch):
     path = tmp_path / "crash.prev.json"
     path.write_text(saved)
     monkeypatch.setattr(log, "previous_crash_context", path)
 
-    assert crash_reports._saved_context() == {}
+    assert crash_reports._saved_context() is None
 
 
-def test_the_saved_context_reads_back_only_what_quoth_writes(tmp_path, monkeypatch):
+def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
     # One file stands in for both, so the context written is the one read back.
     monkeypatch.setattr(log, "crash_context", tmp_path / "crash.json")
     monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.json")
@@ -334,24 +344,44 @@ def test_the_saved_context_reads_back_only_what_quoth_writes(tmp_path, monkeypat
     monkeypatch.setattr(crash_reports, "_openvino_active", None)
     crash_reports.note_context(True)
     written = json.loads(log.crash_context.read_text())
-    log.crash_context.write_text(
-        json.dumps({**written, "environment": "has spaces", "user": "alice"})
-    )
 
-    assert set(written) == set(crash_reports._CONTEXT_KEYS)
-    del written["environment"]
+    assert written["tags"] == {
+        **crash_reports._tags(),
+        "device": "NPU",
+        "openvino_active": "true",
+    }
     assert crash_reports._saved_context() == written
     assert not log.previous_crash_context.exists()
 
 
-def test_a_native_crash_never_takes_the_sending_runs_backend(monkeypatch):
+def test_a_stack_without_saved_context_is_described_by_this_run(tmp_path, monkeypatch):
+    import sentry_sdk
+
+    sent = []
+    monkeypatch.setattr(
+        sentry_sdk, "capture_event", lambda event, hint: sent.append(event)
+    )
+    monkeypatch.setattr(crash_reports, "_enabled", True)
+    monkeypatch.setattr(crash_reports, "_tags", lambda: {"install": "system"})
+    monkeypatch.setattr(crash_reports, "_device", "CPU")
+    monkeypatch.setattr(log, "previous_crash_log", tmp_path / "crash.prev.log")
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
+    log.previous_crash_log.write_text("Fatal Python error: Aborted\n")
+    crash_reports.report_native_crash()
+
+    (event,) = sent
+    assert (event["release"], event["environment"]) == crash_reports._identity()
+    assert event["tags"] == {"install": "system", "device": "CPU"}
+
+
+def test_a_native_crash_never_takes_the_sending_runs_tags(monkeypatch):
     monkeypatch.setattr(crash_reports, "_tags", lambda: {"install": "system"})
     monkeypatch.setattr(crash_reports, "_device", "GPU")
     monkeypatch.setattr(crash_reports, "_openvino_active", True)
     native = {"exception": {"values": [{"type": "NativeCrash"}]}, "tags": {}}
     error = {"exception": {"values": [{"type": "RuntimeError"}]}}
 
-    assert crash_reports._prepare(native, {})["tags"] == {"install": "system"}
+    assert crash_reports._prepare(native, {})["tags"] == {}
     assert crash_reports._prepare(error, {})["tags"] == {
         "install": "system",
         "device": "GPU",

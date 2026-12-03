@@ -227,8 +227,8 @@ def install_file_log() -> None:
 # restart for crash_reports (or the user) to pick up.
 crash_log = log_dir / "crash.log"
 previous_crash_log = log_dir / "crash.prev.log"
-# The running release and backend, saved by crash_reports and rotated with crash.log
-# so a report describes the run that crashed, not the one that sends it.
+# This run's release and tags, saved by crash_reports and rotated with crash.log so a
+# report describes the run that crashed, not the one that sends it.
 crash_context = log_dir / "crash.json"
 previous_crash_context = log_dir / "crash.prev.json"
 # faulthandler keeps the file descriptor, not the object; the handle lives here so

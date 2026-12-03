@@ -7,10 +7,10 @@ Off by default. When the user turns them on, an uncaught exception (main loop, G
 callback or thread) or an exception logged at ERROR becomes one Sentry event, once per
 run for a failure that repeats at the same place. A native crash's faulthandler stack
 (see `log.install_crash_hooks`) is sent at the next launch with reports on, or as they
-are turned on, with the crashing thread's frames and the release and backend that run
-used. Nothing else leaves the machine: no sessions, breadcrumbs, local variables,
-hostname, exception values, log messages or home path, and never audio or text. This
-is the only module that touches `sentry_sdk`.
+are turned on, with the crashing thread's frames and that run's release and tags, or
+this run's if it saved none. Nothing else leaves the machine: no sessions,
+breadcrumbs, local variables, hostname, exception values, log messages or home path,
+and never audio or text. This is the only module that touches `sentry_sdk`.
 
 The SDK is imported only once reports are on, since the import alone costs about 160 ms
 of startup.
@@ -61,9 +61,8 @@ _NATIVE_SIGNAL = re.compile(r"^Fatal Python error: ([\w ]+)$", re.M)
 _APP_FILE = re.compile(
     r"^.*/(?:site-packages|dist-packages|src)/(quoth/(?!_vendor/)[\w/]+)\.py$"
 )
-# What `save_context` writes; read back strictly, since the file sits on disk.
-_CONTEXT_KEYS = ("release", "environment", "device", "openvino_active")
-_CONTEXT_VALUE = re.compile(r"[\w.@+-]{1,80}")
+# A saved context's strings come back from disk: printable, at most a tag's length.
+_CONTEXT_VALUE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,200}")
 _enabled = False
 _reported: set[tuple] = set()
 _device: str | None = None
@@ -133,7 +132,8 @@ def report_native_crash() -> None:
     }
     if frames := _native_frames(stack):
         exception["stacktrace"] = {"frames": frames}
-    context = _saved_context()
+    # A stack from a build that saved no context is described by this run.
+    context = _saved_context() or _context()
     # The signal joins the grouping, as a crash on a thread Python doesn't run (a ggml
     # or driver worker) has no frames of its own to tell an abort from a segfault.
     signal = _NATIVE_SIGNAL.search(stack)
@@ -141,10 +141,7 @@ def report_native_crash() -> None:
         "exception": {"values": [exception]},
         "level": "fatal",
         "fingerprint": ["{{ default }}", signal[1] if signal else "unknown"],
-        # None, for a crashed run that saved no context, lets the SDK use this run's.
-        "release": context.pop("release", None),
-        "environment": context.pop("environment", None),
-        "tags": context,
+        **context,
     }
     sentry_sdk.capture_event(
         event,
@@ -234,15 +231,15 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     contexts.pop("trace", None)
     if not contexts:
         event.pop("contexts", None)
-    event.setdefault("tags", {}).update(_tags())
-    # A native crash carries the backend of the run that crashed, never this run's.
+    # A native crash carries the tags of the run that crashed, never this run's.
     if not native:
-        event["tags"].update(_backend_tags())
+        event.setdefault("tags", {}).update(_run_tags())
     return _scrub(event)
 
 
-def _backend_tags() -> dict[str, str]:
-    tags = {}
+def _run_tags() -> dict[str, str]:
+    """Where this run is installed and which backend it uses."""
+    tags = dict(_tags())
     if _device:
         tags["device"] = _device
     if _openvino_active is not None:
@@ -251,29 +248,35 @@ def _backend_tags() -> dict[str, str]:
 
 
 def save_context() -> None:
-    """Keep the release and backend beside crash.log, for a native crash's report."""
-    release, environment = _identity()
-    context = {"release": release, "environment": environment, **_backend_tags()}
+    """Keep this run's release and tags beside crash.log, for a native crash."""
     try:
-        log.crash_context.write_text(json.dumps(context))
+        log.crash_context.write_text(json.dumps(_context()))
     except OSError as e:
         logger.debug("Crash context not saved ({})", e)
 
 
-def _saved_context() -> dict[str, str]:
-    """Read and delete the crashed run's context, keeping known keys, plain values."""
+def _context() -> dict:
+    """Return the release, environment and tags that describe this run."""
+    release, environment = _identity()
+    return {"release": release, "environment": environment, "tags": _run_tags()}
+
+
+def _saved_context() -> dict | None:
+    """Read and delete the crashed run's context; None if missing or malformed."""
     try:
         saved = json.loads(log.previous_crash_context.read_text())
         log.previous_crash_context.unlink()
-        return {
-            key: value
-            for key, value in saved.items()
-            if key in _CONTEXT_KEYS
-            and isinstance(value, str)
-            and _CONTEXT_VALUE.fullmatch(value)
-        }
-    except (OSError, ValueError, AttributeError):  # AttributeError: not a JSON object
-        return {}
+        release, environment, tags = (
+            saved["release"],
+            saved["environment"],
+            saved["tags"],
+        )
+        strings = [release, environment, *tags, *tags.values()]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return None
+    if not all(isinstance(s, str) and _CONTEXT_VALUE.fullmatch(s) for s in strings):
+        return None
+    return {"release": release, "environment": environment, "tags": tags}
 
 
 def _native_frames(stack: str) -> list[dict]:
