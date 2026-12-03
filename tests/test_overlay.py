@@ -163,6 +163,30 @@ class TestOverlayState:
         region = surface.set_input_region.call_args.args[0]
         assert region.is_empty()
 
+    @pytest.mark.parametrize("source", ["desktop theme", "style.css"])
+    def test_a_stylesheet_that_paints_windows_leaves_the_idle_surface_clear(
+        self, source
+    ):
+        # Neither the desktop theme's gtk.css nor the user's style.css may draw the
+        # always-mapped idle overlay as a box over the desktop.
+        from quoth import brand
+        from tests.support import appearance
+        from tests.support.gtk import _next_frame
+
+        pill = self._make_pill()
+        theme = (
+            "window, * { background-color: #282828; border: 3px solid #808080;"
+            " box-shadow: inset 0 0 0 20px #808080; outline: 3px solid #808080; }"
+        )
+        priority = {
+            "desktop theme": brand.SKIN_PRIORITY,
+            "style.css": brand.USER_CSS_PRIORITY,
+        }
+        with appearance(theme, dark=True, priority=priority[source]):
+            pill.prewarm()
+            frame, _ = _next_frame(pill)
+        assert not any(frame)
+
     def test_mapping_keeps_the_idle_surface_click_through(self):
         # A newly mapped surface takes clicks over its whole rectangle, so the map
         # handler must set the empty region again while IDLE.
