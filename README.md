@@ -204,9 +204,8 @@ Quoth is built with [GTK 4](https://gtk.org),
 [PyGObject](https://gitlab.gnome.org/GNOME/pygobject),
 [GStreamer](https://gstreamer.freedesktop.org),
 [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell),
-[OpenVINO](https://github.com/openvinotoolkit/openvino),
-[ThorVG](https://github.com/thorvg/thorvg) and
-[libportal](https://github.com/flatpak/libportal), on top of whisper.cpp and the
+[OpenVINO](https://github.com/openvinotoolkit/openvino) and
+[ThorVG](https://github.com/thorvg/thorvg), on top of whisper.cpp and the
 Whisper models. It pastes with [wl-clipboard](https://github.com/bugaevc/wl-clipboard),
 [ydotool](https://github.com/ReimuNotMoe/ydotool) and
 [wtype](https://github.com/atx/wtype), and detects speech with

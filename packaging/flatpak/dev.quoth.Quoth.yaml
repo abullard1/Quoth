@@ -119,49 +119,12 @@ modules:
         commands:
           - sed -i '/add_subdirectory(manpage)/d' CMakeLists.txt
 
-  # The runtime's PyGObject releases transferred shortcut objects twice.
-  - name: pygobject
-    buildsystem: meson
-    config-opts:
-      - -Dtests=false
-      - -Dpycairo=enabled
-      - --wrap-mode=nofallback
-    post-install:
-      - install -Dm644 "$FLATPAK_BUILDER_BUILDDIR/COPYING" /app/share/licenses/pygobject/COPYING
-    sources:
-      - type: archive
-        url: https://download.gnome.org/sources/pygobject/3.56/pygobject-3.56.3.tar.gz
-        sha256: 12760e4a0e3d04b6eb95e06f7a27e362c826d567ea613373a92c003b6c70d2d6
-      - type: patch
-        path: pygobject-transfer-full.patch
-
-  # GlobalShortcuts uses the core GIR API; no toolkit backend is needed.
-  - name: libportal
-    buildsystem: meson
-    config-opts:
-      - -Dbackend-gtk3=disabled
-      - -Dbackend-gtk4=disabled
-      - -Dbackend-qt5=disabled
-      - -Dbackend-qt6=disabled
-      - -Dintrospection=true
-      - -Dvapi=false
-      - -Ddocs=false
-      - -Dtests=false
-      - -Dportal-tests=false
-    post-install:
-      - install -Dm644 "$FLATPAK_BUILDER_BUILDDIR/COPYING" /app/share/licenses/libportal/COPYING
-    sources:
-      - type: git
-        url: https://github.com/flatpak/libportal.git
-        tag: 0.11.0
-        commit: fc4d62cfe131e8494c82f597f92b2234d584c367
-
   # --- PyPI deps, split into runtime vs build-only. python3-build-deps (hatchling, the
   # PEP 517 backend) installs before the quoth module and self-cleans from the final image;
   # python3-deps (numpy, loguru, sentry-sdk with urllib3 and certifi) ships at runtime.
-  # pycairo comes from the runtime (the quoth wheel installs --no-deps); evdev is omitted
-  # because Flatpak hotkeys use the GlobalShortcuts portal, and listener.py guards the
-  # native path. See each file's header. ---
+  # PyGObject and pycairo come from the runtime (the quoth wheel installs --no-deps);
+  # evdev is omitted because Flatpak hotkeys use the GlobalShortcuts portal, and
+  # listener.py guards the native path. See each file's header. ---
   - python3-build-deps.yaml
   - python3-deps.yaml
 
@@ -231,6 +194,8 @@ modules:
       - glib-compile-schemas /app/share/glib-2.0/schemas
       # The NPU compiler compiles in LLVM and MLIR, whose notices its package does not carry.
       - install -Dm644 data/licenses/LICENSE.npu-compiler-llvm /app/share/licenses/intel-npu-compiler/LICENSE.llvm
+      # NumPy's bundled libquadmath is LGPL-2.1, whose text its wheel does not carry.
+      - install -Dm644 data/licenses/LICENSE.lgpl-2.1 /app/share/licenses/libquadmath/COPYING.LIB
     sources:
       # The app, as the release's git-archive asset. Its sha is filled in only in the
       # published manifest, generated from the released bytes; the .flatpakvalidate

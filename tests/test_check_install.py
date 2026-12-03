@@ -251,16 +251,15 @@ def _fake_install(
             "openvino/LICENSE",
             "wl-clipboard/COPYING",
             "wl-clipboard/PROTOCOL-NOTICES",
-            "libportal/COPYING",
             "wtype/LICENSE",
             "wtype/PROTOCOL-NOTICES",
             "ydotool/LICENSE",
-            "pygobject/COPYING",
             "intel-npu-driver/LICENSE.md",
             "intel-npu-driver/third-party-programs.txt",
             "intel-npu-compiler/LICENSE",
             "intel-npu-compiler/LICENSE.llvm",
             "level-zero/LICENSE",
+            "libquadmath/COPYING.LIB",
         ):
             _write(environment / "share/licenses" / notice, "license\n")
         # The NPU driver, its loader and its compiler, in the Flatpak's own lib dir.
@@ -297,13 +296,6 @@ def _fake_install(
     _write(site / "certifi" / "__init__.py")
     _write(site / "urllib3" / "__init__.py", '__version__ = "2.8.0"\n')
     shutil.copytree(_FAKE_GI, site / "gi")
-    if channel == "flatpak":
-        # The check requires the Flatpak's own PyGObject, under /app.
-        with (site / "gi" / "__init__.py").open("a") as stream:
-            stream.write(
-                "__file__ = '/app/lib/python3/site-packages/gi/__init__.py'\n"
-                "class _gi: __file__ = '/app/lib/python3/site-packages/gi/_gi.so'\n"
-            )
     sentry_root = package / "_vendor" if channel == "debian" else site
     sentry_version = "2.73.0" if channel == "arch" else "2.72.0"
     _write(
@@ -985,20 +977,6 @@ def test_package_contract_rejects_extra_identity_keys(tmp_path):
     assert "FAIL build identity" in result.stdout
 
 
-@pytest.mark.parametrize("module", ["gi", "_gi"])
-def test_flatpak_rejects_runtime_pygobject(tmp_path, module):
-    python, package = _fake_install(tmp_path, "flatpak")
-    gi_init = package.parent / "gi" / "__init__.py"
-    with gi_init.open("a") as stream:
-        target = "__file__" if module == "gi" else "_gi.__file__"
-        stream.write(f"{target} = '/usr/lib/python3/site-packages/gi/runtime.so'\n")
-
-    result = _run_contract(python, "flatpak")
-
-    assert result.returncode == 1
-    assert "FAIL PyGObject uses bundled ownership fix" in result.stdout
-
-
 @pytest.mark.parametrize(
     ("stdout", "stderr", "returncode", "expected"),
     [
@@ -1444,23 +1422,6 @@ def test_debian_helper_probe_requires_the_bundled_tool(execution_context, tool, 
     assert f"bundled {tool} absent" in detail
 
 
-def test_package_contract_rejects_missing_xdp_session_method(tmp_path):
-    python, package = _fake_install(tmp_path, "flatpak")
-    repository = package.parent / "gi" / "repository" / "__init__.py"
-    repository.write_text(
-        repository.read_text().replace(
-            "configure_shortcuts = configure_shortcuts_finish = close = object()",
-            "configure_shortcuts = configure_shortcuts_finish = object()",
-        )
-    )
-
-    result = _run_contract(python, "flatpak")
-
-    assert result.returncode == 1
-    assert "FAIL Xdp portal API imports" in result.stdout
-    assert "GlobalShortcutsSession.close" in result.stdout
-
-
 def test_package_contract_rejects_unresolved_packaged_dependency(tmp_path):
     python, _package = _fake_install(tmp_path, "debian")
     _command(
@@ -1506,7 +1467,7 @@ _SITE_PACKAGES = (
         ),
         (
             "flatpak",
-            "share/licenses/libportal/COPYING",
+            "share/licenses/ydotool/LICENSE",
             "Flatpak module notices installed",
         ),
         *(
