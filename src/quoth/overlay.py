@@ -31,7 +31,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 from loguru import logger
 
-from quoth import environment, presentation
+from quoth import brand, environment, presentation
 from quoth.easing import ease
 from quoth.pill_render import (
     LABEL_LEFT_X,
@@ -83,6 +83,27 @@ _REGION_SPAN = 1 << 16
 # Error auto-dismiss (Material 3's 4-10s band for action-less transients).
 ERROR_HIDE_MS = 5000
 
+_UNSTYLED_CSS: Gtk.CssProvider | None = None
+
+
+def _install_unstyled_css() -> None:
+    """Keep every stylesheet off the overlay, once for the process.
+
+    The overlay draws everything itself and its idle surface stays mapped, so a
+    theme that paints windows would show a box there. GTK ranks providers by
+    priority before selectors, so this reset sits above the theme and style.css.
+    """
+    global _UNSTYLED_CSS
+    if _UNSTYLED_CSS is not None:
+        return
+    _UNSTYLED_CSS = Gtk.CssProvider()
+    _UNSTYLED_CSS.load_from_string(
+        "window.quoth-overlay, window.quoth-overlay * { all: unset; }"
+    )
+    Gtk.StyleContext.add_provider_for_display(
+        Gdk.Display.get_default(), _UNSTYLED_CSS, brand.OVERLAY_PRIORITY
+    )
+
 
 class WaveformPill(Gtk.Window):
     """The floating overlay window, drawing the pill or the orb for each state.
@@ -132,17 +153,8 @@ class WaveformPill(Gtk.Window):
         self._hide_pending = False
         self._frozen_amplitudes = [0.0] * NUM_BARS
 
-        # The overlay draws everything itself, and its idle surface stays mapped, so no
-        # stylesheet may draw on it. Priority beats selectors in GTK, so this sits
-        # above the desktop theme's gtk.css (USER) and Quoth's style.css (USER + 1).
-        self.add_css_class("quoth-pill")
-        css = Gtk.CssProvider()
-        css.load_from_string("window.quoth-pill, window.quoth-pill * { all: unset; }")
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
-            css,
-            Gtk.STYLE_PROVIDER_PRIORITY_USER + 2,
-        )
+        self.add_css_class("quoth-overlay")
+        _install_unstyled_css()
 
         # Layer-shell positioning where the compositor grants it, which only
         # `presentation.overlay_available()` decides.

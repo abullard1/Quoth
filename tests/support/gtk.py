@@ -86,8 +86,11 @@ def wait_until(predicate, timeout: float = 3.0) -> None:
 
 
 @contextmanager
-def appearance(stylesheet: str, *, dark: bool):
+def appearance(stylesheet: str, *, dark: bool, priority: int | None = None):
     """Show widgets in one colour scheme with `stylesheet`, and animations off.
+
+    The stylesheet loads at `priority`, by default USER, where a desktop theme's
+    gtk.css sits.
 
     With animations off a dialog or page opens at once, so a frame measured is the
     settled one. Everything changed is put back on exit.
@@ -105,7 +108,9 @@ def appearance(stylesheet: str, *, dark: bool):
             Adw.ColorScheme.FORCE_DARK if dark else Adw.ColorScheme.FORCE_LIGHT
         )
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
+            Gdk.Display.get_default(),
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER if priority is None else priority,
         )
         settings.set_property("gtk-enable-animations", False)
         yield
