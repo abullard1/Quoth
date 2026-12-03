@@ -20,7 +20,7 @@ Storefronts (such as Flathub) use vellum (`#dcc49c`) for light and sepia (`#6147
 
 ## GTK mapping (`src/quoth/brand.py`)
 
-- **Priority and overrides**: `brand.py` loads `@define-color accent_*` and surface overrides at `USER` priority so desktop theme overrides (such as COSMIC's GTK config) do not override Quoth's skin; the user's `~/.config/quoth/style.css` loads at `USER+1` and always wins.
+- **Priority and overrides**: `brand.py` loads `@define-color accent_*` and surface overrides at `USER` priority so desktop theme overrides (such as COSMIC's GTK config) do not override Quoth's skin; the user's `~/.config/quoth/style.css` loads at `USER+1` and wins on Quoth's windows. The overlay draws itself, so a reset at `USER+2` keeps every stylesheet off it. `brand.py` names this order.
 - **Dark ink scale vs light/high-contrast**: the Default skin supplies the dark ink palette (`window_bg_color`, `dialog_bg_color`, `view_bg_color`, `card_bg_color`, `popover_bg_color`), deriving contrasting standalone accent ink via OKLab lightness, while leaving light schemes and High Contrast on native Adwaita surfaces.
 - **Skins vs overlay themes**: app skins (`skin.py`) only recolour the desktop window; overlay colours and geometry (`theme.py` / `theme.toml`) remain separate. Skin selectors preview palette bands using resolved colours (or neutral patterned bands for native/derived roles).
 - **Buttons**: primary actions use a pill CTA styling (`suggested-action`), with at most one filled primary CTA per page; secondary actions take a hairline ghost style or standard Adwaita pills.
