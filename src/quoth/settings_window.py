@@ -491,7 +491,10 @@ class SettingsWindow(Adw.PreferencesWindow):
                 tooltip_text="Copy",
             )
             copy.add_css_class("flat")
-            copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy"])
+            copy.update_property(
+                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+                ["Copy", line.text],
+            )
             copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
             row.add_suffix(copy)
             group.add(row)

@@ -978,3 +978,25 @@ def test_a_run_that_lands_after_close_touches_no_widgets(
     optimize._optimize = None
     optimize._stack = None
     benchmark.finish(object())
+
+
+def test_copying_a_portal_line_says_so_while_the_shortcut_needs_its_key(
+    assistant_factory, monkeypatch
+):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts(status="needs-key")
+    portal.version = 1
+    assistant = assistant_factory(portal_shortcuts=portal)
+    assistant._advance()
+    assistant._advance()
+    clipboard = Mock()
+    monkeypatch.setattr(assistant._win, "get_clipboard", lambda: clipboard)
+
+    rows = assistant._portal_config_lines
+    assert rows and all(row.get_visible() for row in rows)
+    from gi.repository import Gtk
+
+    next(w for w in descendants(rows[0]) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once()
+    assert assistant._shortcut_status.get_visible()
+    assert assistant._shortcut_status.get_label().startswith("Copied")

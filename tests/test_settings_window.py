@@ -608,3 +608,21 @@ def test_expander_rows_are_named_by_their_titles_not_their_tooltips(every_group)
     switch = next(w for w in descendants(keep) if isinstance(w, Gtk.Switch))
     relation = Gtk.AccessibleRelation.LABELLED_BY
     assert accessible_mismatch(switch, relation, keep) is None
+
+
+def test_hyprland_portal_lines_show_while_the_shortcut_needs_its_key(
+    settings_window, monkeypatch
+):
+    # Hyprland's portal leaves the key to its config file, so the lines stay until
+    # the desktop manages the shortcut itself.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts()
+    portal.version = 1
+    dialog = settings_window(Config(), portal_shortcuts=portal)
+
+    for status, shown in (("needs-key", True), ("ready", True), ("unavailable", False)):
+        portal.change(status)
+        assert all(row.get_visible() == shown for row in dialog._config_rows)
+    portal.version = 2
+    portal.change("ready", "Super+D")
+    assert not any(row.get_visible() for row in dialog._config_rows)

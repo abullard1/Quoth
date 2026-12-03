@@ -1029,9 +1029,9 @@ class OnboardingAssistant:
             place.add_css_class("caption")
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             row.append(place)
-            text = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            text.set_halign(Gtk.Align.CENTER)
-            row.append(text)
+            line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            line_box.set_halign(Gtk.Align.CENTER)
+            row.append(line_box)
             label = Gtk.Label(label=line.text, selectable=True, wrap=True)
             label.add_css_class("monospace")
             copy = Gtk.Button(
@@ -1040,10 +1040,13 @@ class OnboardingAssistant:
                 valign=Gtk.Align.CENTER,
             )
             copy.add_css_class("flat")
-            copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy"])
+            copy.update_property(
+                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+                ["Copy", line.text],
+            )
             copy.connect("clicked", lambda _button, text=line.text: self._copy(text))
-            text.append(label)
-            text.append(copy)
+            line_box.append(label)
+            line_box.append(copy)
             box.append(row)
             rows.append(row)
         return rows
@@ -1105,6 +1108,7 @@ class OnboardingAssistant:
     def _say_shortcut_status(self, text: str) -> None:
         """Show `text` as the shortcut status and read it out, as a toast would be."""
         self._shortcut_status.set_label(text)
+        self._shortcut_status.set_visible(True)
         self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
     def _copy(self, text: str) -> None:

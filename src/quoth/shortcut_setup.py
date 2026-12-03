@@ -99,6 +99,8 @@ def toggle_lines() -> tuple[ConfigLine, ...]:
     Config lines on Hyprland and Sway, which keep their keys in a config file, else
     the bare command for a custom shortcut.
     """
+    # Super+Shift+D is free in the stock Hyprland and Sway configs and is not the
+    # native default, so a desktop binding and a native listener never both toggle.
     names = environment.desktop_names()
     cmd = toggle_command_str()
     if "hyprland" in names:
@@ -122,8 +124,6 @@ def portal_lines() -> tuple[ConfigLine, ...]:
 
 
 def _hyprland_lines(lua_action: str, conf_action: str) -> tuple[ConfigLine, ...]:
-    # Super+Shift+D is free in the stock configs and is not the native default, so a
-    # desktop binding and a native listener never both toggle on one press.
     return (
         ConfigLine(f'hl.bind("SUPER + SHIFT + D", {lua_action})', "hyprland.lua"),
         ConfigLine(f"bind = SUPER SHIFT, D, {conf_action}", "hyprland.conf"),
