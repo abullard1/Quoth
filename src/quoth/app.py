@@ -17,6 +17,7 @@ purpose.
 """
 
 import functools
+import locale
 import os
 import signal
 import sys
@@ -1217,7 +1218,7 @@ class QuothApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_USER + 1,
+            brand.USER_CSS_PRIORITY,
         )
         logger.debug("User style.css loaded from {}", css_path)
 
@@ -1836,5 +1837,9 @@ def main() -> int:
     # Notifications and untitled windows show this; unset, GLib falls back to the
     # program name "quoth". GLib warns if it is set twice, so only here.
     GLib.set_application_name("Quoth")
+    # Importing Gtk set every locale category from the environment, and OpenVINO's
+    # NPU encoder computes wrong results under a decimal-comma LC_NUMERIC, so numbers
+    # stay C. setlocale is process-wide, so this runs before the app's own threads.
+    locale.setlocale(locale.LC_NUMERIC, "C")
     app = QuothApp()
     return app.run(sys.argv)
