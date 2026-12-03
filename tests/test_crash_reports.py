@@ -305,10 +305,9 @@ Current thread's C stack trace (most recent call first):
 
 
 @pytest.mark.parametrize("stack", _DUMPS)
-def test_a_native_crash_is_grouped_by_the_crashing_thread(stack, monkeypatch):
+def test_a_native_crash_is_grouped_by_the_crashing_thread(stack):
     package = Path("/usr/lib/python3/dist-packages/quoth")
-    monkeypatch.setattr(crash_reports, "_PACKAGE_DIR", package)
-    frames = crash_reports._native_frames(stack)
+    frames = crash_reports._native_frames(stack, package)
 
     assert [(frame["function"], frame.get("module")) for frame in frames] == [
         ("__init__", "quoth.whisper"),
@@ -316,18 +315,22 @@ def test_a_native_crash_is_grouped_by_the_crashing_thread(stack, monkeypatch):
         ("run", None),
         ("draw", "quoth.ui.view"),
     ]
-    assert crash_reports._native_frames("Fatal Python error: Aborted\n") == []
+    assert crash_reports._native_frames("Fatal Python error: Aborted\n", package) == []
+
+
+_RUN = {"release": "quoth@0.1.0", "environment": "production", "package": "/q/quoth"}
 
 
 @pytest.mark.parametrize(
     "saved",
     [
         "not json",
-        '["quoth@0.1.0"]',
-        '{"release": "quoth@0.1.0", "environment": "production"}',
-        '{"release": "quoth@0.1.0", "environment": "production", "tags": ["NPU"]}',
-        '{"release": "quoth@0.1.0", "environment": "production", "tags": {"a": 1}}',
-        '{"release": "quoth@0.1.0", "environment": "production", "tags": {"a": "b\\n"}}',
+        json.dumps(["quoth@0.1.0"]),
+        json.dumps(_RUN),
+        json.dumps({**_RUN, "tags": ["NPU"]}),
+        json.dumps({**_RUN, "tags": {"device": 1}}),
+        json.dumps({**_RUN, "tags": {"device": "NPU\n"}}),
+        json.dumps({**_RUN, "package": None, "tags": {}}),
     ],
 )
 def test_an_unusable_saved_context_is_dropped(saved, tmp_path, monkeypatch):
@@ -352,6 +355,7 @@ def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
         "device": "NPU",
         "openvino_active": "true",
     }
+    assert written["package"] == os.path.dirname(crash_reports.__file__)
     assert crash_reports._saved_context() == written
     assert not log.previous_crash_context.exists()
 

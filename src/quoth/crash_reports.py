@@ -119,10 +119,10 @@ def report_native_crash() -> None:
         "type": "NativeCrash",
         "mechanism": {"type": "faulthandler", "handled": False},
     }
-    if frames := _native_frames(stack):
-        exception["stacktrace"] = {"frames": frames}
     # A stack from a build that saved no context is described by this run.
     context = _saved_context() or _context()
+    if frames := _native_frames(stack, Path(_scrub(context.pop("package")))):
+        exception["stacktrace"] = {"frames": frames}
     # The signal, named on the dump's first line, joins the grouping: a crash on a
     # thread Python doesn't run (a ggml or driver worker) has no frames of its own.
     signal = stack.partition("\n")[0].removeprefix("Fatal Python error: ")
@@ -245,9 +245,15 @@ def save_context() -> None:
 
 
 def _context() -> dict:
-    """Return the release, environment and tags that describe this run."""
+    """Return the release, environment, tags and package path that describe this run."""
     release, environment = _identity()
-    return {"release": release, "environment": environment, "tags": _run_tags()}
+    return {
+        "release": release,
+        "environment": environment,
+        "tags": _run_tags(),
+        # As imported, unresolved, which is how faulthandler names this run's files.
+        "package": os.path.dirname(__file__),
+    }
 
 
 def _saved_context() -> dict | None:
@@ -255,27 +261,32 @@ def _saved_context() -> dict | None:
     try:
         saved = json.loads(log.previous_crash_context.read_text())
         log.previous_crash_context.unlink()
-        release, environment, tags = (
+        release, environment, tags, package = (
             saved["release"],
             saved["environment"],
             saved["tags"],
+            saved["package"],
         )
-        strings = [release, environment, *tags, *tags.values()]
+        strings = [release, environment, package, *tags, *tags.values()]
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return None
     if not all(isinstance(s, str) and _CONTEXT_VALUE.fullmatch(s) for s in strings):
         return None
-    return {"release": release, "environment": environment, "tags": tags}
+    return {
+        "release": release,
+        "environment": environment,
+        "tags": tags,
+        "package": package,
+    }
 
 
-def _native_frames(stack: str) -> list[dict]:
+def _native_frames(stack: str, package: Path) -> list[dict]:
     """Return the crashing thread's frames from a faulthandler dump, oldest first.
 
-    Frames make each native crash cause its own Sentry issue. Files of this installed
-    package, not its vendored SDK, get a `module`, which `in_app_include` marks as app
-    code. The stack is scrubbed, so the package path is too.
+    Frames make each native crash cause its own Sentry issue. Files in the crashed
+    run's `package`, not its vendored SDK, get a `module`, which `in_app_include` marks
+    as app code.
     """
-    package = Path(_scrub(str(_PACKAGE_DIR)))
     vendor = package / "_vendor"
     # Each thread is a block ending in a blank line, and only the crashing thread's
     # header starts "Current thread 0x".
