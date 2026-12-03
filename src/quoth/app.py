@@ -17,6 +17,7 @@ purpose.
 """
 
 import functools
+import locale
 import os
 import signal
 import sys
@@ -1834,5 +1835,9 @@ def main() -> int:
     # Notifications and untitled windows show this; unset, GLib falls back to the
     # program name "quoth". GLib warns if it is set twice, so only here.
     GLib.set_application_name("Quoth")
+    # Importing Gtk sets every locale category from the environment. A decimal-comma
+    # LC_NUMERIC makes the OpenVINO encoder return garbage on the NPU, so numbers
+    # stay in the C locale; set before any thread starts, since setlocale is global.
+    locale.setlocale(locale.LC_NUMERIC, "C")
     app = QuothApp()
     return app.run(sys.argv)

@@ -2831,3 +2831,25 @@ def test_main_names_the_application_for_notifications():
         assert app_module.main() == 0
 
     assert steps.mock_calls[:2] == [call.name("Quoth"), call.app()]
+
+
+def test_main_keeps_numbers_in_the_c_locale_before_the_app_starts():
+    # A decimal-comma LC_NUMERIC garbles NPU transcriptions; the app's threads must
+    # never see one.
+    import locale
+
+    from quoth import app as app_module
+
+    steps = MagicMock()
+    with (
+        patch.object(app_module.GLib, "set_application_name"),
+        patch.object(app_module.locale, "setlocale", steps.setlocale),
+        patch("quoth.app.QuothApp", steps.app),
+    ):
+        steps.app.return_value.run.return_value = 0
+        app_module.main()
+
+    assert steps.mock_calls[:2] == [
+        call.setlocale(locale.LC_NUMERIC, "C"),
+        call.app(),
+    ]
