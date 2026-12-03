@@ -8,9 +8,9 @@ callback or thread) or an exception logged at ERROR becomes one Sentry event, on
 run for a failure that repeats at the same place. A native crash's faulthandler stack
 (see `log.install_crash_hooks`) is sent at the next launch with reports on, or as they
 are turned on, with the crashing thread's frames and the release and backend that run
-used. Nothing else leaves the machine: no sessions, breadcrumbs, local
-variables, hostname, exception values, log messages or home path, and never audio or
-text. This is the only module that touches `sentry_sdk`.
+used. Nothing else leaves the machine: no sessions, breadcrumbs, local variables,
+hostname, exception values, log messages or home path, and never audio or text. This
+is the only module that touches `sentry_sdk`.
 
 The SDK is imported only once reports are on, since the import alone costs about 160 ms
 of startup.
@@ -48,16 +48,19 @@ NOTICE_HELP = "Opens the privacy notice in the browser"
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _VENDOR_DIR = _PACKAGE_DIR / "_vendor"
 _IDENTITY_PATH = _PACKAGE_DIR / "lib" / "build-identity.json"
-# faulthandler's dump: the crashing thread's block, then one line for each frame.
+# A faulthandler dump's "Current thread" block runs to the next blank line (3.14 adds
+# the thread's name to its header); each frame is `  File "path", line N in name`.
 _CURRENT_THREAD = re.compile(
     r"^Current thread 0x[0-9a-f]+ .*?\n(.*?)(?:\n\n|\Z)", re.M | re.S
 )
 _NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
-# A module of the installed package or of a checkout's src, never the vendored SDK;
-# the greedy start takes the last such directory, as in a checkout at ~/src/quoth.
+# A Quoth module under site-, dist-packages or a checkout's src, never the vendored SDK.
+# The greedy start finds the innermost package in a checkout such as ~/src/quoth, and
+# `[\w/]` rejects dotted directories, so a frame in the checkout's .venv stays out.
 _APP_FILE = re.compile(
     r"^.*/(?:site-packages|dist-packages|src)/(quoth/(?!_vendor/)[\w/]+)\.py$"
 )
+# What `_save_context` writes; read back strictly, since the file sits on disk.
 _CONTEXT_KEYS = ("release", "environment", "device", "openvino_active")
 _CONTEXT_VALUE = re.compile(r"[\w.@+-]{1,80}")
 _enabled = False
@@ -95,14 +98,14 @@ def set_enabled(enabled: bool) -> None:
 
 
 def note_device(device: str) -> None:
-    """Record the requested backend (CPU, GPU, NPU), tagged on reports for triage."""
+    """Record the requested backend (CPU, GPU, NPU) for reports and native crashes."""
     global _device
     _device = device
     _save_context()
 
 
 def note_context(openvino_active: bool | None) -> None:
-    """Record whether the current context's NPU offload initialised; None clears it."""
+    """Record whether the NPU offload initialised (None clears it), as note_device."""
     global _openvino_active
     _openvino_active = openvino_active
     _save_context()
@@ -129,14 +132,14 @@ def report_native_crash() -> None:
     }
     if frames := _native_frames(stack):
         exception["stacktrace"] = {"frames": frames}
-    # The SDK fills in this run's release for a crashed run that saved none.
-    tags = _saved_context()
+    context = _saved_context()
     event = {
         "exception": {"values": [exception]},
         "level": "fatal",
-        "release": tags.pop("release", None),
-        "environment": tags.pop("environment", None),
-        "tags": tags,
+        # None, for a crashed run that saved no context, lets the SDK use this run's.
+        "release": context.pop("release", None),
+        "environment": context.pop("environment", None),
+        "tags": context,
     }
     sentry_sdk.capture_event(
         event,
@@ -226,7 +229,8 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     contexts.pop("trace", None)
     if not contexts:
         event.pop("contexts", None)
-    # A native crash carries the backend of the run that crashed, never this run's.
+    # A native crash carries the backend of the run that crashed, never this run's;
+    # an event's own tags win over this run's.
     backend = {} if native else _backend_tags()
     event["tags"] = {**_tags(), **backend, **event.get("tags", {})}
     return _scrub(event)
@@ -252,29 +256,26 @@ def _save_context() -> None:
 
 
 def _saved_context() -> dict[str, str]:
-    """Return the crashed run's saved context, keeping only values Quoth writes."""
+    """Read and delete the crashed run's context, keeping known keys, plain values."""
     try:
         saved = json.loads(log.previous_crash_context.read_text())
         log.previous_crash_context.unlink()
-    except (OSError, ValueError):
+        return {
+            key: value
+            for key, value in saved.items()
+            if key in _CONTEXT_KEYS
+            and isinstance(value, str)
+            and _CONTEXT_VALUE.fullmatch(value)
+        }
+    except (OSError, ValueError, AttributeError):  # AttributeError: not a JSON object
         return {}
-    if not isinstance(saved, dict):
-        return {}
-    return {
-        key: value
-        for key, value in saved.items()
-        if key in _CONTEXT_KEYS
-        and isinstance(value, str)
-        and _CONTEXT_VALUE.fullmatch(value)
-    }
 
 
 def _native_frames(stack: str) -> list[dict]:
     """Return the crashing thread's frames from a faulthandler dump, oldest first.
 
-    Frames let Sentry tell one native crash from another, so each cause is its own
-    issue. Quoth's own frames get a module name, which `in_app_include` marks as app
-    code, as it does for any other report.
+    Frames make each native crash cause its own Sentry issue. Quoth's own frames get a
+    `module`, which `in_app_include` marks as app code.
     """
     current = _CURRENT_THREAD.search(stack)
     frames = []

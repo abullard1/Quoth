@@ -134,7 +134,7 @@ previous.write_text(
     f'  File "{Path.home()}/private/src/quoth/whisper.py", line 250 in __init__\n'
     f'  File "{Path.home()}/private/native.py", line 1 in run\n'
 )
-# The crashed run's context, which a later release with another backend reports.
+# Saved by a run of another release and backend; the report must use it, not this run's.
 Path(log.previous_crash_context).write_text(
     json.dumps(
         {

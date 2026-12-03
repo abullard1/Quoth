@@ -227,8 +227,8 @@ def install_file_log() -> None:
 # restart for crash_reports (or the user) to pick up.
 crash_log = log_dir / "crash.log"
 previous_crash_log = log_dir / "crash.prev.log"
-# The release and backend in effect, which crash_reports keeps beside crash.log so a
-# report describes the run that crashed rather than the one that sends it.
+# The running release and backend, saved by crash_reports and rotated with crash.log
+# so a report describes the run that crashed, not the one that sends it.
 crash_context = log_dir / "crash.json"
 previous_crash_context = log_dir / "crash.prev.json"
 # faulthandler keeps the file descriptor, not the object; the handle lives here so
@@ -279,17 +279,18 @@ def install_crash_hooks() -> None:
     sys.unraisablehook = _log_unraisable
     try:
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        crashed = crash_log.exists() and crash_log.stat().st_size > 0
-        if crashed:
+        last_run_crashed = crash_log.exists() and crash_log.stat().st_size
+        if last_run_crashed:
             crash_log.replace(previous_crash_log)
         _crash_file = open(crash_log, "w")
     except OSError as e:
         logger.warning("Native crash stacks unavailable ({})", e)
         return
     faulthandler.enable(file=_crash_file, all_threads=True)
-    # The context travels with its stack; losing it only costs the report detail.
+    # The context follows its stack, and a crash that saved none inherits no older one.
+    # Losing it costs the report detail, never crash capture.
     with contextlib.suppress(OSError):
-        if crashed:
+        if last_run_crashed:
             previous_crash_context.unlink(missing_ok=True)
             crash_context.replace(previous_crash_context)
         crash_context.unlink(missing_ok=True)

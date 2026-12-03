@@ -273,7 +273,8 @@ class QuothApp(Adw.Application):
         # Consent applies before the modules are built, so it covers a startup failure.
         crash_reports.set_enabled(self._config.crash_reports)
         crash_reports.report_native_crash()
-        # No backend yet; a native crash before one is chosen still names this release.
+        # Saves the crash context now, so a native crash before a backend is chosen
+        # still names this release.
         crash_reports.note_context(None)
         # A logout or kill quits through do_shutdown, as Quit and Ctrl+C do; a signal
         # ignored at launch, as under nohup, stays ignored.

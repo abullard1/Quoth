@@ -327,6 +327,7 @@ def test_an_unusable_saved_context_is_dropped(saved, tmp_path, monkeypatch):
 
 
 def test_the_saved_context_reads_back_only_what_quoth_writes(tmp_path, monkeypatch):
+    # One file stands in for both, so the context written is the one read back.
     monkeypatch.setattr(log, "crash_context", tmp_path / "crash.json")
     monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.json")
     monkeypatch.setattr(crash_reports, "_device", "NPU")
