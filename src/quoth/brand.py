@@ -42,6 +42,13 @@ _ART_BACKGROUND = "#08080a"
 # The onboarding keycap's corner, which the halo around it follows.
 KEYCAP_CORNER_PX = 14
 
+# Quoth's stylesheet priorities, lowest first. The skin beats desktop accents and
+# shares USER with the desktop theme's gtk.css; the user's style.css has the last
+# word on Quoth's windows; the overlay, which draws itself, takes CSS from neither.
+SKIN_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER
+USER_CSS_PRIORITY = SKIN_PRIORITY + 1
+OVERLAY_PRIORITY = USER_CSS_PRIORITY + 1
+
 _PROVIDER: Gtk.CssProvider | None = None
 _SKIN = DEFAULT_SKIN
 _MOTION_ENABLED = True
@@ -293,10 +300,8 @@ def install(*, motion_enabled: bool = True) -> None:
     manager = Adw.StyleManager.get_default()
     manager.connect("notify::dark", _reload)
     manager.connect("notify::high-contrast", _reload)
-    # USER priority beats desktop accents; Quoth's personal style provider uses
-    # USER + 1 so it still has the last word.
     Gtk.StyleContext.add_provider_for_display(
-        Gdk.Display.get_default(), _PROVIDER, Gtk.STYLE_PROVIDER_PRIORITY_USER
+        Gdk.Display.get_default(), _PROVIDER, SKIN_PRIORITY
     )
     apply_skin(_SKIN)
 
