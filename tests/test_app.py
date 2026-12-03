@@ -2817,17 +2817,25 @@ class TestPortalIntent:
         assert calls[:3] == [7, 8, "inputs"]
 
 
-def test_main_names_the_application_for_notifications():
-    # GLib otherwise names it by the program name, which stays lower case. GLib keeps
-    # the first name a process sets, so the test process sets none.
+def test_main_sets_up_the_process_before_the_app_starts():
+    # GLib otherwise names the app by its lower-case program name, and keeps the first
+    # name a process sets, so the test process sets none. A decimal-comma LC_NUMERIC
+    # garbles NPU transcriptions, so no app thread may start before numbers are C.
+    import locale
+
     from quoth import app as app_module
 
     steps = MagicMock()
     with (
         patch.object(app_module.GLib, "set_application_name", steps.name),
+        patch.object(app_module.locale, "setlocale", steps.setlocale),
         patch("quoth.app.QuothApp", steps.app),
     ):
         steps.app.return_value.run.return_value = 0
         assert app_module.main() == 0
 
-    assert steps.mock_calls[:2] == [call.name("Quoth"), call.app()]
+    assert steps.mock_calls[:3] == [
+        call.name("Quoth"),
+        call.setlocale(locale.LC_NUMERIC, "C"),
+        call.app(),
+    ]
