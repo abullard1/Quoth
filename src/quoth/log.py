@@ -226,6 +226,10 @@ def install_file_log() -> None:
 # restart for crash_reports (or the user) to pick up.
 crash_log = log_dir / "crash.log"
 previous_crash_log = log_dir / "crash.prev.log"
+# The release and backend in effect, which crash_reports keeps beside crash.log so a
+# report describes the run that crashed rather than the one that sends it.
+crash_context = log_dir / "crash.json"
+previous_crash_context = log_dir / "crash.prev.json"
 # faulthandler keeps the file descriptor, not the object; the handle lives here so
 # the descriptor stays open for the life of the process.
 _crash_file = None
@@ -276,6 +280,10 @@ def install_crash_hooks() -> None:
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if crash_log.exists() and crash_log.stat().st_size:
             crash_log.replace(previous_crash_log)
+            previous_crash_context.unlink(missing_ok=True)
+            if crash_context.exists():
+                crash_context.replace(previous_crash_context)
+        crash_context.unlink(missing_ok=True)
         _crash_file = open(crash_log, "w")
     except OSError as e:
         logger.warning("Native crash stacks unavailable ({})", e)

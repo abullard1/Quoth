@@ -7,7 +7,8 @@ Off by default. When the user turns them on, an uncaught exception (main loop, G
 callback or thread) or an exception logged at ERROR becomes one Sentry event, once per
 run for a failure that repeats at the same place. A native crash's faulthandler stack
 (see `log.install_crash_hooks`) is sent at the next launch with reports on, or as they
-are turned on. Nothing else leaves the machine: no sessions, breadcrumbs, local
+are turned on, with the crashing thread's frames and the release and backend that run
+used. Nothing else leaves the machine: no sessions, breadcrumbs, local
 variables, hostname, exception values, log messages or home path, and never audio or
 text. This is the only module that touches `sentry_sdk`.
 
@@ -17,6 +18,7 @@ of startup.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import getpass
 import json
@@ -47,6 +49,12 @@ NOTICE_HELP = "Opens the privacy notice in the browser"
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _VENDOR_DIR = _PACKAGE_DIR / "_vendor"
 _IDENTITY_PATH = _PACKAGE_DIR / "lib" / "build-identity.json"
+# faulthandler's dump: the crashing thread's block, then one line for each frame.
+_CURRENT_THREAD = re.compile(
+    r"^Current thread 0x[0-9a-f]+ .*?\n(.*?)(?:\n\n|\Z)", re.M | re.S
+)
+_NATIVE_FRAME = re.compile(r'^  File "(.+)", line (\d+) in (.+)$', re.M)
+_CONTEXT_VALUE = re.compile(r"[\w.@+-]{1,80}")
 _enabled = False
 _reported: set[tuple] = set()
 _device: str | None = None
@@ -85,12 +93,14 @@ def note_device(device: str) -> None:
     """Record the requested backend (CPU, GPU, NPU), tagged on reports for triage."""
     global _device
     _device = device
+    _save_context()
 
 
 def note_context(openvino_active: bool | None) -> None:
     """Record whether the current context's NPU offload initialised; None clears it."""
     global _openvino_active
     _openvino_active = openvino_active
+    _save_context()
 
 
 def report_native_crash() -> None:
@@ -108,8 +118,14 @@ def report_native_crash() -> None:
     except OSError as e:
         logger.warning("Previous native crash stack kept locally ({})", e)
         return
+    exception = {
+        "type": "NativeCrash",
+        "mechanism": {"type": "faulthandler", "handled": False},
+    }
+    if frames := _native_frames(stack):
+        exception["stacktrace"] = {"frames": frames}
     sentry_sdk.capture_event(
-        {"exception": {"values": [{"type": "NativeCrash"}]}, "level": "fatal"},
+        {"exception": {"values": [exception]}, "level": "fatal", **_saved_context()},
         hint={"attachments": [Attachment(bytes=stack.encode(), filename="crash.log")]},
     )
     logger.info("Queued the previous session's native crash report")
@@ -195,12 +211,80 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     contexts.pop("trace", None)
     if not contexts:
         event.pop("contexts", None)
-    event.setdefault("tags", {}).update(_tags())
-    if _device:
-        event["tags"]["device"] = _device
-    if _openvino_active is not None:
-        event["tags"]["openvino_active"] = str(_openvino_active).lower()
+    # A native crash already carries the crashed run's backend, which wins.
+    event["tags"] = {**_tags(), **_context()["tags"], **event.get("tags", {})}
     return _scrub(event)
+
+
+def _context() -> dict:
+    """Return the release and backend in effect, as Sentry event fields."""
+    release, environment = _identity()
+    tags = {}
+    if _device:
+        tags["device"] = _device
+    if _openvino_active is not None:
+        tags["openvino_active"] = str(_openvino_active).lower()
+    return {"release": release, "environment": environment, "tags": tags}
+
+
+def _save_context() -> None:
+    """Keep the context beside crash.log, for a native crash's report to describe."""
+    try:
+        log.crash_context.write_text(json.dumps(_context()))
+    except OSError as e:
+        logger.debug("Crash context not saved ({})", e)
+
+
+def _saved_context() -> dict:
+    """Return the crashed run's saved context, keeping only values Quoth writes."""
+    path = log.previous_crash_context
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    finally:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
+    def plain(value) -> bool:
+        return isinstance(value, str) and bool(_CONTEXT_VALUE.fullmatch(value))
+
+    if not isinstance(saved, dict) or not isinstance(saved.get("tags"), dict):
+        return {}
+    context = {
+        key: saved[key] for key in ("release", "environment") if plain(saved.get(key))
+    }
+    context["tags"] = {
+        key: value
+        for key, value in saved["tags"].items()
+        if key in ("device", "openvino_active") and plain(value)
+    }
+    return context
+
+
+def _native_frames(stack: str) -> list[dict]:
+    """Return the crashing thread's frames from a faulthandler dump, oldest first.
+
+    Frames let Sentry tell one native crash from another, so each cause is its own
+    issue; Quoth's own modules are marked as app code wherever the package lives.
+    """
+    current = _CURRENT_THREAD.search(stack)
+    frames = []
+    for path, line, function in _NATIVE_FRAME.findall(current[1] if current else ""):
+        _, package, relative = path.rpartition("/quoth/")
+        in_app = bool(package) and not relative.startswith("_vendor/")
+        frame = {
+            "filename": path,
+            "abs_path": path,
+            "function": function,
+            "lineno": int(line),
+            "in_app": in_app,
+        }
+        if in_app:
+            frame["filename"] = f"quoth/{relative}"
+            frame["module"] = "quoth." + relative.removesuffix(".py").replace("/", ".")
+        frames.append(frame)
+    return frames[::-1]
 
 
 def _signature(values: list) -> tuple:

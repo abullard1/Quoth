@@ -130,10 +130,16 @@ crash()
 def test_previous_crash_is_kept_for_the_next_launch(monkeypatch, tmp_path, stack_in):
     """A native crash's stack survives the restart that truncates crash.log."""
     crash_log, previous = tmp_path / "crash.log", tmp_path / "crash.prev.log"
+    context, previous_context = tmp_path / "crash.json", tmp_path / "crash.prev.json"
     crash_log.touch()
     (tmp_path / stack_in).write_text("Fatal Python error: Segmentation fault\n")
+    # The context travels with the stack it describes.
+    context_in = context if stack_in == "crash.log" else previous_context
+    context_in.write_text("{}")
     monkeypatch.setattr(log, "crash_log", crash_log)
     monkeypatch.setattr(log, "previous_crash_log", previous)
+    monkeypatch.setattr(log, "crash_context", context)
+    monkeypatch.setattr(log, "previous_crash_context", previous_context)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
     monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
@@ -143,6 +149,8 @@ def test_previous_crash_is_kept_for_the_next_launch(monkeypatch, tmp_path, stack
 
     assert previous.read_text().startswith("Fatal Python error")
     assert crash_log.read_text() == ""
+    assert previous_context.read_text() == "{}"
+    assert not context.exists()
 
 
 def _run(script: str, state_home) -> subprocess.CompletedProcess:
