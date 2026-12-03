@@ -54,10 +54,12 @@ A report contains:
 Quoth keeps the stack of its most recent native crash on your computer and
 sends it once reports are on. It holds the signal that stopped Quoth, each
 thread's code locations, any native call stack (library paths, function names
-and memory addresses) and the names of loaded Python extension modules. Home
-folder paths are replaced with `~` before anything is sent.
+and memory addresses) and the names of loaded Python extension modules. If the
+speech engine's compute library (ggml) stops on one of its internal checks, the
+report includes ggml's message for that check and where in ggml's source it is.
+Home folder paths are replaced with `~` before anything is sent.
 
-A report never contains audio, dictated text, exception or log messages,
+A report never contains audio, dictated text, other exception or log messages,
 variable values, your username or computer name, or an identifier that links
 reports to you or to each other.
 
