@@ -133,13 +133,11 @@ class WaveformPill(Gtk.Window):
         self._frozen_amplitudes = [0.0] * NUM_BARS
 
         # The overlay draws everything itself, and its idle surface stays mapped, so no
-        # stylesheet may paint behind it. Priority beats selectors in GTK, so this sits
+        # stylesheet may draw on it. Priority beats selectors in GTK, so this sits
         # above the desktop theme's gtk.css (USER) and Quoth's style.css (USER + 1).
         self.add_css_class("quoth-pill")
         css = Gtk.CssProvider()
-        css.load_from_string(
-            "window.quoth-pill, window.quoth-pill * { background: none; }"
-        )
+        css.load_from_string("window.quoth-pill, window.quoth-pill * { all: unset; }")
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             css,

@@ -164,13 +164,17 @@ class TestOverlayState:
         assert region.is_empty()
 
     def test_a_theme_that_paints_windows_leaves_the_idle_surface_clear(self):
-        # A desktop theme's gtk.css loads at USER priority; it must not paint the
+        # A desktop theme's gtk.css loads at USER priority; it must not draw the
         # always-mapped idle overlay as a box over the desktop.
         from tests.support import appearance
         from tests.support.gtk import _next_frame
 
         pill = self._make_pill()
-        with appearance("window, * { background-color: #282828; }", dark=True):
+        theme = (
+            "window, * { background-color: #282828; border: 3px solid #808080;"
+            " box-shadow: inset 0 0 0 20px #808080; outline: 3px solid #808080; }"
+        )
+        with appearance(theme, dark=True):
             pill.prewarm()
             frame, _ = _next_frame(pill)
         assert not any(frame)
