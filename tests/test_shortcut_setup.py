@@ -139,7 +139,7 @@ class TestSetupSteps:
             (lua, "hyprland.lua"),
             (
                 "bind = SUPER SHIFT, D, exec, gapplication action dev.quoth.Quoth toggle",
-                "hyprland.conf",
+                "hyprland.conf, before 0.57",
             ),
         ]
         assert "one of these lines" in setup.steps

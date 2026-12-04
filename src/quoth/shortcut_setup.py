@@ -166,7 +166,9 @@ def _hyprland_lines(
 ) -> tuple[ConfigLine, ...]:
     return (
         ConfigLine(f'hl.bind("SUPER + SHIFT + D", {lua_action})', "hyprland.lua", note),
-        ConfigLine(f"bind = SUPER SHIFT, D, {conf_action}", "hyprland.conf", note),
+        ConfigLine(
+            f"bind = SUPER SHIFT, D, {conf_action}", "hyprland.conf, before 0.57", note
+        ),
     )
 
 
