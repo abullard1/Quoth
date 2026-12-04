@@ -403,8 +403,7 @@ class PortalShortcuts:
 
     def _activated(self, session, shortcut_id, _timestamp, _options) -> None:
         if (
-            not self._closed
-            and session == self._session
+            session == self._session
             and shortcut_id == SHORTCUT_ID
             and self._has_binding
             and not self._pressed
@@ -417,22 +416,17 @@ class PortalShortcuts:
             self._on_pressed()
 
     def _deactivated(self, session, shortcut_id, _timestamp, _options) -> None:
-        if (
-            not self._closed
-            and session == self._session
-            and shortcut_id == SHORTCUT_ID
-            and self._pressed
-        ):
+        if session == self._session and shortcut_id == SHORTCUT_ID and self._pressed:
             self._pressed = False
             logger.debug("Portal shortcut up")
             self._on_released()
 
     def _shortcuts_changed(self, session, assignments) -> None:
-        if not self._closed and session == self._session:
+        if session == self._session:
             self._apply_assignments(assignments)
 
     def _session_closed(self, session: str) -> None:
-        if self._closed or session != self._session:
+        if session != self._session:
             return
         self._generation += 1
         self._requesting = False

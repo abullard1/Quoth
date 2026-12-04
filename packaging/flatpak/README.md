@@ -11,11 +11,11 @@ reuses the shared `Makefile` engine; see the manifest header.
 
 ## Shortcut
 
-Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it, over
-plain D-Bus, so the bundle needs no portal library; native packages use it only
-where they can't read the keyboard. The user sets the shortcut up once and Quoth
-registers it again on each launch; if it is denied or removed, they retry in
-Settings. The desktop owns the binding; Quoth offers tap and hold modes.
+Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it;
+native packages use it only where they can't read the keyboard. The user sets
+the shortcut up once and Quoth registers it again on each launch; if it is
+denied or removed, they retry in Settings. The desktop owns the binding; Quoth
+offers tap and hold modes.
 
 Without the portal, the user binds the toggle command in the desktop's keyboard
 settings; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
