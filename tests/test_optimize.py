@@ -178,9 +178,9 @@ def test_npu_files_download_first_and_a_failure_says_what_to_do(display):
     page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
     page._start()
     benchmark.on_fetch("small", 0.5)
-    assert page._current.get_label() == "Downloading NPU files for Small…"
+    assert page._current.get_label() == calibration.fetching_label("small")
     benchmark.on_fetch("small", 1.0)
-    assert page._current.get_label() == "Measuring Small on NPU…"
+    assert page._current.get_label() == calibration.measuring_label("small", "NPU")
 
     failed = calibration.CellResult(False, skipped=calibration.DOWNLOAD_FAILED)
     benchmark.on_progress(1, 2, "small", "NPU", failed)
@@ -189,10 +189,8 @@ def test_npu_files_download_first_and_a_failure_says_what_to_do(display):
         calibration.Report("fp", {"small|CPU": calibration.CellResult(True, 900.0)})
     )
 
-    assert (
-        "The NPU wasn't measured because its files couldn't be downloaded. Run the "
-        "benchmark again to download them."
-    ) in shown_texts(page.content)
+    note = calibration.missing_note({calibration.DOWNLOAD_FAILED})
+    assert note.strip() in shown_texts(page.content)
 
 
 def test_a_skip_during_the_download_leaves_optimize_available(display):
@@ -217,17 +215,18 @@ def test_closing_without_a_run_leaves_other_runs_alone(display):
 
 
 def test_a_download_already_running_shows_at_once_after_a_skip(display):
+    from quoth import calibration
+
     benchmark = FakeBenchmark()
-    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
-    page._start()
-    page._skip()
-    benchmark.finish(None)
 
     def joined(models, devices, on_fetch, on_progress, on_done):
         benchmark(models, devices, on_fetch, on_progress, on_done)
         on_fetch("small", 0.5)  # catching up with a transfer already running
         return True
 
-    page._start_run = joined
+    page = _optimize_page(devices=["NPU", "CPU"], start=joined)
     page._start()
-    assert page._current.get_label() == "Downloading NPU files for Small…"
+    page._skip()
+    benchmark.finish(None)
+    page._start()
+    assert page._current.get_label() == calibration.fetching_label("small")

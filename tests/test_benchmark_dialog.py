@@ -305,13 +305,15 @@ def test_intro_and_busy_copy_are_accurate_and_non_blocking(display, devices, int
     assert dialog._stack.get_visible_child_name() == "prepare"
 
 
-def test_a_cell_skipped_for_missing_files_says_so(display):
+@pytest.mark.parametrize(
+    "reason",
+    [calibration.NOT_DOWNLOADED, calibration.OFFLINE, calibration.DOWNLOAD_FAILED],
+)
+def test_a_skipped_cell_says_why(display, reason):
     dialog = _dialog(models=["base"], devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
-    dialog.advance(
-        1, 2, "base", "NPU", CellResult(False, skipped=calibration.NOT_DOWNLOADED)
-    )
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Not downloaded"
+    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=reason))
+    assert dialog._cell_status[("base", "NPU")].get_label() == reason
 
 
 def test_npu_files_download_before_the_run_measures(display):
@@ -325,11 +327,13 @@ def test_npu_files_download_before_the_run_measures(display):
     labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
     assert labels[("small", "NPU")] == "Downloading 25%"
     assert "Measuring…" not in labels.values()
-    assert dialog._current.get_label() == "Downloading NPU files for Small…"
+    assert dialog._current.get_label() == calibration.fetching_label("small")
 
     dialog.fetching("small", 1.0)
     assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
-    assert dialog._current.get_label().startswith("Measuring Base on NPU")
+    assert dialog._current.get_label().startswith(
+        calibration.measuring_label("base", "NPU")
+    )
 
 
 def test_a_joined_download_reports_before_the_run_starts(display):
@@ -342,18 +346,14 @@ def test_a_joined_download_reports_before_the_run_starts(display):
     assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 60%"
 
 
-def test_a_device_left_out_offline_says_why_and_what_to_do(display):
+def test_the_verdict_says_why_the_npu_went_unmeasured(display):
     dialog = _dialog(devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
     dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=calibration.OFFLINE))
     dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Offline"
-
     dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
-    assert dialog._verdict.get_label().endswith(
-        "The NPU wasn't measured because you're offline. Run the benchmark again"
-        " once you're connected."
-    )
+    note = calibration.missing_note({calibration.OFFLINE})
+    assert dialog._verdict.get_label().endswith(note)
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):

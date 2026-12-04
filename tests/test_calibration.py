@@ -487,6 +487,26 @@ class TestMeasuringLabel:
         assert cal.measuring_label("small", "GPU") == "Measuring Small on GPU…"
 
 
+@pytest.mark.parametrize(
+    ("reason", "note"),
+    [
+        (
+            cal.OFFLINE,
+            " The NPU wasn't measured because you're offline. Run the benchmark again"
+            " once you're connected.",
+        ),
+        (
+            cal.DOWNLOAD_FAILED,
+            " The NPU wasn't measured because its files couldn't be downloaded. Run the"
+            " benchmark again to download them.",
+        ),
+        (cal.NOT_DOWNLOADED, ""),
+    ],
+)
+def test_the_missing_note_says_why_the_npu_went_unmeasured(reason, note):
+    assert cal.missing_note({reason}) == note
+
+
 class TestDevicePhrase:
     def test_joins_with_commas_and_a_trailing_and(self):
         assert cal.device_phrase(["CPU", "NPU", "GPU"]) == "CPU, NPU and GPU"

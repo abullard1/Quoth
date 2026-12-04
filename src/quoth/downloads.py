@@ -248,14 +248,10 @@ class DownloadCoordinator:
 
 
 class EncoderFetch:
-    """Fetch the NPU encoder each of `models` lacks, one model at a time.
+    """Fetch the NPU encoder each of `models` lacks, one model at a time, from creation.
 
-    The models are already downloaded, so each request fetches only the encoder. A
-    failed encoder does not fail the request (the model still runs elsewhere), so the
-    disk says what arrived: `on_done(failed)` names the models still without one.
-    `on_progress(model, fraction)` follows the encoder's transfer, and reaches 1.0 once,
-    as the last model ends, however it went. It starts on construction. Call on the
-    main thread.
+    `on_progress(model, fraction)` reaches 1.0 once, as the last model ends, and
+    `on_done(failed)` names the models still without one. Main thread only.
     """
 
     def __init__(
@@ -307,6 +303,7 @@ class EncoderFetch:
 
     def _ended(self) -> None:
         model = self._todo.pop(0)
+        # A failed encoder does not fail its request, so the disk says what arrived.
         if not self._model_mgr.has_openvino(model):
             logger.info("NPU encoder for {} still missing after its download", model)
             self._failed.append(model)

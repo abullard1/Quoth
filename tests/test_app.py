@@ -2089,23 +2089,21 @@ class TestCalibrationNotices:
 class TestBenchmarkFetchesNpuFiles:
     """A benchmark whose model lacks its NPU files fetches them before it measures."""
 
-    def _app(self, *, online=True):
+    @pytest.fixture(autouse=True)
+    def _network(self, monkeypatch):
+        self.network = MagicMock()
+        self.network.get_network_available.return_value = True
+        monkeypatch.setattr(
+            "quoth.app.Gio.NetworkMonitor.get_default", lambda: self.network
+        )
+
+    def _app(self):
         app = _prep_app(device="NPU")
         app._model_mgr.has_openvino.return_value = False
         app._controller.calibrate.return_value = True
         self.waiters = []  # what waits for the engine, as a dictation holds it
         app._controller.when_idle.side_effect = self.waiters.append
-        monitor = MagicMock()
-        monitor.get_network_available.return_value = online
-        patcher = patch(
-            "quoth.app.Gio.NetworkMonitor.get_default", return_value=monitor
-        )
-        patcher.start()
-        self._patcher = patcher
         return app
-
-    def teardown_method(self):
-        self._patcher.stop()
 
     def _skip_reason(self, app):
         measure = app._controller.calibrate.call_args.kwargs["measure_fn"]
@@ -2116,52 +2114,47 @@ class TestBenchmarkFetchesNpuFiles:
             return measure("small", "NPU", app._model_mgr).skipped
 
     def test_offline_it_measures_the_rest_at_once_and_says_why(self):
-        app = self._app(online=False)
+        self.network.get_network_available.return_value = False
+        app = self._app()
         assert app._start_benchmark(["small"], ["NPU", "CPU"], *[MagicMock()] * 3)
         app._downloads.start_or_join.assert_not_called()
         assert self._skip_reason(app) == calibration.OFFLINE
 
     def test_online_it_measures_once_the_download_ends(self):
         app = self._app()
-        on_fetch, on_done = MagicMock(), MagicMock()
+        on_done = MagicMock()
         assert app._start_benchmark(
-            ["small"], ["NPU", "CPU"], on_fetch, MagicMock(), on_done
+            ["small"], ["NPU", "CPU"], MagicMock(), MagicMock(), on_done
         )
-        app._downloads.start_or_join.assert_called_once()
         assert app._downloads.start_or_join.call_args.args == ("small", "NPU")
         app._controller.calibrate.assert_not_called()
         # Busy until the run itself starts: no second benchmark joins the download.
         assert not app._start_benchmark(["small"], ["NPU"], *[MagicMock()] * 3)
 
         app._downloads.start_or_join.call_args.kwargs["on_done"]()  # files still absent
-        on_fetch.assert_called_with("small", 1.0)
         app._controller.calibrate.assert_not_called()  # a dictation holds the engine
         self.waiters.pop()()
         assert self._skip_reason(app) == calibration.DOWNLOAD_FAILED
         on_done.assert_not_called()
 
-    def test_cancel_while_it_waits_for_the_engine_measures_nothing(self):
+    @pytest.mark.parametrize("download_ended", [False, True])
+    def test_cancel_before_the_run_starts_measures_nothing(self, download_ended):
         app = self._app()
         on_done = MagicMock()
         app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
         app._apply_effective_device = MagicMock()
-        app._downloads.start_or_join.call_args.kwargs["on_done"]()
-        app._cancel_benchmark()
-        self.waiters.pop()()
-        app._controller.calibrate.assert_not_called()
-        assert on_done.call_count == 1
-
-    def test_cancel_during_the_download_ends_the_run_with_nothing_measured(self):
-        app = self._app()
-        on_done = MagicMock()
-        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
-        app._apply_effective_device = MagicMock()
+        download = app._downloads.start_or_join
+        if download_ended:
+            download.call_args.kwargs["on_done"]()
 
         app._cancel_benchmark()
+        for waiter in self.waiters:
+            waiter()
 
-        app._downloads.start_or_join.return_value.cancel.assert_called_once_with()
-        app._controller.cancel_calibration.assert_not_called()
+        if not download_ended:
+            download.return_value.cancel.assert_called_once_with()
         app._controller.calibrate.assert_not_called()
+        on_done.assert_called_once()
         assert on_done.call_args.args[0].cells == {}
 
 

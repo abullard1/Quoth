@@ -1474,12 +1474,10 @@ class QuothApp(Adw.Application):
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Drive the engine over the cells the view displays; False if it is busy.
+        """Drive the engine over the view's cells, fetching missing NPU files first.
 
-        A model without the NPU files its cells need fetches them first, while the
-        engine stays free; offline, or if that fails, the run goes on without those
-        cells and says why. The effective device is re-resolved as the run finishes,
-        so a fresh ranking takes effect before the view shows its verdict.
+        Offline or on a failed fetch, those cells are skipped with the reason. False
+        if the engine is busy; the effective device is re-resolved before the verdict.
         """
         if self._gate.active:
             # An NPU compile holds the engine, and the run would wait behind it.

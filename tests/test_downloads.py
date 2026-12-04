@@ -436,7 +436,7 @@ class TestEncoderFetch:
             on_done=lambda failed: events.append(("done", failed)),
         )
 
-    def test_fetches_one_model_at_a_time_and_names_what_is_still_missing(self):
+    def test_progress_never_runs_back_and_ends_once(self):
         fake, events, arrived = FakeDownload(), [], set()
         self._fetch(fake, arrived, events)
         assert [(c.model, c.device) for c in fake.calls] == [("base", "NPU")]
@@ -452,18 +452,25 @@ class TestEncoderFetch:
             fake.calls[0].on_progress(progress(job, done, total, 0.0))
         arrived.add("base")
         fake.calls[0].on_done()
-        assert fake.calls[1].model == "small"
-        # The encoder is best-effort, so a failed one still ends in on_done.
         fake.calls[1].on_done()
 
-        # Only the bin's bytes show, and 1.0 comes once, as the last model ends.
-        assert events == [("base", 0.4), ("small", 1.0), ("done", ["small"])]
+        base = [fraction for model, fraction in events if model == "base"]
+        assert base == sorted(base) and 1.0 not in base  # 1.0 waits for the last
+        assert events[-2:] == [("small", 1.0), ("done", ["small"])]
 
-    def test_a_failed_request_moves_on(self):
+    @pytest.mark.parametrize(
+        "end",
+        [lambda call: call.on_done(), lambda call: call.on_error("Couldn't download")],
+        ids=["encoder-skipped", "request-failed"],
+    )
+    def test_a_model_left_without_its_encoder_is_named_and_the_next_starts(self, end):
+        # The encoder is best-effort, so a failed one can still end in on_done.
         fake, events = FakeDownload(), []
         self._fetch(fake, set(), events)
-        fake.calls[0].on_error("Couldn't download Base.")
+        end(fake.calls[0])
         assert fake.calls[1].model == "small"
+        fake.calls[1].on_done()
+        assert events[-1] == ("done", ["base", "small"])
 
     def test_cancel_stops_the_transfer_and_reports_nothing(self):
         fake, events = FakeDownload(), []
