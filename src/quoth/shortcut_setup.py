@@ -66,18 +66,14 @@ _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
         "then Add Shortcut. Paste the command, name it Quoth and set your key.",
     ),
     "x-cinnamon": _ShortcutSettings(
-        # Cinnamon before 5.8 has no tab option.
-        (
-            ("cinnamon-settings", "keyboard", "--tab=shortcuts"),
-            ("cinnamon-settings", "keyboard"),
-        ),
+        (("cinnamon-settings", "keyboard", "--tab=shortcuts"),),
         "Click Add custom shortcut, name it Quoth and paste the "
         "command. Then click unassigned under Keyboard bindings and press your key.",
     ),
     "kde": _ShortcutSettings(
         # Plasma 5 names the app systemsettings5.
         (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
-        "Click Add New, then Command or Script. Paste the command and set your key.",
+        "Add a new command or script, paste the command and set your key.",
     ),
 }
 
@@ -127,7 +123,6 @@ def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> 
         on_failed()
         return
     argv, rest = list(launchers[0]), launchers[1:]
-    logger.debug("Opening keyboard settings {}", argv)
     try:
         proc = Gio.Subprocess.new(
             environment.host_argv(argv),

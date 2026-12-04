@@ -137,14 +137,18 @@ class TestOpenKeyboardSettings:
         ]
         assert not failed
 
-    def test_a_late_error_is_the_settings_apps_own(self, monkeypatch, opened, caplog):
+    def test_a_late_error_is_the_settings_apps_own(self, monkeypatch, opened):
         # A window that was open for a while is not relaunched one page higher.
         monkeypatch.setattr(shortcut_setup, "_LAUNCH_GRACE_S", 0.0)
         failed = []
         shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
-        wait_until(lambda: "exited with an error" in caplog.text)
-        assert caplog.text.count("Opening keyboard settings") == 1
-        assert not failed
+        with pytest.raises(AssertionError, match="timed out"):
+            wait_until(
+                lambda: (
+                    failed or (opened.exists() and opened.read_text().count("\n") > 1)
+                ),
+                timeout=1.0,
+            )
 
     def test_without_a_settings_app_it_fails_at_once(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "sway")
