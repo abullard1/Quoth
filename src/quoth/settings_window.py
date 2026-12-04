@@ -466,7 +466,7 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _add_command_row(self, group: Adw.PreferencesGroup) -> Adw.ActionRow:
         """Add the toggle command with a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
+        command = shortcut_setup.TOGGLE_COMMAND
         cmd_row = Adw.ActionRow(
             title=command,
             subtitle="Bind this command to a key",

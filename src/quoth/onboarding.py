@@ -11,7 +11,7 @@ picker lives in Settings, so the flow never asks a question a new user cannot an
 
 The spine is an Adw.NavigationView. The shortcut and ready steps follow the hotkey's
 source: Quoth's own key listener where it can read the keyboard, else the desktop
-portal's shortcut, whose page guides binding `quoth --toggle` where the desktop has no
+portal's shortcut, whose page guides binding the toggle command where the desktop has no
 portal; an external binding is confirmed live when it fires (`notify_toggle_detected`,
 called by app.py). The one-time uinput setup is not a step: once onboarding ends,
 `typing_setup.TypingSetupDialog` offers it where the Flatpak lacks host /dev/uinput
@@ -995,7 +995,7 @@ class OnboardingAssistant:
 
     def _append_command(self, box: Gtk.Box) -> Gtk.Box:
         """Append the toggle command, selectable, beside a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
+        command = shortcut_setup.TOGGLE_COMMAND
         cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         cmd_row.set_halign(Gtk.Align.CENTER)
         cmd_label = Gtk.Label(label=command, selectable=True)

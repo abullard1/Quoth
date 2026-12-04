@@ -128,11 +128,16 @@ key or a modifier chord (such as `Ctrl+F13`).
 | Action | Command |
 |---|---|
 | Open Settings | `quoth --settings` |
-| Desktop shortcut command | `quoth --toggle` |
+| Desktop shortcut command | `gapplication action dev.quoth.Quoth toggle` |
+| Toggle dictation from a terminal or script | `quoth --toggle` |
 | Quit | `quoth --quit` |
 | Start at login without a window | `quoth --background` |
 
 In the Flatpak, replace `quoth` with `flatpak run dev.quoth.Quoth`.
+
+The shortcut command is the same in the Flatpak. It reaches a running Quoth
+directly, so a press isn't slowed by starting a new process, and it starts
+Quoth when it isn't running.
 
 Press the shortcut while transcription is running to cancel it.
 
@@ -228,12 +233,14 @@ come as `Dictation2` beside it:
 - the options `--toggle`, `--settings`, `--quit`, `--background`, `--start`,
   `--stop`, `--cancel` and `--status`, the short forms `-t`, `-s` and `-q`, and
   the exit codes above;
+- the `toggle` and `quit` GApplication actions, which the shortcut command and
+  desktop menus call;
 - `dev.quoth.Dictation1`: its methods, `State` and the three state names;
 - the GSettings keys, their types and accepted values (new ones may be added);
 - theme and skin files with `schema = 1` and the file locations in this guide.
 
 Not stable: `style.css` selectors and widget structure, log and message text,
-environment variables other than `QUOTH_LOG_LEVEL`, GApplication action names,
+environment variables other than `QUOTH_LOG_LEVEL`, other GApplication actions,
 and the bookkeeping keys `onboarding-complete` and `calibration-offered`.
 
 ## Troubleshooting
@@ -313,7 +320,8 @@ Native shortcut capture needs read access to `/dev/input`, a separate permission
 from paste through `/dev/uinput`. That access can expose every input device, so
 Quoth does not assume you are in the `input` group. If no keyboard can be
 opened, Quoth asks the desktop's shortcuts portal instead, and where the desktop
-has none, shows how to bind `quoth --toggle` in its keyboard settings.
+has none, shows how to bind `gapplication action dev.quoth.Quoth toggle` in its
+keyboard settings.
 
 > [!CAUTION]
 > The `/dev/uinput` access from the `.deb` or Arch package, or from the

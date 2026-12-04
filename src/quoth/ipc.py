@@ -3,10 +3,10 @@
 
 """Quoth's D-Bus surface: reaching the running instance without starting a second app.
 
-`quoth --toggle` is what a compositor keybinding runs on every keypress. Forwarding
-the command line through GApplication would first import GTK, GStreamer and numpy, a
-third of a second per press, so this module imports only Gio and activates the action
-through `org.freedesktop.Application` directly.
+`quoth --toggle` serves scripts and existing keybindings. Forwarding the command line
+through GApplication would first import GTK, GStreamer and numpy, a third of a second
+per press, so this module imports only Gio and activates the action through
+`org.freedesktop.Application` directly.
 
 Scripts get `INTERFACE` beside it: a `State` property and `Start`, `Stop` and
 `Cancel` methods. No transcript ever crosses the bus, since any process in the
@@ -57,7 +57,8 @@ def activate_action(name: str) -> bool:
     """Activate the running instance's `name` action and return whether it received it.
 
     False when there is no running instance (or no bus), so the caller can start one
-    instead. An instance too busy to answer in time still counts: it runs the call once
+    instead; the bus starting one itself would make `quoth --quit` launch Quoth to stop
+    it. An instance too busy to answer in time still counts: it runs the call once
     its main loop is free.
     """
     try:
@@ -69,7 +70,7 @@ def activate_action(name: str) -> bool:
             "ActivateAction",
             GLib.Variant("(sava{sv})", (name, [], {})),
             None,
-            Gio.DBusCallFlags.NONE,
+            Gio.DBusCallFlags.NO_AUTO_START,
             _TIMEOUT_MS,
             None,
         )
