@@ -211,7 +211,14 @@ export QUOTH_LAB_PREPARED := $(value PREPARED)
 export QUOTH_LAB_EVIDENCE := $(value EVIDENCE)
 
 .PHONY: build vendor-openvino vendor-npu-driver vendor-layer-shell vendor-thorvg vendor-wl-clipboard vendor-ydotool install-data schemas clean \
-	lab-check
+	test lab-check
+
+# The whole test suite as CI runs it, in the container tests/container/ describes.
+test:
+	docker build -t quoth-tests "$(REPO)/tests/container"
+	git -C "$(REPO)" ls-files -z -c -o --exclude-standard \
+		| tar -c -C "$(REPO)" --null --ignore-failed-read -T - \
+		| docker run --rm -i --init -v quoth-uv-cache:/root/.cache/uv quoth-tests
 
 lab-check:
 	@test -n "$$QUOTH_LAB_PREPARED" -a -n "$$QUOTH_LAB_EVIDENCE" || { echo "make lab-check requires PREPARED=<manifest> EVIDENCE=<new-directory>" >&2; exit 64; }
