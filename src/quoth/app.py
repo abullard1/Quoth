@@ -593,6 +593,7 @@ class QuothApp(Adw.Application):
                 update_available=lambda: self._updates.available,
                 view_release=self._open_release_page,
                 recent_dictations=lambda: self._controller.recent,
+                keeps_dictations=lambda: self._config.recent_dictations > 0,
                 copy_dictation=self._copy_dictation,
                 clear_dictations=self._clear_dictations,
             ),
