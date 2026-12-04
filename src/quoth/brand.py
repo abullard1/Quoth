@@ -13,6 +13,7 @@ share.
 from __future__ import annotations
 
 import weakref
+from collections.abc import Callable
 
 import gi
 import numpy as np
@@ -440,6 +441,20 @@ def status_column(
             Gtk.Label(label=description, wrap=True, justify=Gtk.Justification.CENTER)
         )
     return column
+
+
+def copy_button(text: str, on_copy: Callable[[str], None]) -> Gtk.Button:
+    """Build a flat button that hands `text` to `on_copy`, named for screen readers."""
+    button = Gtk.Button(
+        icon_name="edit-copy-symbolic", tooltip_text="Copy", valign=Gtk.Align.CENTER
+    )
+    button.add_css_class("flat")
+    button.update_property(
+        [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+        ["Copy", text],
+    )
+    button.connect("clicked", lambda _button: on_copy(text))
+    return button
 
 
 def action_row(buttons: list[Gtk.Button]) -> Gtk.Box:

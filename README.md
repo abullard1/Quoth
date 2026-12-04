@@ -49,7 +49,7 @@
 ## How it works
 
 Focus any input field. **Tap your shortcut to start and stop recording**, or choose
-**Hold while you talk** in Settings. Quoth transcribes locally with whisper.cpp and pastes into the focused app.
+**Hold while you talk** in Settings, unless your shortcut runs `quoth --toggle`. Quoth transcribes locally with whisper.cpp and pastes into the focused app.
 
 <p align="center">
   <picture>

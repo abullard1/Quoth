@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from quoth import APP_ID, environment, shortcut_setup
+from quoth import APP_ID, environment, hotkey_capture, shortcut_setup
+from quoth.trigger import PUSH_TO_HOLD
 
 
 class TestToggleCommand:
@@ -82,29 +83,44 @@ class TestSetupSteps:
 
     def test_hyprland_gives_the_lua_and_the_conf_form(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
-        steps = shortcut_setup.setup_steps()
         lua = 'hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("quoth --toggle"))'
-        assert "hyprland.lua" in steps and lua in steps
-        assert "hyprland.conf" in steps
-        assert "bind = SUPER SHIFT, D, exec, quoth --toggle" in steps
-        assert "Pause" not in steps
+        setup = shortcut_setup.manual_setup()
+        assert [(line.text, line.caption) for line in setup.lines] == [
+            (lua, "hyprland.lua"),
+            ("bind = SUPER SHIFT, D, exec, quoth --toggle", "hyprland.conf"),
+        ]
+        assert "one of these lines" in setup.steps
 
     def test_sway_binds_a_free_key_once_per_press(self, monkeypatch):
         # Super+D is the stock launcher; a held key must not toggle repeatedly.
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "sway")
-        steps = shortcut_setup.setup_steps()
-        assert "bindsym --no-repeat Mod4+Shift+d exec quoth --toggle" in steps
-        assert "Pause" not in steps
+        setup = shortcut_setup.manual_setup()
+        assert [(line.text, line.caption) for line in setup.lines] == [
+            ("bindsym --no-repeat Mod4+Shift+d exec quoth --toggle", "Sway config")
+        ]
+        assert "this line" in setup.steps
+
+    def test_elsewhere_the_line_is_the_bare_command(self, monkeypatch):
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+        assert [line.text for line in shortcut_setup.manual_setup().lines] == [
+            "quoth --toggle"
+        ]
+
+    def test_steps_say_why_the_command_cannot_hold(self, monkeypatch):
+        # Settings drops the input mode here, so the steps must say why.
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+        steps = shortcut_setup.manual_setup().steps
+        assert hotkey_capture.MODE_LABELS[PUSH_TO_HOLD] in steps
 
     def test_gui_desktop_walkthrough(self, monkeypatch):
         # Both forms say "custom shortcut"; only this one leads to the launcher.
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
-        steps = shortcut_setup.setup_steps()
+        steps = shortcut_setup.manual_setup().steps
         assert "Open keyboard settings" in steps
 
     def test_unknown_generic(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
-        steps = shortcut_setup.setup_steps()
+        steps = shortcut_setup.manual_setup().steps
         assert "custom shortcut" in steps.lower()
         assert "Open keyboard settings" not in steps  # no launcher to open
 
@@ -115,7 +131,7 @@ class TestSetupSteps:
         self, monkeypatch, desktop, snippet
     ):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
-        assert snippet not in shortcut_setup.setup_steps()
+        assert snippet not in str(shortcut_setup.manual_setup().lines)
 
 
 class TestOpenKeyboardSettings:
@@ -154,7 +170,7 @@ def test_flatpak_never_launches_host_settings(monkeypatch):
         assert shortcut_setup.keyboard_settings_argv() is None
         assert not shortcut_setup.open_keyboard_settings()
         popen.assert_not_called()
-        steps = shortcut_setup.setup_steps()
+        steps = shortcut_setup.manual_setup().steps
         assert "custom shortcut" in steps and "Open keyboard settings" not in steps
 
 
@@ -190,7 +206,7 @@ def test_portal_shortcut_without_a_key_points_to_the_desktop(monkeypatch, versio
     ("desktop", "place"),
     [
         ("ubuntu:GNOME", "Settings → Apps → Quoth → Global Shortcuts."),
-        ("Hyprland", "bind = SUPER SHIFT, D, global, dev.quoth.Quoth:toggle-dictation"),
+        ("Hyprland", "your Hyprland config"),
         ("KDE", "your desktop's keyboard settings."),
         # A name that only contains another desktop's is not that desktop.
         ("GNOME-Classic", "your desktop's keyboard settings."),
@@ -208,6 +224,24 @@ def test_portal_key_steps_name_where_the_desktop_keeps_them(
         assert place in view.description
 
 
+@pytest.mark.parametrize("status", ["needs-key", "ready"])
+def test_hyprland_portal_lines_give_the_global_shortcut_a_key(monkeypatch, status):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    view = shortcut_setup.portal_presentation(
+        SimpleNamespace(status=status, binding="", version=1)
+    )
+    name = f"{APP_ID}:toggle-dictation"
+    assert [line.text for line in view.lines] == [
+        f'hl.bind("SUPER + SHIFT + D", hl.dsp.global("{name}"))',
+        f"bind = SUPER SHIFT, D, global, {name}",
+    ]
+    assert set(view.lines) <= set(shortcut_setup.portal_setup_lines())
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    assert not shortcut_setup.portal_presentation(
+        SimpleNamespace(status=status, binding="", version=1)
+    ).lines
+
+
 @pytest.mark.parametrize(
     "status",
     ["checking", "unbound", "requesting", "denied", "closed", "error", "unavailable"],
@@ -217,4 +251,6 @@ def test_portal_setup_actions_follow_status(status):
     assert view.title and view.description
     assert not view.ready
     assert view.manual == (status == "unavailable")
+    # Only binding by hand leaves anything to copy on a desktop without config lines.
+    assert bool(view.lines) == view.manual
     assert view.can_configure == (status in {"unbound", "denied", "closed", "error"})
