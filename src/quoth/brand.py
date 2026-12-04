@@ -113,13 +113,13 @@ _BRAND_RULES = (
     "  transform: translateY(4px); transition: box-shadow 34ms, transform 34ms; }"
     # The Shortcut page's sizes, set on its column by the window breakpoints.
     ".compact .quoth-keycap { padding: 12px 28px; }"
-    ".compact .quoth-keycap > label { font-size: 15pt; }"
+    ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
+    "  font-size: 15pt; }"
     ".roomy .quoth-keycap { padding: 26px 60px; }"
     ".roomy .quoth-keycap > label { font-size: 34pt; }"
     "box.roomy > label.title-1 { font-size: 26pt; }"
     # The capture dialog's held keys: smaller caps that pop in as each goes down.
     ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"
-    ".quoth-held-keys .quoth-keycap > label { font-size: 15pt; }"
     "@keyframes quoth-key-in { from { opacity: 0; transform: scale(0.6); } }"
     ".quoth-held-keys > .quoth-key-in { animation: quoth-key-in 160ms"
     "  cubic-bezier(0.3, 0.7, 0.4, 1); }"

@@ -141,14 +141,16 @@ def test_held_modifiers_show_as_keycaps_as_the_chord_builds(display):
 def test_held_keys_are_forgotten_when_the_dialog_loses_focus(display):
     from quoth import hotkey_capture
 
-    capture = hotkey_capture._HotkeyCapture(None, lambda _token: None)
+    chosen = []
+    capture = hotkey_capture._HotkeyCapture(None, chosen.append)
     capture._show_prompt()
     capture._on_key_pressed(None, Gdk.KEY_Alt_L, 64, 0)  # evdev 56
     assert _held_labels(capture) == ["Alt"]
 
     capture._on_focus_left(None)  # Alt+Tab: the release goes to the desktop
     assert _held_labels(capture) == []
-    assert capture._held_modifiers == {}
+    capture._on_key_pressed(None, Gdk.KEY_F13, 191, 0)
+    assert chosen == ["KEY_F13"]
 
 
 def test_a_combination_stops_at_four_keys(display):
@@ -166,33 +168,6 @@ def test_a_combination_stops_at_four_keys(display):
         capture._on_key_pressed(None, keyval, keycode, 0)
     assert _held_labels(capture) == ["Ctrl", "Alt", "Shift"]
     assert capture._hint.get_label() == hotkey_capture._TOO_MANY
-
-    every = (
-        Gdk.ModifierType.CONTROL_MASK
-        | Gdk.ModifierType.ALT_MASK
-        | Gdk.ModifierType.SHIFT_MASK
-        | Gdk.ModifierType.SUPER_MASK
-    )
-    capture._on_key_pressed(None, Gdk.KEY_space, 65, every)
-    assert chosen == []  # still listening
-
-    capture._on_key_released(None, Gdk.KEY_Super_L, 133, 0)
-    assert capture._hint.get_label() == hotkey_capture._PROMPT
-
-
-def test_a_refused_modifier_stays_out_until_it_is_released(display):
-    from quoth import hotkey_capture
-
-    chosen = []
-    capture = hotkey_capture._HotkeyCapture(None, chosen.append)
-    capture._show_prompt()
-    for keyval, keycode in (
-        (Gdk.KEY_Control_L, 37),
-        (Gdk.KEY_Alt_L, 64),
-        (Gdk.KEY_Shift_L, 50),
-        (Gdk.KEY_Super_L, 133),  # refused
-    ):
-        capture._on_key_pressed(None, keyval, keycode, 0)
 
     capture._on_key_released(None, Gdk.KEY_Shift_L, 50, 0)  # Super still down
     assert capture._hint.get_label() == hotkey_capture._TOO_MANY

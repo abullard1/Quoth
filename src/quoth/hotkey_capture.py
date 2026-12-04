@@ -142,7 +142,6 @@ class _HotkeyCapture:
         self._held_modifiers: dict[str, str] = {}
         self._pending_bare_modifier: str | None = None
         self._refused: set[str] = set()  # modifiers held past the limit
-        self._held_keys = _HeldKeys()
         self._dialog = Adw.Dialog(title="Dictation key")
         self._dialog.set_content_width(380)
         if on_closed is not None:
@@ -353,18 +352,16 @@ class _HeldKeys(Gtk.Stack):
             return  # a key's auto-repeat while held
         for name in set(self._caps) - held:
             self._row.remove(self._caps.pop(name))
-        previous = None
+        previous, names = None, []
         for name in keynames.HOTKEY_MODIFIERS:
             if name not in held:
                 continue
+            names.append(keynames.modifier_label(name))
             if name not in self._caps:
-                self._caps[name] = cap = _keycap(keynames.modifier_label(name))
+                self._caps[name] = cap = _keycap(names[-1])
                 self._row.insert_child_after(cap, previous)
             previous = self._caps[name]
         self.set_visible_child_name("keys" if held else "keyboard")
-        names = [
-            keynames.modifier_label(n) for n in keynames.HOTKEY_MODIFIERS if n in held
-        ]
         self.announce(
             "+".join(names) if names else "Press a key",
             Gtk.AccessibleAnnouncementPriority.MEDIUM,

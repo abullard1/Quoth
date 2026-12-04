@@ -151,10 +151,7 @@ def _boxed(value: object) -> GObject.Value:
 
 
 def _keycap_text(hotkey: str) -> str:
-    """Return the keycap's label, free to wrap after a "+" when the window is narrow.
-
-    A long key name or a chord the desktop's own dialog chose can outgrow one line.
-    """
+    """Return the keycap's label, free to wrap after a "+" when the window is narrow."""
     return hotkey_capture.hotkey_label(hotkey).replace("+", "+\u200b")
 
 
@@ -817,7 +814,6 @@ class OnboardingAssistant:
         self._shortcut_keys = Gtk.Label(
             label=_keycap_text(self._config.hotkey),
             wrap=True,
-            max_width_chars=40,  # one line whenever it fits
             justify=Gtk.Justification.CENTER,
         )
         self._shortcut_keys.add_css_class("title-1")
