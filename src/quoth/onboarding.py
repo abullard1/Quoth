@@ -151,8 +151,12 @@ def _boxed(value: object) -> GObject.Value:
 
 
 def _keycap_text(hotkey: str) -> str:
-    """Return the keycap's label, free to wrap after a "+" when the window is narrow."""
-    return hotkey_capture.hotkey_label(hotkey).replace("+", "+\u200b")
+    """Return the keycap's label, free to wrap between modifiers in a narrow window.
+
+    The key stays beside the last modifier, so a key whose glyph is "+" reads right.
+    """
+    breaks = max(hotkey.count("+") - 1, 0)  # a token's "+" only joins its modifiers
+    return hotkey_capture.hotkey_label(hotkey).replace("+", "+\u200b", breaks)
 
 
 class OnboardingAssistant:

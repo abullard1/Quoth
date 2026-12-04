@@ -23,18 +23,7 @@ def capture(display):
 
 
 def _shown(capture) -> list[str]:
-    """The labels the dialog shows, skipping the stack pages it hides."""
-
-    def walk(widget):
-        child = widget.get_first_child()
-        while child is not None:
-            if child.get_visible() and child.get_child_visible():
-                if isinstance(child, Gtk.Label):
-                    yield child.get_text()
-                yield from walk(child)
-            child = child.get_next_sibling()
-
-    return list(walk(capture._dialog.get_child()))
+    return shown_texts(capture._dialog.get_child())
 
 
 def _held(capture) -> list[str]:
