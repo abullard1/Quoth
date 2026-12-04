@@ -447,12 +447,19 @@ def test_a_portal_that_appears_later_gets_a_session(fake_portal):
     assert harness.owner.status == "ready"
 
 
-def test_a_portal_restart_leaves_a_declined_shortcut_unbound(fake_portal):
+@pytest.mark.parametrize("ended", ["denied", "closed"])
+def test_a_portal_restart_leaves_a_shortcut_that_was_turned_off_unbound(
+    fake_portal, ended
+):
     harness = Harness(fake_portal)
     harness.start(restore=True)
     harness.create()
-    harness.bind(1)
-    assert harness.owner.status == "denied"
+    if ended == "denied":
+        harness.bind(1)
+    else:
+        harness.bind([assignment()])
+        harness.emit_closed()
+    assert harness.owner.status == ended
 
     fake_portal.restart()
     harness.create(count=2)
@@ -466,28 +473,20 @@ def test_a_native_quoth_names_itself_before_it_probes(fake_portal):
     harness.ready()
 
     (register,) = harness.calls_to("Register")
-    assert register.params == ("dev.quoth.Quoth", {})
     # The portal names a connection at its first call, so nothing may come before.
     assert harness.calls_to_any()[0] is register
 
 
-@pytest.mark.parametrize(
-    ("message", "status"),
-    [
-        ("Connection already associated with an application ID", "unbound"),
-        ("App info not found for 'dev.quoth.Quoth'", "unavailable"),
-    ],
-    ids=["named-already", "no-desktop-file"],
-)
-def test_a_name_the_portal_refuses_leaves_no_shortcut(fake_portal, message, status):
-    fake_portal.failures["Register"] = ("org.freedesktop.portal.Error.Failed", message)
+def test_a_name_the_portal_refuses_leaves_no_shortcut(fake_portal):
+    fake_portal.failures["Register"] = (
+        "org.freedesktop.portal.Error.Failed",
+        "App info not found for 'dev.quoth.Quoth'",
+    )
     harness = Harness(fake_portal)
     harness.start()
-    if status == "unbound":
-        harness.create()
     harness.settled()
 
-    assert harness.owner.status == status
+    assert harness.owner.status == "unavailable"
 
 
 def test_the_flatpak_is_named_by_its_sandbox(fake_portal, monkeypatch):

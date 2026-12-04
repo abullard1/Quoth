@@ -6,7 +6,8 @@
 A portal method that may need the user answers through a Request object: the call
 returns at once, and the answer arrives as that Request's Response signal. The portal
 sends its signals to the one connection they concern, so subscriptions add no match
-rule.
+rule. An unsandboxed caller names itself to the portal's registry, first on a
+connection of its own.
 """
 
 import itertools
@@ -55,9 +56,7 @@ def connect(cancellable: Gio.Cancellable, callback: Callable[..., None]) -> None
     """Open a session bus connection that nothing else shares, for `callback`.
 
     The portal decides which app a connection belongs to at its first call, and GTK
-    calls the portal on the shared connection as it starts, so a caller that names
-    itself to the portal needs its own. `Gio.DBusConnection.new_for_address_finish`
-    finishes it.
+    calls the portal on the shared connection as it starts.
     """
     address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, cancellable)
     Gio.DBusConnection.new_for_address(
@@ -76,13 +75,10 @@ def register(
     cancellable: Gio.Cancellable,
     done: Callable[[GLib.Error | None], None],
 ) -> None:
-    """Name this unsandboxed process to the portal as `app_id`, then call `done`.
+    """Name this unsandboxed process to the portal as `app_id`, first on a `connect`ion.
 
-    Call it first on a connection of the caller's own (see `connect`), since the portal
-    names a connection at its first call. `done` gets None when the portal knows the
-    process as `app_id`: also when the caller named this connection before, and when an
-    older portal has no registry and asks for no name. Otherwise it gets the error, as
-    when the app's desktop file is not installed.
+    `done` gets None once the portal knows it (also when already named, or when an
+    older portal has no registry), else the error.
     """
 
     def returned(_bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
