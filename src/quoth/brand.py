@@ -113,10 +113,16 @@ _BRAND_RULES = (
     "  transform: translateY(4px); transition: box-shadow 34ms, transform 34ms; }"
     # The Shortcut page's sizes, set on its column by the window breakpoints.
     ".compact .quoth-keycap { padding: 12px 28px; }"
-    ".compact .quoth-keycap > label { font-size: 15pt; }"
+    ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
+    "  font-size: 15pt; }"
     ".roomy .quoth-keycap { padding: 26px 60px; }"
     ".roomy .quoth-keycap > label { font-size: 34pt; }"
     "box.roomy > label.title-1 { font-size: 26pt; }"
+    # The capture dialog's held keys: smaller caps that pop in as each goes down.
+    ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"
+    "@keyframes quoth-key-in { from { opacity: 0; transform: scale(0.6); } }"
+    ".quoth-held-keys .quoth-key-in { animation: quoth-key-in 160ms"
+    "  cubic-bezier(0.3, 0.7, 0.4, 1); }"
     # The About hero: smoke fading into the dialog, the mark in full bone. Adwaita
     # paints a dialog's sheet in the window background, not @dialog_bg_color.
     "box.quoth-fade { background: linear-gradient(to bottom,"
@@ -235,6 +241,7 @@ def css(
     if not motion_enabled:
         sheet += (
             ".quoth-keycap, .quoth-keycap.pressed { transition: none; }"
+            ".quoth-held-keys .quoth-key-in { animation: none; }"
             ".quoth-support:hover image.quoth-heart { animation: none; }"
         )
     return sheet

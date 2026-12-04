@@ -871,6 +871,27 @@ def test_the_shortcut_page_names_the_modes_as_settings_does(assistant):
     ]
 
 
+def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_WIDTH
+
+    # Five keys: every modifier and the key.
+    assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
+    assistant._build_shortcut_native()
+    assert assistant._keycap.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
+
+
+def test_a_plus_key_stays_beside_its_modifier(assistant, monkeypatch):
+    from quoth import hotkey_capture
+
+    # The label follows the keymap, so pin the one a US layout gives.
+    monkeypatch.setattr(hotkey_capture, "hotkey_label", lambda _token: "Ctrl++")
+    assistant._config.hotkey = "CTRL+KEY_KPPLUS"
+    assistant._build_shortcut_native()
+    assert assistant._shortcut_keys.get_label() == "Ctrl++"
+
+
 class TestShortcutDemo:
     @pytest.fixture
     def press(self, assistant):

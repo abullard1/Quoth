@@ -72,6 +72,11 @@ _MODIFIER_FOR_TOKEN = {
 }
 
 
+def modifier_label(modifier: str) -> str:
+    """Return the display name of a canonical modifier (`CTRL` -> "Ctrl")."""
+    return _MODIFIER_LABELS[modifier]
+
+
 def modifier_for_token(token: str) -> str | None:
     """Return the canonical modifier group name for an evdev token, if any."""
     return _MODIFIER_FOR_TOKEN.get(token)
