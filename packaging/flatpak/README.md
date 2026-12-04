@@ -11,9 +11,8 @@ reuses the shared `Makefile` engine; see the manifest header.
 
 ## Shortcut
 
-Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it,
-over plain D-Bus, so the bundle needs no portal library; native packages keep
-evdev. The user sets the shortcut up once and Quoth registers it again on each
+Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it;
+native packages keep evdev. The user sets the shortcut up once and Quoth registers it again on each
 launch; if it is denied or removed, they retry in Settings. The desktop owns the
 binding; Quoth offers tap and hold modes.
 
