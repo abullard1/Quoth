@@ -47,9 +47,9 @@ This adds Quoth's signed update remote, and Flathub for the GNOME runtime if it 
 same app, but gets no updates and needs Flathub added first for the GNOME runtime;
 [Check a download](#check-a-download) shows how to check it.
 
-The Flatpak can run commands on the host, for text insertion, and has broad
-device access for GPU and NPU support, so it is not a strong sandbox. It is not
-on Flathub yet.
+The Flatpak can run commands on the host, for text insertion and to open the
+desktop's shortcut settings, and has broad device access for GPU and NPU
+support, so it is not a strong sandbox. It is not on Flathub yet.
 
 ### Arch Linux
 

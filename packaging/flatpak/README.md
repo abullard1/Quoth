@@ -79,11 +79,11 @@ gives the opt-out.
 > [!WARNING]
 > **`--talk-name=org.freedesktop.Flatpak`** allows arbitrary command execution on
 > the host as the user. Quoth uses it for its bundled clipboard and typing
-> helpers, the host permission check and the typing setup, but nothing limits it
-> to those commands, so the sandbox is not a security boundary against host
-> access. It is needed because COSMIC filters the clipboard and virtual-keyboard
-> protocols a sandboxed paste would use, and RemoteDesktop does not replace the
-> clipboard transaction or its restoration.
+> helpers, the host permission check, the typing setup and opening the desktop's
+> shortcut settings, but nothing limits it to those commands, so the sandbox is
+> not a security boundary against host access. It is needed because COSMIC filters
+> the clipboard and virtual-keyboard protocols a sandboxed paste would use, and
+> RemoteDesktop does not replace the clipboard transaction or its restoration.
 
 **`--share=network`** fetches the selected speech model on first use only, verified
 against a SHA-256 manifest. The only other network uses are off by default: the
