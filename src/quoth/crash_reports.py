@@ -158,7 +158,6 @@ def _options() -> dict:
         "dsn": DSN,
         "release": release,
         "environment": environment,
-        "send_default_pii": False,
         "include_local_variables": False,
         "include_source_context": False,
         "server_name": "",
