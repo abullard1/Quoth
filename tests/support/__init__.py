@@ -34,6 +34,7 @@ from tests.support.gtk import (
     wait_until,
 )
 from tests.support.patches import compile_commands, whisper_source_tree
+from tests.support.portal_service import FakePortal
 from tests.support.threads import join_thread
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "FakeBenchmark",
     "FakeClipboard",
     "FakeModelManager",
+    "FakePortal",
     "FakePortalShortcuts",
     "FakeScheduler",
     "FakeWhisper",
