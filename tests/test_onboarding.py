@@ -488,8 +488,8 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     status.announce = Mock()
     medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
-    assistant._copy_command("quoth --toggle")
-    copied = "Copied. Now bind it in your keyboard settings."
+    assistant._copy("quoth --toggle")
+    copied = "Copied. Follow the steps above to bind it."
     assert status.get_label() == copied
     status.announce.assert_called_once_with(copied, medium)
 
@@ -511,7 +511,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     shortcut = assistant._nav.get_visible_page()
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
-    assert not assistant._portal_manual_command.get_visible()
+    assert not any(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not hasattr(assistant, "_keycap")
     assert portal.configure_calls == 0
 
@@ -545,7 +545,7 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
     assistant._advance()
     assistant._advance()
 
-    assert assistant._portal_manual_command.get_visible()
+    assert all(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not assistant._portal_shortcut_modes.get_visible()
     assistant.notify_toggle_detected()
     assert assistant._shortcut_next.get_sensitive()
@@ -966,3 +966,27 @@ def test_a_run_that_lands_after_close_touches_no_widgets(assistant_factory):
     optimize._optimize = None
     optimize._stack = None
     benchmark.finish(object())
+
+
+def test_copying_a_portal_line_says_so_while_the_shortcut_needs_its_key(
+    assistant_factory, monkeypatch
+):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts(status="needs-key")
+    portal.version = 1
+    assistant = assistant_factory(portal_shortcuts=portal)
+    assistant._advance()
+    assistant._advance()
+    clipboard = Mock()
+    monkeypatch.setattr(assistant._win, "get_clipboard", lambda: clipboard)
+
+    rows = [r for r in assistant._portal_line_rows.values() if r.get_visible()]
+    assert len(rows) == 2
+    # Nothing to say yet, so the status leaves no gap below the lines.
+    assert not assistant._shortcut_status.get_visible()
+    from gi.repository import Gtk
+
+    next(w for w in descendants(rows[0]) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once()
+    assert assistant._shortcut_status.get_visible()
+    assert assistant._shortcut_status.get_label().startswith("Copied")
