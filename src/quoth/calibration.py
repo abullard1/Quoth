@@ -446,7 +446,9 @@ def verdict(winners: dict[str, tuple[str, float]], *, measured: int, total: int)
         body = "Quoth is tuned for your CPU and ready to go"
     elif len(devices) == 1:
         subject = (
-            model_label(next(iter(winners))) if len(winners) == 1 else "Every model"
+            model_label(next(iter(winners)))
+            if len(winners) == 1
+            else "Every measured model"
         )
         body = f"{subject} runs fastest on your {next(iter(devices))}"
     else:
