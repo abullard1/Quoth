@@ -271,6 +271,8 @@ class QuothApp(Adw.Application):
         """Build the app's modules; only the primary instance runs this."""
         quoth.log.install_file_log()
         quoth.log.install_crash_hooks()
+        # A native crash before a backend is chosen still names this release.
+        crash_reports.save_context()
         # Consent applies before the modules are built, so it covers a startup failure.
         crash_reports.set_enabled(self._config.crash_reports)
         crash_reports.report_native_crash()
