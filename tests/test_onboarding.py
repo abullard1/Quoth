@@ -6,6 +6,7 @@
 These build real widgets, so they need a display.
 """
 
+from contextlib import contextmanager
 from unittest.mock import Mock
 
 import pytest
@@ -199,16 +200,53 @@ def _show_welcome(assistant_factory, size):
     return assistant, text
 
 
+@contextmanager
+def _measured_in(window, layout):
+    """Skip unless `window` keeps the welcome layout `layout` through the body.
+
+    `layout` names the onboarding breakpoint the test measures the copy in, or None
+    for the centred default. A desktop that tiles the window or fits it to the screen
+    can give it another layout; one that only trims a few pixels keeps the layout,
+    so the checks still run there.
+    """
+    from gi.repository import Gtk
+
+    from quoth import onboarding
+
+    wanted = layout and getattr(onboarding, layout)
+
+    def require():
+        Gtk.test_widget_wait_for_draw(window)
+        current = window.get_current_breakpoint()
+        condition = current and current.get_condition().to_string()
+        if condition != wanted:
+            pytest.skip(
+                f"the desktop laid the window out for {condition}, not {wanted}"
+            )
+
+    require()
+    try:
+        yield
+    finally:
+        require()
+
+
 @pytest.mark.parametrize("dark", [False, True])
-@pytest.mark.parametrize("size", [(420, 560), (900, 700), (1280, 800)])
-def test_the_welcome_copy_reads_against_the_smoke(assistant_factory, size, dark):
+@pytest.mark.parametrize(
+    ("size", "layout"),
+    [((420, 560), "_SHORT"), ((900, 700), None), ((1280, 800), "_WELCOME_HERO")],
+)
+def test_the_welcome_copy_reads_against_the_smoke(
+    assistant_factory, size, layout, dark
+):
     from quoth import brand
 
     with appearance(brand.css(dark=dark), dark=dark):
         # The blurb shows only in the hero layout, which a 1280 by 800 window takes.
         assistant, text = _show_welcome(assistant_factory, size)
-        for label in text:
-            assert legibility(assistant._win, label) >= 4.5, label.get_label()
+        with _measured_in(assistant._win, layout):
+            for label in text:
+                assert legibility(assistant._win, label) >= 4.5, label.get_label()
 
 
 def test_the_welcome_copy_reads_over_the_videos_brightest_frame(
@@ -224,8 +262,9 @@ def test_the_welcome_copy_reads_over_the_videos_brightest_frame(
     monkeypatch.setattr("quoth.onboarding._backdrop", lambda _name: frame)
     with appearance(brand.css(dark=True), dark=True):
         assistant, text = _show_welcome(assistant_factory, (1280, 720))
-        for label in text:
-            assert legibility(assistant._win, label) >= 4.5, label.get_label()
+        with _measured_in(assistant._win, "_WELCOME_HERO"):
+            for label in text:
+                assert legibility(assistant._win, label) >= 4.5, label.get_label()
 
 
 def test_activation_takes_the_prefetch_over(assistant_factory):
