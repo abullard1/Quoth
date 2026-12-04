@@ -128,14 +128,47 @@ except RuntimeError:
 assert len(events()) == 6, events()
 
 previous = Path(log.previous_crash_log)
-previous.write_text(f'File "{Path.home()}/private/native.py", line 1\n')
+previous.write_text(
+    "Fatal Python error: Segmentation fault\n\n"
+    "Current thread 0x00007e17aeffe6c0 (most recent call first):\n"
+    f'  File "{Path.home()}/private/quoth/whisper.py", line 250 in __init__\n'
+    f'  File "{Path.home()}/private/native.py", line 1 in run\n'
+)
+# Saved by a run of another release, backend and install location; the report must use
+# it, not this run's NPU.
+crashed_tags = {
+    "distro": "Ubuntu 24.04.1 LTS",
+    "desktop": "GNOME",
+    "install": "system",
+    "device": "GPU",
+}
+Path(log.previous_crash_context).write_text(
+    json.dumps(
+        {
+            "release": "quoth@0.0.9",
+            "environment": "production",
+            "tags": crashed_tags,
+            "package": f"{Path.home()}/private/quoth",
+        }
+    )
+)
 crash_reports.report_native_crash()
 assert not previous.exists()
+assert not Path(log.previous_crash_context).exists()
 assert len(events()) == 7
 
 native_envelope = transports[-1].envelopes[-1]
 native = native_envelope.get_event()
-assert native["exception"]["values"] == [{"type": "NativeCrash"}]
+assert (native["release"], native["environment"]) == ("quoth@0.0.9", "production")
+assert native["tags"] == crashed_tags
+assert native["fingerprint"] == ["{{ default }}", "Segmentation fault"]
+(native_crash,) = native["exception"]["values"]
+assert native_crash["type"] == "NativeCrash"
+assert native_crash["mechanism"] == {"type": "faulthandler", "handled": False}
+assert [
+    (frame["function"], frame.get("module"), frame.get("in_app"))
+    for frame in native_crash["stacktrace"]["frames"]
+] == [("run", None, None), ("__init__", "quoth.whisper", True)]
 attachment = next(item for item in native_envelope.items if item.type == "attachment")
 attachment_bytes = attachment.payload.get_bytes()
 assert b"private/native.py" in attachment_bytes
@@ -177,7 +210,7 @@ for private in (
 ):
     assert private not in payload, private
 for event in events():
-    assert event["tags"]["device"] == "NPU"
+    assert event["tags"]["device"] == ("GPU" if event == native else "NPU")
     assert {"distro", "desktop", "install"} <= event["tags"].keys()
     assert not event.get("server_name")
     assert "message" not in event
