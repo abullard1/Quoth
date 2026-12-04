@@ -876,7 +876,7 @@ def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
 
     from quoth.onboarding import _MIN_WIDTH
 
-    # Five keys, as a saved setting or the desktop's own dialog can give.
+    # Five keys: every modifier and the key.
     assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
     assistant._build_shortcut_native()
     assert assistant._keycap.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH

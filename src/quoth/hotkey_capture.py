@@ -34,7 +34,6 @@ from quoth.listener import key_name_for_scancode, scancode_for_key_name
 from quoth.trigger import PUSH_TO_HOLD, TAP_TO_TOGGLE
 
 _PROMPT = "Press a key or key combination to start dictation."
-_TOO_MANY = "A combination can have up to four keys."
 # A GTK hardware keycode is the evdev scancode plus this (the X11 legacy XKB kept).
 _XKB_OFFSET = 8
 _GDK_MODIFIERS = (
@@ -141,9 +140,8 @@ class _HotkeyCapture:
         self._listening = False
         self._held_modifiers: dict[str, str] = {}
         self._pending_bare_modifier: str | None = None
-        self._refused: set[str] = set()  # modifiers held past the limit
         self._dialog = Adw.Dialog(title="Dictation key")
-        self._dialog.set_content_width(380)
+        self._dialog.set_content_width(480)
         if on_closed is not None:
             self._dialog.connect("closed", lambda _d: on_closed())
         controller = Gtk.EventControllerKey()
@@ -177,11 +175,6 @@ class _HotkeyCapture:
             )
             return True  # unmapped scancode: ignore, keep listening
         if (modifier := keynames.modifier_for_token(token)) is not None:
-            held = set(self._held_modifiers.values())
-            if modifier not in held and len(held) == keynames.MAX_HOTKEY_MODIFIERS:
-                self._refused.add(token)
-                self._set_hint(_TOO_MANY)
-                return True
             self._held_modifiers[token] = modifier
             if self._pending_bare_modifier is None:
                 self._pending_bare_modifier = token
@@ -191,11 +184,6 @@ class _HotkeyCapture:
         active = set(self._held_modifiers.values()) | {
             name for name, mask in _GDK_MODIFIERS if state & mask
         }
-        # A refused modifier still down would otherwise join the binding through
-        # `state`; more than the limit there means some were held before the dialog.
-        if self._refused or len(active) > keynames.MAX_HOTKEY_MODIFIERS:
-            self._set_hint(_TOO_MANY)
-            return True
         mods = tuple(name for name in keynames.HOTKEY_MODIFIERS if name in active)
         binding = "+".join((*mods, token))
         risk = keynames.hotkey_risk(binding)
@@ -207,10 +195,10 @@ class _HotkeyCapture:
 
     def _on_key_released(self, _controller, _keyval, keycode, _state) -> None:
         token = token_for_keycode(keycode)
-        if token is None or keynames.modifier_for_token(token) is None:
+        if token is None or token not in self._held_modifiers:
             return
-        self._refused.discard(token)
-        if self._held_modifiers.pop(token, None) is not None and (
+        del self._held_modifiers[token]
+        if (
             self._listening
             and not self._held_modifiers
             and self._pending_bare_modifier is not None
@@ -220,36 +208,26 @@ class _HotkeyCapture:
             self._show_warning(bare, "modifier")
         elif self._listening:
             self._held_keys.show(self._held_modifiers.values())
-            self._set_hint(_TOO_MANY if self._refused else _PROMPT)
 
     def _on_focus_left(self, _controller) -> None:
         # Keys released after the dialog lost focus (Alt+Tab away) never reach it.
         self._held_modifiers.clear()
         self._pending_bare_modifier = None
-        self._refused.clear()
         if self._listening:
             self._held_keys.show(())
-            self._set_hint(_PROMPT)
-
-    def _set_hint(self, text: str) -> None:
-        if self._hint.get_label() != text:
-            self._hint.set_label(text)
-            self._hint.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
     # --- stages ---
 
     def _show_prompt(self) -> None:
         self._held_modifiers.clear()
         self._pending_bare_modifier = None
-        self._refused.clear()
         self._held_keys = _HeldKeys()
-        page = self._set_stage(
+        self._set_stage(
             "Press a key",
             _PROMPT,
             [("Cancel", self._dialog.close, False)],
             visual=self._held_keys,
         )
-        self._hint = page.get_last_child()
         self._listening = True
 
     def _show_warning(self, token: str, risk: str) -> None:
@@ -272,8 +250,7 @@ class _HotkeyCapture:
         description: str,
         buttons: list[tuple[str, Callable[[], None], bool]],
         visual: Gtk.Widget | None = None,
-    ) -> Gtk.Box:
-        """Show a stage and return its status column, whose last child is the text."""
+    ) -> None:
         page = brand.status_column(visual, title, description)
         # A named group, so a screen reader speaks the stage as the focus lands on it.
         box = Gtk.Box(
@@ -307,7 +284,6 @@ class _HotkeyCapture:
         toolbar.set_content(box)
         self._dialog.set_child(toolbar)
         box.grab_focus()  # re-arm: keep the capture controller on the key-delivery path
-        return page
 
     def _confirm_risky(self, token: str) -> None:
         logger.info("Hotkey capture: risk override, using '{}' anyway", token)
@@ -333,17 +309,16 @@ class _HeldKeys(Gtk.Stack):
         keyboard = Gtk.Image(icon_name="input-keyboard-symbolic", pixel_size=128)
         keyboard.add_css_class("dim-label")
         self.add_named(keyboard, "keyboard")
-        # Never shown: the longest chord allowed, so the stack sizes for it.
-        labels = sorted(
-            map(keynames.modifier_label, keynames.HOTKEY_MODIFIERS), key=len
-        )
+        # Never shown: every modifier held at once, so the stack sizes for it.
         widest = _key_row()
-        for label in labels[-keynames.MAX_HOTKEY_MODIFIERS :]:
-            widest.prepend(_keycap(label))
+        for i, name in enumerate(keynames.HOTKEY_MODIFIERS):
+            cap = _keycap(keynames.modifier_label(name))
+            widest.insert(cap, i)
+            cap.set_reveal_child(True)
         self.add_named(widest, "widest")
         self._row = _key_row()
         self.add_named(self._row, "keys")
-        self._caps: dict[str, Gtk.Widget] = {}
+        self._caps: dict[str, Gtk.Revealer] = {}
 
     def show(self, held: Iterable[str]) -> None:
         """Show the modifiers in `held`, canonical names in any order."""
@@ -351,16 +326,16 @@ class _HeldKeys(Gtk.Stack):
         if held == set(self._caps):
             return  # a key's auto-repeat while held
         for name in set(self._caps) - held:
-            self._row.remove(self._caps.pop(name))
-        previous, names = None, []
+            self._row.remove(self._caps.pop(name).get_parent())
+        names = []
         for name in keynames.HOTKEY_MODIFIERS:
             if name not in held:
                 continue
             names.append(keynames.modifier_label(name))
             if name not in self._caps:
                 self._caps[name] = cap = _keycap(names[-1])
-                self._row.insert_child_after(cap, previous)
-            previous = self._caps[name]
+                self._row.insert(cap, len(names) - 1)
+                cap.set_reveal_child(True)
         self.set_visible_child_name("keys" if held else "keyboard")
         self.announce(
             "+".join(names) if names else "Press a key",
@@ -368,9 +343,21 @@ class _HeldKeys(Gtk.Stack):
         )
 
 
-def _key_row() -> Gtk.Box:
-    """Build an empty row of held keys, ending in the ellipsis for the key to come."""
-    row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+def _key_row() -> Gtk.FlowBox:
+    """Build an empty row of held keys, ending in the ellipsis for the key to come.
+
+    It wraps between keys where the window is too narrow for every modifier at once,
+    onto two lines at most so the dialog stays short.
+    """
+    row = Gtk.FlowBox(
+        selection_mode=Gtk.SelectionMode.NONE,
+        can_focus=False,
+        min_children_per_line=3,
+        column_spacing=8,
+        row_spacing=8,
+        halign=Gtk.Align.CENTER,
+        valign=Gtk.Align.CENTER,
+    )
     row.add_css_class("quoth-held-keys")
     more = Gtk.Label(label="…")
     more.add_css_class("title-2")
@@ -378,8 +365,12 @@ def _key_row() -> Gtk.Box:
     return row
 
 
-def _keycap(label: str) -> Gtk.Widget:
-    """Build a held key: a pressed keycap and the plus that joins it to the next."""
+def _keycap(label: str) -> Gtk.Revealer:
+    """Build a held key, still folded: a pressed keycap and the plus that joins it on.
+
+    Revealing it once it is in the row widens it from nothing, so the keys already
+    there slide aside to make room rather than jump.
+    """
     cap = Gtk.Box(valign=Gtk.Align.CENTER)
     cap.add_css_class("quoth-keycap")
     cap.add_css_class("pressed")
@@ -391,4 +382,6 @@ def _keycap(label: str) -> Gtk.Widget:
     item.add_css_class("quoth-key-in")
     item.append(cap)
     item.append(plus)
-    return item
+    return Gtk.Revealer(
+        child=item, transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT
+    )

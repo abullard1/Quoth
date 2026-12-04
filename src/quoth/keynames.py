@@ -61,9 +61,6 @@ HOTKEY_MODIFIERS: dict[str, frozenset[str]] = {
     "SHIFT": frozenset({"KEY_LEFTSHIFT", "KEY_RIGHTSHIFT"}),
     "SUPER": frozenset({"KEY_LEFTMETA", "KEY_RIGHTMETA"}),
 }
-# A chord is at most four keys: three modifiers and the key. Longer ones crowd the
-# keycaps that show them, and no hand holds them comfortably.
-MAX_HOTKEY_MODIFIERS = 3
 _MODIFIER_LABELS = {
     "CTRL": "Ctrl",
     "ALT": "Alt",

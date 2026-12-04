@@ -144,33 +144,19 @@ def test_held_keys_are_forgotten_when_the_dialog_loses_focus(capture):
     assert chosen == ["KEY_F13"]
 
 
-def test_a_combination_stops_at_four_keys(capture):
-    from quoth.hotkey_capture import _PROMPT, _TOO_MANY
-
+def test_all_four_modifiers_and_a_key_make_one_binding(capture):
+    # A Hyper key sends all four modifiers at once.
     capture, chosen = capture
-    for keyval, keycode in (
-        (Gdk.KEY_Control_L, 37),
-        (Gdk.KEY_Alt_L, 64),
-        (Gdk.KEY_Shift_L, 50),
-        (Gdk.KEY_Super_L, 133),  # a fourth modifier: refused
+    state = Gdk.ModifierType(0)
+    for keyval, keycode, mask in (
+        (Gdk.KEY_Control_L, 37, Gdk.ModifierType.CONTROL_MASK),
+        (Gdk.KEY_Alt_L, 64, Gdk.ModifierType.ALT_MASK),
+        (Gdk.KEY_Shift_L, 50, Gdk.ModifierType.SHIFT_MASK),
+        (Gdk.KEY_Super_L, 133, Gdk.ModifierType.SUPER_MASK),
     ):
-        capture._on_key_pressed(None, keyval, keycode, 0)
-    assert _held(capture) == ["Ctrl", "Alt", "Shift"]
-    assert _TOO_MANY in _shown(capture)
+        capture._on_key_pressed(None, keyval, keycode, state)
+        state |= mask
+    assert _held(capture) == ["Ctrl", "Alt", "Shift", "Super"]
 
-    capture._on_key_released(None, Gdk.KEY_Shift_L, 50, 0)  # Super still down
-    assert _TOO_MANY in _shown(capture)
-    state = (
-        Gdk.ModifierType.CONTROL_MASK
-        | Gdk.ModifierType.ALT_MASK
-        | Gdk.ModifierType.SUPER_MASK
-    )
     capture._on_key_pressed(None, Gdk.KEY_F13, 191, state)
-    assert chosen == []  # Super never joins the binding unseen
-
-    capture._on_key_released(None, Gdk.KEY_Super_L, 133, 0)
-    assert _PROMPT in _shown(capture)
-    capture._on_key_pressed(
-        None, Gdk.KEY_F13, 191, state & ~Gdk.ModifierType.SUPER_MASK
-    )
-    assert chosen == ["CTRL+ALT+KEY_F13"]
+    assert chosen == ["CTRL+ALT+SHIFT+SUPER+KEY_F13"]

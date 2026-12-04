@@ -121,7 +121,7 @@ _BRAND_RULES = (
     # The capture dialog's held keys: smaller caps that pop in as each goes down.
     ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"
     "@keyframes quoth-key-in { from { opacity: 0; transform: scale(0.6); } }"
-    ".quoth-held-keys > .quoth-key-in { animation: quoth-key-in 160ms"
+    ".quoth-held-keys .quoth-key-in { animation: quoth-key-in 160ms"
     "  cubic-bezier(0.3, 0.7, 0.4, 1); }"
     # The About hero: smoke fading into the dialog, the mark in full bone. Adwaita
     # paints a dialog's sheet in the window background, not @dialog_bg_color.
@@ -241,7 +241,7 @@ def css(
     if not motion_enabled:
         sheet += (
             ".quoth-keycap, .quoth-keycap.pressed { transition: none; }"
-            ".quoth-held-keys > .quoth-key-in { animation: none; }"
+            ".quoth-held-keys .quoth-key-in { animation: none; }"
             ".quoth-support:hover image.quoth-heart { animation: none; }"
         )
     return sheet
