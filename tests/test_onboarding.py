@@ -871,6 +871,17 @@ def test_the_shortcut_page_names_the_modes_as_settings_does(assistant):
     ]
 
 
+def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_WIDTH
+
+    # Five keys: a chord saved before the limit, or one the desktop's dialog chose.
+    assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
+    assistant._build_shortcut_native()
+    assert assistant._keycap.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
+
+
 class TestShortcutDemo:
     @pytest.fixture
     def press(self, assistant):

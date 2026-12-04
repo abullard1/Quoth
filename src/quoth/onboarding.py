@@ -150,6 +150,14 @@ def _boxed(value: object) -> GObject.Value:
     return GObject.Value(int, value)
 
 
+def _keycap_text(hotkey: str) -> str:
+    """Return the keycap's label, free to wrap after a "+" when the window is narrow.
+
+    A long key name or a chord the desktop's own dialog chose can outgrow one line.
+    """
+    return hotkey_capture.hotkey_label(hotkey).replace("+", "+\u200b")
+
+
 class OnboardingAssistant:
     """The first-run setup window.
 
@@ -807,7 +815,10 @@ class OnboardingAssistant:
         # A boxed keycap, not a ShortcutLabel, which renders US-QWERTY; hotkey_label
         # follows the user's keymap.
         self._shortcut_keys = Gtk.Label(
-            label=hotkey_capture.hotkey_label(self._config.hotkey)
+            label=_keycap_text(self._config.hotkey),
+            wrap=True,
+            max_width_chars=40,  # one line whenever it fits
+            justify=Gtk.Justification.CENTER,
         )
         self._shortcut_keys.add_css_class("title-1")
         self._keycap = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
@@ -967,7 +978,7 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._shortcut_keys.set_label(hotkey_capture.hotkey_label(name))
+        self._shortcut_keys.set_label(_keycap_text(name))
         self._reset_shortcut_demo()
 
     def _build_shortcut_sandbox(self) -> Adw.NavigationPage:

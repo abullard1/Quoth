@@ -114,3 +114,99 @@ def test_each_stage_is_a_named_group(display):
     assert Gtk.test_accessible_has_role(box, Gtk.AccessibleRole.GROUP)
     for prop in (Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION):
         assert Gtk.test_accessible_has_property(box, prop)
+
+
+def _held_labels(capture) -> list[str]:
+    keys = capture._held_keys
+    if keys.get_visible_child_name() != "keys":
+        return []
+    return [t for t in shown_texts(keys.get_visible_child()) if t not in ("+", "…")]
+
+
+def test_held_modifiers_show_as_keycaps_as_the_chord_builds(display):
+    from quoth import hotkey_capture
+
+    capture = hotkey_capture._HotkeyCapture(None, lambda _token: None)
+    capture._show_prompt()
+    assert _held_labels(capture) == []  # the keyboard, until a key goes down
+
+    capture._on_key_pressed(None, Gdk.KEY_Shift_L, 50, 0)  # evdev 42
+    capture._on_key_pressed(None, Gdk.KEY_Control_L, 37, Gdk.ModifierType.SHIFT_MASK)
+    assert _held_labels(capture) == ["Ctrl", "Shift"]  # the order they are saved in
+
+    capture._on_key_released(None, Gdk.KEY_Shift_L, 50, 0)
+    assert _held_labels(capture) == ["Ctrl"]
+
+
+def test_held_keys_are_forgotten_when_the_dialog_loses_focus(display):
+    from quoth import hotkey_capture
+
+    capture = hotkey_capture._HotkeyCapture(None, lambda _token: None)
+    capture._show_prompt()
+    capture._on_key_pressed(None, Gdk.KEY_Alt_L, 64, 0)  # evdev 56
+    assert _held_labels(capture) == ["Alt"]
+
+    capture._on_focus_left(None)  # Alt+Tab: the release goes to the desktop
+    assert _held_labels(capture) == []
+    assert capture._held_modifiers == {}
+
+
+def test_a_combination_stops_at_four_keys(display):
+    from quoth import hotkey_capture
+
+    chosen = []
+    capture = hotkey_capture._HotkeyCapture(None, chosen.append)
+    capture._show_prompt()
+    for keyval, keycode in (
+        (Gdk.KEY_Control_L, 37),
+        (Gdk.KEY_Alt_L, 64),
+        (Gdk.KEY_Shift_L, 50),
+        (Gdk.KEY_Super_L, 133),  # a fourth modifier: refused
+    ):
+        capture._on_key_pressed(None, keyval, keycode, 0)
+    assert _held_labels(capture) == ["Ctrl", "Alt", "Shift"]
+    assert capture._hint.get_label() == hotkey_capture._TOO_MANY
+
+    every = (
+        Gdk.ModifierType.CONTROL_MASK
+        | Gdk.ModifierType.ALT_MASK
+        | Gdk.ModifierType.SHIFT_MASK
+        | Gdk.ModifierType.SUPER_MASK
+    )
+    capture._on_key_pressed(None, Gdk.KEY_space, 65, every)
+    assert chosen == []  # still listening
+
+    capture._on_key_released(None, Gdk.KEY_Super_L, 133, 0)
+    assert capture._hint.get_label() == hotkey_capture._PROMPT
+
+
+def test_a_refused_modifier_stays_out_until_it_is_released(display):
+    from quoth import hotkey_capture
+
+    chosen = []
+    capture = hotkey_capture._HotkeyCapture(None, chosen.append)
+    capture._show_prompt()
+    for keyval, keycode in (
+        (Gdk.KEY_Control_L, 37),
+        (Gdk.KEY_Alt_L, 64),
+        (Gdk.KEY_Shift_L, 50),
+        (Gdk.KEY_Super_L, 133),  # refused
+    ):
+        capture._on_key_pressed(None, keyval, keycode, 0)
+
+    capture._on_key_released(None, Gdk.KEY_Shift_L, 50, 0)  # Super still down
+    assert capture._hint.get_label() == hotkey_capture._TOO_MANY
+    state = (
+        Gdk.ModifierType.CONTROL_MASK
+        | Gdk.ModifierType.ALT_MASK
+        | Gdk.ModifierType.SUPER_MASK
+    )
+    capture._on_key_pressed(None, Gdk.KEY_F13, 191, state)
+    assert chosen == []  # Super never joins the binding unseen
+
+    capture._on_key_released(None, Gdk.KEY_Super_L, 133, 0)
+    assert capture._hint.get_label() == hotkey_capture._PROMPT
+    capture._on_key_pressed(
+        None, Gdk.KEY_F13, 191, state & ~Gdk.ModifierType.SUPER_MASK
+    )
+    assert chosen == ["CTRL+ALT+KEY_F13"]

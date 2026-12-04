@@ -61,6 +61,9 @@ HOTKEY_MODIFIERS: dict[str, frozenset[str]] = {
     "SHIFT": frozenset({"KEY_LEFTSHIFT", "KEY_RIGHTSHIFT"}),
     "SUPER": frozenset({"KEY_LEFTMETA", "KEY_RIGHTMETA"}),
 }
+# A chord is at most four keys: three modifiers and the key. Longer ones crowd the
+# keycaps that show them, and no hand holds them comfortably.
+MAX_HOTKEY_MODIFIERS = 3
 _MODIFIER_LABELS = {
     "CTRL": "Ctrl",
     "ALT": "Alt",
@@ -70,6 +73,11 @@ _MODIFIER_LABELS = {
 _MODIFIER_FOR_TOKEN = {
     token: name for name, tokens in HOTKEY_MODIFIERS.items() for token in tokens
 }
+
+
+def modifier_label(modifier: str) -> str:
+    """Return the display name of a canonical modifier (`CTRL` -> "Ctrl")."""
+    return _MODIFIER_LABELS[modifier]
 
 
 def modifier_for_token(token: str) -> str | None:
