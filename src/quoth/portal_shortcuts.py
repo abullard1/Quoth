@@ -7,8 +7,7 @@ Over the portal's D-Bus interface, Quoth asks the desktop for one shortcut
 (`SHORTCUT_ID`) whose press and release arrive as session signals. Each asynchronous
 request is tagged with a generation, so a reply that arrives after a close or restart
 is discarded. The session has a connection of its own, which a native Quoth names to
-the portal before any other call. A portal that restarts takes the session with it, so
-a new one is made and the shortcut bound again, which the desktop does without a dialog.
+the portal first, and a portal that restarts gets a new session.
 """
 
 import os
@@ -403,8 +402,7 @@ class PortalShortcuts:
 
     def _activated(self, session, shortcut_id, _timestamp, _options) -> None:
         if (
-            not self._closed
-            and session == self._session
+            session == self._session
             and shortcut_id == SHORTCUT_ID
             and self._has_binding
             and not self._pressed
@@ -417,22 +415,17 @@ class PortalShortcuts:
             self._on_pressed()
 
     def _deactivated(self, session, shortcut_id, _timestamp, _options) -> None:
-        if (
-            not self._closed
-            and session == self._session
-            and shortcut_id == SHORTCUT_ID
-            and self._pressed
-        ):
+        if session == self._session and shortcut_id == SHORTCUT_ID and self._pressed:
             self._pressed = False
             logger.debug("Portal shortcut up")
             self._on_released()
 
     def _shortcuts_changed(self, session, assignments) -> None:
-        if not self._closed and session == self._session:
+        if session == self._session:
             self._apply_assignments(assignments)
 
     def _session_closed(self, session: str) -> None:
-        if self._closed or session != self._session:
+        if session != self._session:
             return
         self._generation += 1
         self._requesting = False
@@ -561,7 +554,7 @@ class PortalShortcuts:
         # A restart binds again only a shortcut the desktop held or still holds.
         if status in {"ready", "needs-key"}:
             self._restore = True
-        elif status in {"unbound", "denied"}:
+        elif status in {"unbound", "denied", "closed"}:
             self._restore = False
         if changed:
             logger.debug(

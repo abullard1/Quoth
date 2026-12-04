@@ -492,11 +492,10 @@ class QuothApp(Adw.Application):
         # The hotkey, once the engine its presses drive exists: Quoth reads the keyboard
         # itself where it can, and elsewhere asks the desktop's shortcut portal. Where
         # the desktop has none, the setup views offer the toggle command.
-        if environment.in_flatpak() or not keyboard_available():
-            if not environment.in_flatpak():
-                logger.info(
-                    "No readable input device; the hotkey is a desktop shortcut"
-                )
+        if not keyboard_available():
+            logger.info(
+                "No readable input device; asking the desktop's shortcut portal"
+            )
             self._portal_shortcuts = PortalShortcuts(
                 lambda: self._on_hotkey(True),
                 lambda: self._on_hotkey(False),

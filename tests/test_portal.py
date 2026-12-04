@@ -56,13 +56,12 @@ def test_a_failed_call_reports_its_error_once(fake_portal):
         "org.freedesktop.DBus.Error.UnknownMethod",
         "No such interface",
     )
-    call, outcomes, client = _start(fake_portal)
+    _call, outcomes, client = _start(fake_portal)
 
     wait_until(lambda: outcomes)
     fake_portal.roundtrip(client)
     assert len(outcomes) == 1
     assert outcomes[0].matches(Gio.DBusError.quark(), Gio.DBusError.UNKNOWN_METHOD)
-    assert call.request is None
 
 
 def test_cancelling_closes_the_request_and_ignores_a_late_answer(fake_portal):

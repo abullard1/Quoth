@@ -363,7 +363,6 @@ def test_continue_after_going_back_opens_the_next_page(assistant):
 def test_each_page_forward_button_opens_the_next_step(
     assistant_factory, devices, clicks, titles
 ):
-
     assistant = assistant_factory(devices=devices)
     for label in clicks:
         button(assistant._nav.get_visible_page(), label).emit("clicked")
@@ -374,7 +373,6 @@ def test_each_page_forward_button_opens_the_next_step(
 def test_every_page_is_built_once_across_repeated_back_and_forward(
     assistant_factory, devices
 ):
-
     assistant = assistant_factory(devices=devices)
     built = [0] * len(assistant._builders)
     original = assistant._builders
@@ -437,7 +435,6 @@ def test_reused_pages_keep_choices_and_refresh_ready_copy(assistant, find_widget
 
 
 def test_manual_shortcut_confirmation_survives_back_navigation(assistant_factory):
-
     assistant = assistant_factory(
         portal_shortcuts=FakePortalShortcuts(status="unavailable")
     )
@@ -503,7 +500,6 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     assistant_factory,
 ):
-
     portal = FakePortalShortcuts()
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
@@ -921,7 +917,6 @@ class TestShortcutDemo:
 
 
 def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_factory):
-
     benchmark = FakeBenchmark()
     activated = []
     assistant = assistant_factory(
@@ -950,7 +945,6 @@ def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_fact
 
 
 def test_a_run_that_lands_after_close_touches_no_widgets(assistant_factory):
-
     benchmark = FakeBenchmark()
     engine = fake_engine()
     assistant = assistant_factory(

@@ -12,7 +12,6 @@ import pytest
 from gi.repository import GLib
 
 from quoth import autostart
-from tests.support import wait_until
 
 
 def _desktop_file():
@@ -107,6 +106,7 @@ class TestFlatpakPortal:
         client = fake_portal.client()
         monkeypatch.setattr(autostart.environment, "in_flatpak", lambda: True)
         monkeypatch.setattr(autostart.Gio, "bus_get_sync", lambda _type: client)
+        fake_portal.quoth = client
         return fake_portal
 
     @pytest.mark.parametrize("enabled", [True, False])
@@ -135,7 +135,7 @@ class TestFlatpakPortal:
         ],
     )
     def test_only_an_actual_decline_is_reported(
-        self, desktop, caplog, enabled, answer, declined
+        self, desktop, enabled, answer, declined
     ):
         if isinstance(answer, tuple):
             desktop.failures["RequestBackground"] = answer
@@ -147,7 +147,7 @@ class TestFlatpakPortal:
         elif isinstance(answer, dict):
             results = {key: GLib.Variant("b", value) for key, value in answer.items()}
             desktop.answer(call, results=results)
-        wait_until(lambda: any("portal" in m for m in caplog.messages))
+        desktop.roundtrip(desktop.quoth)
         assert reported == declined
 
     def test_host_path_never_reports_a_decline(self):

@@ -222,8 +222,9 @@ class TestFindKeyboards:
             ([ecodes.KEY_POWER], True),
             ([ecodes.KEY_A, ecodes.KEY_PAUSE], True),
             ([ecodes.BTN_SOUTH, ecodes.BTN_START], False),
+            ([ecodes.KEY_RECORD, ecodes.BTN_SOUTH, ecodes.BTN_START], False),
         ],
-        ids=["power-button", "keyboard", "gamepad"],
+        ids=["power-button", "keyboard", "gamepad", "gamepad-with-record"],
     )
     @patch("quoth.listener.evdev")
     def test_availability_needs_a_readable_device_with_keys(

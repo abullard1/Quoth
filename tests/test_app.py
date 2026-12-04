@@ -1454,17 +1454,14 @@ class TestActivation:
         reset = "Launch at login set to False: the autostart entry is missing, hidden "
         assert any(m.startswith(reset) for m in caplog.messages) is reads
 
-    @pytest.mark.parametrize(
-        ("flatpak", "readable", "portal"),
-        [(False, True, False), (False, False, True), (True, True, True)],
-    )
+    @pytest.mark.parametrize("readable", [True, False])
     def test_the_portal_is_the_hotkey_only_where_quoth_cannot_read_keys(
-        self, monkeypatch, flatpak, readable, portal
+        self, monkeypatch, readable
     ):
+        portal = not readable
         app = _make_app()
         _stub_start(monkeypatch, app)
         app._config.portal_shortcut_enabled = True
-        monkeypatch.setattr("quoth.app.environment.in_flatpak", lambda: flatpak)
         monkeypatch.setattr("quoth.app.keyboard_available", lambda: readable)
         session = create_autospec(PortalShortcuts)
         monkeypatch.setattr("quoth.app.PortalShortcuts", session)

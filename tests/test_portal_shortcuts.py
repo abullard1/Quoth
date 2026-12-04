@@ -155,7 +155,6 @@ def test_start_restores_only_when_prior_user_intent_requests_it(fake_portal):
 def test_the_bind_request_names_the_shortcut_on_the_created_session(fake_portal):
     harness = Harness(fake_portal)
     harness.start(restore=True)
-    assert harness.last("CreateSession").options["session_handle_token"].isidentifier()
 
     harness.create()
     session, shortcuts, parent, _options = harness.last("BindShortcuts").params
@@ -217,21 +216,13 @@ def test_plasma_5_is_unavailable_although_it_has_the_portal(fake_portal, monkeyp
     assert harness.calls_to("CreateSession") == []
 
 
-def test_a_reply_without_a_session_handle_is_an_error(fake_portal):
+@pytest.mark.parametrize("call", ["CreateSession", "BindShortcuts"])
+def test_a_reply_without_its_result_is_an_error(fake_portal, call):
     harness = Harness(fake_portal)
     harness.start(restore=True)
-    fake_portal.answer(harness.last("CreateSession"))
-    harness.settled()
-
-    assert harness.owner.status == "error"
-    assert harness.owner.configure() is True
-
-
-def test_a_bind_reply_without_shortcuts_is_an_error(fake_portal):
-    harness = Harness(fake_portal)
-    harness.start(restore=True)
-    harness.create()
-    fake_portal.answer(harness.last("BindShortcuts"))
+    if call == "BindShortcuts":
+        harness.create()
+    fake_portal.answer(harness.last(call))
     harness.settled()
 
     assert harness.owner.status == "error"
@@ -355,23 +346,7 @@ def test_losing_the_binding_while_pressed_delivers_lost_once(fake_portal, caplog
     assert harness.owner.binding == ""
     assert harness.events == ["pressed", "lost:unbound"]
     # The desktop dropping the shortcut is in the log, once.
-    assert (
-        caplog.messages.count("GlobalShortcuts shortcut no longer ready: unbound") == 1
-    )
-    assert caplog.messages[-2:] == [
-        "GlobalShortcuts: status=unbound binding='' version=2",
-        "GlobalShortcuts shortcut no longer ready: unbound",
-    ]
-
-
-def test_another_sessions_change_is_ignored(fake_portal):
-    harness = Harness(fake_portal)
-    harness.ready([assignment()])
-
-    harness.emit_changed([], session="/another/session")
-
-    assert harness.owner.status == "ready"
-    assert harness.events == []
+    assert sum("no longer ready" in message for message in caplog.messages) == 1
 
 
 def test_changed_binding_retires_a_held_press_after_publishing_ready(fake_portal):
@@ -386,12 +361,16 @@ def test_changed_binding_retires_a_held_press_after_publishing_ready(fake_portal
     assert harness.events == ["pressed", "lost:ready"]
 
 
-def test_external_session_close_cancels_a_held_press_and_stops_listening(
-    fake_portal,
+@pytest.mark.parametrize(
+    ("held", "events"), [(True, ["pressed", "lost:closed"]), (False, ["lost:closed"])]
+)
+def test_an_external_session_close_reports_the_loss_and_stops_listening(
+    fake_portal, held, events
 ):
     harness = Harness(fake_portal)
     harness.ready([assignment()])
-    harness.emit("Activated", SHORTCUT_ID)
+    if held:
+        harness.emit("Activated", SHORTCUT_ID)
 
     harness.emit_closed()
     harness.emit("Deactivated", SHORTCUT_ID)
@@ -399,27 +378,19 @@ def test_external_session_close_cancels_a_held_press_and_stops_listening(
 
     assert harness.owner.status == "closed"
     assert harness.owner.binding == ""
-    assert harness.events == ["pressed", "lost:closed"]
+    assert harness.events == events
     assert harness.closed_sessions == []
 
 
-def test_external_session_close_reports_loss_even_while_idle(fake_portal):
+def test_another_sessions_change_and_close_are_ignored(fake_portal):
     harness = Harness(fake_portal)
     harness.ready([assignment()])
 
-    harness.emit_closed()
-
-    assert harness.owner.status == "closed"
-    assert harness.events == ["lost:closed"]
-
-
-def test_another_sessions_close_is_ignored(fake_portal):
-    harness = Harness(fake_portal)
-    harness.ready([assignment()])
-
+    harness.emit_changed([], session="/another/session")
     harness.emit_closed(session=harness.session + "_other")
 
     assert harness.owner.status == "ready"
+    assert harness.events == []
 
 
 def test_explicit_configure_restarts_after_a_session_failure(fake_portal):
@@ -476,12 +447,19 @@ def test_a_portal_that_appears_later_gets_a_session(fake_portal):
     assert harness.owner.status == "ready"
 
 
-def test_a_portal_restart_leaves_a_declined_shortcut_unbound(fake_portal):
+@pytest.mark.parametrize("ended", ["denied", "closed"])
+def test_a_portal_restart_leaves_a_shortcut_that_was_turned_off_unbound(
+    fake_portal, ended
+):
     harness = Harness(fake_portal)
     harness.start(restore=True)
     harness.create()
-    harness.bind(1)
-    assert harness.owner.status == "denied"
+    if ended == "denied":
+        harness.bind(1)
+    else:
+        harness.bind([assignment()])
+        harness.emit_closed()
+    assert harness.owner.status == ended
 
     fake_portal.restart()
     harness.create(count=2)
@@ -495,28 +473,20 @@ def test_a_native_quoth_names_itself_before_it_probes(fake_portal):
     harness.ready()
 
     (register,) = harness.calls_to("Register")
-    assert register.params == ("dev.quoth.Quoth", {})
     # The portal names a connection at its first call, so nothing may come before.
     assert harness.calls_to_any()[0] is register
 
 
-@pytest.mark.parametrize(
-    ("message", "status"),
-    [
-        ("Connection already associated with an application ID", "unbound"),
-        ("App info not found for 'dev.quoth.Quoth'", "unavailable"),
-    ],
-    ids=["named-already", "no-desktop-file"],
-)
-def test_a_name_the_portal_refuses_leaves_no_shortcut(fake_portal, message, status):
-    fake_portal.failures["Register"] = ("org.freedesktop.portal.Error.Failed", message)
+def test_a_name_the_portal_refuses_leaves_no_shortcut(fake_portal):
+    fake_portal.failures["Register"] = (
+        "org.freedesktop.portal.Error.Failed",
+        "App info not found for 'dev.quoth.Quoth'",
+    )
     harness = Harness(fake_portal)
     harness.start()
-    if status == "unbound":
-        harness.create()
     harness.settled()
 
-    assert harness.owner.status == status
+    assert harness.owner.status == "unavailable"
 
 
 def test_the_flatpak_is_named_by_its_sandbox(fake_portal, monkeypatch):

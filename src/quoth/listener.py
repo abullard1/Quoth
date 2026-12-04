@@ -169,7 +169,7 @@ def keyboard_available() -> bool:
 
     Any readable device with a key below the button range shows that access, even
     before the keyboard connects, as the power button does. A gamepad, which every
-    user at the seat may read, has only buttons.
+    user at the seat may read, proves nothing, though some report a key like Record.
     """
     if not evdev_available():
         return False
@@ -186,7 +186,8 @@ def keyboard_available() -> bool:
             keys = ()
         finally:
             _close_device(device)
-        if any(0 < code < ecodes.BTN_MISC for code in keys):
+        gamepad = any(ecodes.BTN_JOYSTICK <= code < ecodes.BTN_DIGI for code in keys)
+        if not gamepad and any(0 < code < ecodes.BTN_MISC for code in keys):
             return True
     return False
 
