@@ -6,8 +6,8 @@
 Clicking "Run" in the Hardware acceleration settings opens this modal, which walks
 Prepare -> Measure -> Result. It is a view only: the engine is
 `RecordingController.calibrate`, reached through the injected `start` and `cancel`
-callbacks; the composition root owns the run and pushes progress and the result back
-through `advance()` and `finish()`. The result copy comes from
+callbacks; the composition root owns the run and pushes the download, progress and
+result back through `fetching()`, `advance()` and `finish()`. The result copy comes from
 `calibration.speed_label` and `verdict`.
 """
 

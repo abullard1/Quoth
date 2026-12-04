@@ -23,7 +23,6 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -45,7 +44,6 @@ from quoth import (
     __version__,
     autostart,
     brand,
-    calibration,
     crash_reports,
     environment,
     ipc,
@@ -65,13 +63,13 @@ from quoth.about import (
 from quoth.atomic_write import diagnostic
 from quoth.benchmark_dialog import BenchmarkDialog
 from quoth.calibration import (
-    DOWNLOAD_FAILED,
-    OFFLINE,
-    CellResult,
     DoneFn,
     FetchFn,
+    MeasureFn,
     ProgressFn,
     Report,
+    measure,
+    measure_unfetched,
     preparation_note,
 )
 from quoth.config import Config
@@ -1487,11 +1485,11 @@ class QuothApp(Adw.Application):
             return False
         missing = self._encoders_missing(models, devices)
         if not missing:
-            return self._calibrate(models, devices, {}, on_progress, on_done)
+            return self._calibrate(models, devices, measure, on_progress, on_done)
         if not Gio.NetworkMonitor.get_default().get_network_available():
             logger.info("Benchmark without NPU files for {}: offline", missing)
-            skipped = dict.fromkeys(missing, OFFLINE)
-            return self._calibrate(models, devices, skipped, on_progress, on_done)
+            unfetched = measure_unfetched(missing, offline=True)
+            return self._calibrate(models, devices, unfetched, on_progress, on_done)
 
         def fetched(failed: list[str]) -> None:
             # A dictation may have taken the engine meanwhile.
@@ -1501,16 +1499,16 @@ class QuothApp(Adw.Application):
             if self._benchmark_fetch is None or self._benchmark_fetch[0] is not fetch:
                 return  # cancelled while it waited
             self._benchmark_fetch = None
-            skipped = dict.fromkeys(failed, DOWNLOAD_FAILED)
-            self._calibrate(models, devices, skipped, on_progress, on_done)
+            unfetched = measure_unfetched(failed, offline=False)
+            self._calibrate(models, devices, unfetched, on_progress, on_done)
 
-        device = next(d for d in devices if needs_openvino_encoder(d, missing[0]))
+        npu = next(d for d in devices if needs_openvino_encoder(d, missing[0]))
         logger.info("Benchmark fetching NPU files for {} first", missing)
         fetch = EncoderFetch(
             self._downloads,
             self._model_mgr,
             missing,
-            device,
+            provision_for(missing[0], npu, self._model_mgr),
             on_progress=on_fetch,
             on_done=fetched,
         )
@@ -1521,25 +1519,18 @@ class QuothApp(Adw.Application):
         self,
         models: list[str],
         devices: list[str],
-        skipped: dict[str, str],
+        measure_fn: MeasureFn,
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Start the run; a model in `skipped` says why its cells went unmeasured."""
-
-        def measure(model: str, device: str, model_mgr: ModelManager) -> CellResult:
-            result = calibration.measure(model, device, model_mgr)
-            if result.skipped and model in skipped:
-                return replace(result, skipped=skipped[model])
-            return result
-
+        """Start the run, timing each cell with `measure_fn`."""
         return self._controller.calibrate(
             models,
             devices,
             fingerprint(),
             on_progress=on_progress,
             on_done=lambda report: self._benchmark_done(report, on_done),
-            measure_fn=measure,
+            measure_fn=measure_fn,
         )
 
     def _encoders_missing(self, models: list[str], devices: list[str]) -> list[str]:

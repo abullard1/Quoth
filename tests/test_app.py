@@ -2090,7 +2090,8 @@ class TestBenchmarkFetchesNpuFiles:
     """A benchmark whose model lacks its NPU files fetches them before it measures."""
 
     @pytest.fixture(autouse=True)
-    def _network(self, monkeypatch):
+    def _npu_online(self, monkeypatch, detected_devices):
+        detected_devices.append("NPU")
         self.network = MagicMock()
         self.network.get_network_available.return_value = True
         monkeypatch.setattr(

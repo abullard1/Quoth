@@ -31,9 +31,9 @@ class TestAvailableModels:
             "large-v3-turbo",
         }
 
-    def test_ggml_sizes_positive(self):
+    def test_download_sizes_positive(self):
         for m in AVAILABLE_MODELS:
-            assert m.ggml_size_mb > 0
+            assert m.ggml_size_mb > 0 and m.encoder_size_mb > 0
 
     def test_all_models_are_npu_capable(self):
         # Every catalog model compiles and runs on the NPU, so each ships an fp16

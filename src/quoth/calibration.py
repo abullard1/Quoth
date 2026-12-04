@@ -16,8 +16,8 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +26,7 @@ from loguru import logger
 
 from quoth import atomic_write, paths
 from quoth.accel import backend_for, has_accelerator
-from quoth.models import model_label, needs_openvino_encoder
+from quoth.models import MODELS_BY_NAME, model_label, needs_openvino_encoder
 from quoth.whisper import (
     SAMPLE_RATE,
     TranscriptionBackend,
@@ -242,6 +242,22 @@ def _time_once(ctx, audio: np.ndarray) -> float:
 
 # The injected measurement seam: (model, device, model_mgr) -> CellResult.
 MeasureFn = Callable[[str, str, "ModelManager"], CellResult]
+
+
+def measure_unfetched(models: Iterable[str], *, offline: bool) -> MeasureFn:
+    """Return `measure`, where the cells missing files of `models` say why."""
+    reason = OFFLINE if offline else DOWNLOAD_FAILED
+    unfetched = set(models)
+
+    def measure_fn(model: str, device: str, model_mgr: ModelManager) -> CellResult:
+        result = measure(model, device, model_mgr)
+        if result.skipped == NOT_DOWNLOADED and model in unfetched:
+            return replace(result, skipped=reason)
+        return result
+
+    return measure_fn
+
+
 # A run's callbacks as its views receive them: (model, fraction) while a model's NPU
 # files download first, (done, total, model, device, result) per cell, then the
 # report, or None if the run raised.
@@ -432,7 +448,8 @@ def measuring_label(model: str, device: str) -> str:
 
 def fetching_label(model: str) -> str:
     """Return the live line while a model's NPU files download."""
-    return f"Downloading NPU files for {model_label(model)}…"
+    info = MODELS_BY_NAME[model]
+    return f"Downloading NPU files for {info.label} ({info.encoder_size_mb} MB)…"
 
 
 def missing_note(reasons: set[str]) -> str:
