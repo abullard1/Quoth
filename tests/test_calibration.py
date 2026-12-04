@@ -510,7 +510,7 @@ class TestVerdict:
         winners = {"tiny": ("NPU", 357.0), "small": ("NPU", 862.0)}
         assert (
             cal.verdict(winners, measured=4, total=4)
-            == "Every model runs fastest on your NPU."
+            == "Every measured model runs fastest on your NPU."
         )
 
     def test_a_single_model_is_named_rather_than_called_every_model(self):

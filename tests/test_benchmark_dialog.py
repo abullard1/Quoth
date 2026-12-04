@@ -22,6 +22,16 @@ _INTRO = (
 _NPU_NOTE = " First-time NPU preparation can take longer."
 _BUSY = "Quoth is busy. Wait for the current operation to finish, then try again."
 _RESULT_HEADING = "Benchmark results"
+_NOT_DOWNLOADED = "Download this model to benchmark it"
+
+
+def _result_rows(dialog):
+    """Return each result row as `(title, subtitle, dimmed)`."""
+    return [
+        (row.get_title(), row.get_subtitle(), row.has_css_class("dim-label"))
+        for row in descendants(dialog._result_list)
+        if isinstance(row, Adw.ActionRow)
+    ]
 
 
 def _dialog(
@@ -257,13 +267,6 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         start=lambda *_args: True,
         motion_enabled=False,
     )
-    report = Report(
-        "fp",
-        {
-            "base|GPU": CellResult(True, 20.0),
-            "small|GPU": CellResult(True, 30.0),
-        },
-    )
 
     try:
         window.present()
@@ -275,7 +278,8 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         wait_until(lambda: dialog.get_child().get_height() > prepare_height)
         measure_height = dialog.get_child().get_height()
 
-        dialog.finish(report)
+        # A failed run lists no models, so its result stage is the shortest.
+        dialog.finish(None)
         wait_until(lambda: dialog.get_child().get_height() < measure_height)
         result_height = dialog.get_child().get_height()
 
@@ -435,7 +439,6 @@ def test_zero_winner_result_uses_neutral_heading(display):
         "The benchmark didn't finish. Quoth will use a safe default."
     )
     assert dialog._field.state == "idle"
-    assert dialog._result_list.get_first_child() is None
 
 
 def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(display):
@@ -467,18 +470,39 @@ def test_result_rows_name_each_models_fastest_device_and_speed(display):
         )
     )
 
-    rows = [
-        (row.get_title(), row.get_subtitle())
-        for row in descendants(dialog._result_list)
-        if isinstance(row, Adw.ActionRow)
-    ]
     speeds = [
         widget.get_label()
         for widget in descendants(dialog._result_list)
         if isinstance(widget, Gtk.Label) and widget.get_label().endswith("realtime")
     ]
-    assert rows == [("Base", "Fastest on your NPU"), ("Small", "Fastest on your GPU")]
+    assert _result_rows(dialog) == [
+        ("Tiny", _NOT_DOWNLOADED, True),
+        ("Base", "Runs fastest on your NPU", False),
+        ("Small", "Runs fastest on your GPU", False),
+        ("Turbo", _NOT_DOWNLOADED, True),
+    ]
     assert speeds == ["250× realtime", "125× realtime"]
+
+
+def test_result_rows_tell_a_failed_model_from_one_the_cancel_cut_short(display):
+    dialog = _dialog(
+        models=["tiny", "base", "small"],
+        devices=["GPU", "CPU"],
+        start=lambda *_args: True,
+    )
+
+    dialog._on_run()
+    for done, (model, device) in enumerate(dialog._cells[:3], start=1):
+        dialog.advance(done, 6, model, device, CellResult(False))
+    dialog._on_cancel()
+    dialog.finish(Report("fp", {}))
+
+    assert [row[1] for row in _result_rows(dialog)] == [
+        "No result on any device",
+        "Not measured",
+        "Not measured",
+        _NOT_DOWNLOADED,
+    ]
 
 
 def test_whole_run_failure_has_a_terminal_result_and_close_action(display):
