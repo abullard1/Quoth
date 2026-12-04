@@ -364,6 +364,11 @@ def test_open_settings_row_copies_the_command_first(
         toast.assert_called_once_with("Command copied. Paste it into the new shortcut.")
         failures[0]()
         toast.assert_called_with(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+        # A launcher that fails once the window has closed shows nothing.
+        dialog.set_visible(False)
+        toast.reset_mock()
+        failures[0]()
+        toast.assert_not_called()
 
 
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
