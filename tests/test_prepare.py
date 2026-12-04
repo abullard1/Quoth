@@ -66,6 +66,21 @@ def test_finish_marks_compiled_only_when_offload_engaged(outcome, marked):
     withdraw.assert_called_once()
 
 
+def test_what_waits_for_the_gate_runs_once_it_lifts():
+    gate, _, _, _ = _gate()
+    ran = []
+    gate.when_open(lambda: ran.append("open"))
+    assert ran == ["open"]
+
+    gate.raise_for("small", "NPU")
+    gate.when_open(lambda: ran.append("after"))
+    gate.finish("base", "NPU", ContextLoadOutcome.LOADED)  # another pair's compile
+    assert ran == ["open"]
+    gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
+    gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
+    assert ran == ["open", "after"]
+
+
 def test_stale_finish_is_a_noop():
     gate, _, _, withdraw = _gate()
     gate.finish("small", "NPU", ContextLoadOutcome.OPENVINO)

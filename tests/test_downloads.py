@@ -10,6 +10,7 @@ import urllib.error
 
 import pytest
 
+from quoth import downloader
 from quoth.downloader import IntegrityError
 from quoth.downloads import DownloadCoordinator
 from tests.support import DeferredScheduler, FakeScheduler
@@ -419,3 +420,50 @@ def test_a_worker_that_cannot_start_fails_the_transfer():
     c.start_or_join("base", "CPU", on_error=errors.append)
     assert errors == [_RETRY]
     assert not c.is_downloading("base")
+
+
+class TestEncoderFetch:
+    def _fetch(self, fake, encoder, events):
+        from quoth.downloads import EncoderFetch
+        from tests.support import FakeModelManager
+
+        return EncoderFetch(
+            _coord(fake),
+            FakeModelManager(encoder=encoder),
+            ["base", "small"],
+            "NPU",
+            on_progress=lambda model, fraction: events.append((model, fraction)),
+            on_done=lambda failed: events.append(("done", failed)),
+        )
+
+    def test_fetches_one_model_at_a_time_and_names_what_is_still_missing(self):
+        fake, events, arrived = FakeDownload(), [], set()
+        self._fetch(fake, arrived, events)
+        assert [(c.model, c.device) for c in fake.calls] == [("base", "NPU")]
+
+        progress = downloader.DownloadProgress
+        # As the job reports it: the weights already on disk, the xml, then the bin.
+        for job, file_bytes in [(1 / 3, 0), (0.5, 120), (2 / 3, 0), (0.8, 400), (1, 0)]:
+            fake.calls[0].on_progress(progress(job, file_bytes, 1000, 0.0))
+        arrived.add("base")
+        fake.calls[0].on_done()
+        assert fake.calls[1].model == "small"
+        # The encoder is best-effort, so a failed one still ends in on_done.
+        fake.calls[1].on_done()
+
+        # The bar starts at nothing, follows the bin, and reaches 1.0 once at the end.
+        assert [round(f, 2) for m, f in events[:5]] == [0.0, 0.0, 0.0, 0.4, 0.99]
+        assert events[5:] == [("small", 1.0), ("done", ["small"])]
+
+    def test_a_failed_request_moves_on(self):
+        fake, events = FakeDownload(), []
+        self._fetch(fake, set(), events)
+        fake.calls[0].on_error("Couldn't download Base.")
+        assert fake.calls[1].model == "small"
+
+    def test_cancel_stops_the_transfer_and_reports_nothing(self):
+        fake, events = FakeDownload(), []
+        fetch = self._fetch(fake, set(), events)
+        fetch.cancel()
+        assert fake.calls[0].cancel.is_set()
+        assert len(fake.calls) == 1 and events == []

@@ -5,6 +5,7 @@
 
 from unittest.mock import Mock
 
+from quoth.calibration import Report
 from quoth.config import Config
 from tests.support import FakeBenchmark, accessible_mismatch, shown_texts
 
@@ -168,3 +169,65 @@ def test_optimize_failed_cells_are_distinct_from_a_whole_run_failure(display):
     )
     assert page._field.state == "idle"
     settle_progress.assert_called_once_with(1.0)
+
+
+def test_npu_files_download_first_and_a_failure_says_what_to_do(display):
+    from quoth import calibration
+
+    benchmark = FakeBenchmark()
+    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
+    page._start()
+    benchmark.on_fetch("small", 0.5)
+    assert page._current.get_label() == "Downloading NPU files for Small…"
+    benchmark.on_fetch("small", 1.0)
+    assert page._current.get_label() == "Measuring Small on NPU…"
+
+    failed = calibration.CellResult(False, skipped=calibration.DOWNLOAD_FAILED)
+    benchmark.on_progress(1, 2, "small", "NPU", failed)
+    benchmark.on_progress(2, 2, "small", "CPU", calibration.CellResult(True, 900.0))
+    benchmark.finish(
+        calibration.Report("fp", {"small|CPU": calibration.CellResult(True, 900.0)})
+    )
+
+    assert (
+        "The NPU wasn't measured because its files couldn't be downloaded. Run the "
+        "benchmark again to download them."
+    ) in shown_texts(page.content)
+
+
+def test_a_skip_during_the_download_leaves_optimize_available(display):
+    # Cancelling a download ends the run at once, inside the skip.
+    benchmark = FakeBenchmark()
+    page = _optimize_page(
+        devices=["NPU", "CPU"],
+        start=benchmark,
+        cancel=lambda: benchmark.finish(Report("fp", {})),
+    )
+    page._start()
+    benchmark.on_fetch("small", 0.5)
+    page._skip()
+    assert page._optimize.get_sensitive()
+
+
+def test_closing_without_a_run_leaves_other_runs_alone(display):
+    cancelled = []
+    page = _optimize_page(cancel=lambda: cancelled.append(True))
+    page.close()
+    assert cancelled == []
+
+
+def test_a_download_already_running_shows_at_once_after_a_skip(display):
+    benchmark = FakeBenchmark()
+    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
+    page._start()
+    page._skip()
+    benchmark.finish(None)
+
+    def joined(models, devices, on_fetch, on_progress, on_done):
+        benchmark(models, devices, on_fetch, on_progress, on_done)
+        on_fetch("small", 0.5)  # catching up with a transfer already running
+        return True
+
+    page._start_run = joined
+    page._start()
+    assert page._current.get_label() == "Downloading NPU files for Small…"

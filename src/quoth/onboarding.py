@@ -51,7 +51,7 @@ from quoth.animation import (
     Ripple,
 )
 from quoth.backdrop import Backdrop
-from quoth.calibration import DoneFn, ProgressFn
+from quoth.calibration import StartFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
 from quoth.downloads import DownloadCoordinator, Subscription
@@ -158,7 +158,8 @@ class OnboardingAssistant:
     activation asynchronously; `on_ready` is invoked on the main thread when the app is
     fully live, and the window closes then. `on_open_settings` backs the "Customize in
     Settings" button. The Try it and Optimize steps run on the app's `engine`, the
-    benchmark through `start_benchmark` like the benchmark dialog's.
+    benchmark through `start_benchmark` and `cancel_benchmark` like the benchmark
+    dialog's.
     """
 
     def __init__(
@@ -173,7 +174,8 @@ class OnboardingAssistant:
         motion_enabled: bool = True,
         *,
         engine: RecordingController,
-        start_benchmark: Callable[[list[str], list[str], ProgressFn, DoneFn], bool],
+        start_benchmark: StartFn,
+        cancel_benchmark: Callable[[], None],
         portal_shortcuts=None,
     ):
         self._model_mgr = model_mgr
@@ -184,6 +186,7 @@ class OnboardingAssistant:
         self._motion_enabled = motion_enabled
         self._engine = engine
         self._start_benchmark = start_benchmark
+        self._cancel_benchmark = cancel_benchmark
         self._finished = False
         self._closed = False
         self._portal_shortcuts = portal_shortcuts
@@ -782,7 +785,7 @@ class OnboardingAssistant:
             self._config,
             self._devices,
             start=self._start_benchmark,
-            cancel=self._engine.cancel_calibration,
+            cancel=self._cancel_benchmark,
             on_advance=self._advance,
             # Earlier steps can use the engine only once the run has ended.
             on_lock=lambda locked: page.set_can_pop(not locked),

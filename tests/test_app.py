@@ -14,9 +14,10 @@ from unittest.mock import MagicMock, call, create_autospec, patch
 import pytest
 from gi.repository import Gio, GLib
 
-from quoth import ipc
+from quoth import calibration, ipc
 from quoth.accel import BackendResolution
 from quoth.benchmark_dialog import BenchmarkDialog
+from quoth.calibration import CellResult
 from quoth.config import Config
 from quoth.downloads import DownloadCoordinator
 from quoth.listener import KeyListener, ListenerState
@@ -72,6 +73,7 @@ def _make_app():
     app._device = "CPU"
     app._portal_shortcuts = None
     app._onboarding = None
+    app._benchmark_fetch = None
     app._input_live = True
     app._sound = create_autospec(SoundPlayer, instance=True)
     app._config = Config()
@@ -2084,6 +2086,98 @@ class TestCalibrationNotices:
         )
 
 
+class TestBenchmarkFetchesNpuFiles:
+    """A benchmark whose model lacks its NPU files fetches them before it measures."""
+
+    def _app(self, *, online=True):
+        app = _prep_app(device="NPU")
+        app._model_mgr.has_openvino.return_value = False
+        app._controller.calibrate.return_value = True
+        self.waiters = []  # what waits for the engine, as a dictation holds it
+        app._controller.when_idle.side_effect = self.waiters.append
+        monitor = MagicMock()
+        monitor.get_network_available.return_value = online
+        patcher = patch(
+            "quoth.app.Gio.NetworkMonitor.get_default", return_value=monitor
+        )
+        patcher.start()
+        self._patcher = patcher
+        return app
+
+    def teardown_method(self):
+        self._patcher.stop()
+
+    def _skip_reason(self, app):
+        measure = app._controller.calibrate.call_args.kwargs["measure_fn"]
+        with patch(
+            "quoth.calibration.measure",
+            return_value=CellResult(False, skipped=calibration.NOT_DOWNLOADED),
+        ):
+            return measure("small", "NPU", app._model_mgr).skipped
+
+    def test_offline_it_measures_the_rest_at_once_and_says_why(self):
+        app = self._app(online=False)
+        assert app._start_benchmark(["small"], ["NPU", "CPU"], *[MagicMock()] * 3)
+        app._downloads.start_or_join.assert_not_called()
+        assert self._skip_reason(app) == calibration.OFFLINE
+
+    def test_online_it_measures_once_the_download_ends(self):
+        app = self._app()
+        on_fetch, on_done = MagicMock(), MagicMock()
+        assert app._start_benchmark(
+            ["small"], ["NPU", "CPU"], on_fetch, MagicMock(), on_done
+        )
+        app._downloads.start_or_join.assert_called_once()
+        assert app._downloads.start_or_join.call_args.args == ("small", "NPU")
+        app._controller.calibrate.assert_not_called()
+        # Busy until the run itself starts: no second benchmark joins the download.
+        assert not app._start_benchmark(["small"], ["NPU"], *[MagicMock()] * 3)
+
+        app._downloads.start_or_join.call_args.kwargs["on_done"]()  # files still absent
+        on_fetch.assert_called_with("small", 1.0)
+        app._controller.calibrate.assert_not_called()  # a dictation holds the engine
+        self.waiters.pop()()
+        assert self._skip_reason(app) == calibration.DOWNLOAD_FAILED
+        on_done.assert_not_called()
+
+    def test_a_compile_started_during_the_download_is_waited_out(self):
+        app = self._app()
+        on_done = MagicMock()
+        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
+        app._downloads.start_or_join.call_args.kwargs["on_done"]()
+        app._gate.raise_for("small", "NPU")
+        self.waiters.pop()()
+        app._controller.calibrate.assert_not_called()
+
+        app._gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
+        app._controller.calibrate.assert_called_once()
+        on_done.assert_not_called()
+
+    def test_cancel_while_it_waits_for_the_engine_measures_nothing(self):
+        app = self._app()
+        on_done = MagicMock()
+        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
+        app._apply_effective_device = MagicMock()
+        app._downloads.start_or_join.call_args.kwargs["on_done"]()
+        app._cancel_benchmark()
+        self.waiters.pop()()
+        app._controller.calibrate.assert_not_called()
+        assert on_done.call_count == 1
+
+    def test_cancel_during_the_download_ends_the_run_with_nothing_measured(self):
+        app = self._app()
+        on_done = MagicMock()
+        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
+        app._apply_effective_device = MagicMock()
+
+        app._cancel_benchmark()
+
+        app._downloads.start_or_join.return_value.cancel.assert_called_once_with()
+        app._controller.cancel_calibration.assert_not_called()
+        app._controller.calibrate.assert_not_called()
+        assert on_done.call_args.args[0].cells == {}
+
+
 class TestPrepareGateWiring:
     """How the app drives the gate; `test_prepare.py` tests the gate's own rules."""
 
@@ -2109,13 +2203,18 @@ class TestPrepareGateWiring:
         app = self._app_with_gate("NPU")
         app._gate.raise_for("small", "NPU")
         assert (
-            app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock()) is False
+            app._start_benchmark(
+                ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+            )
+            is False
         )
         assert "Benchmark refused: NPU preparation in progress" in caplog.messages
         app._controller.calibrate.assert_not_called()
         app._gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
         app._controller.calibrate.return_value = True
-        assert app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock())
+        assert app._start_benchmark(
+            ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+        )
         app._controller.calibrate.assert_called_once()
 
     def test_switch_to_slow_device_prepares_it(self):

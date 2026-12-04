@@ -7,7 +7,8 @@
 single-flight over it, so a second request for a model already downloading joins the
 running transfer instead of racing it on the same partial file. The worker's callbacks
 arrive through the injected scheduler, so the coordinator's state lives on the main
-thread and needs no lock.
+thread and needs no lock. `EncoderFetch` queues NPU encoders through it for the
+benchmark.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from quoth import downloader
-from quoth.models import model_label
+from quoth.models import ModelManager, model_label
 from quoth.scheduler import guarded
 
 
@@ -244,3 +245,71 @@ class DownloadCoordinator:
             fn = getattr(s, callback)
             if fn:
                 guarded(fn)(*args)
+
+
+class EncoderFetch:
+    """Fetch the NPU encoder each of `models` lacks, one model at a time.
+
+    The models are already downloaded, so each request fetches only the encoder. A
+    failed encoder does not fail the request (the model still runs elsewhere), so the
+    disk says what arrived: `on_done(failed)` names the models still without one.
+    `on_progress(model, fraction)` follows the encoder's transfer, and reaches 1.0 once,
+    as the last model ends, however it went. It starts on construction. Call on the
+    main thread.
+    """
+
+    def __init__(
+        self,
+        coordinator: DownloadCoordinator,
+        model_mgr: ModelManager,
+        models: list[str],
+        device: str,
+        *,
+        on_progress: Callable[[str, float], None],
+        on_done: Callable[[list[str]], None],
+    ):
+        self._coordinator = coordinator
+        self._model_mgr = model_mgr
+        self._todo = list(models)
+        self._device = device
+        self._on_progress = on_progress
+        self._on_done = on_done
+        self._failed: list[str] = []
+        self._subscription: Subscription | None = None
+        self._next()
+
+    def cancel(self) -> None:
+        """Stop, and call nothing more."""
+        self._todo.clear()
+        if self._subscription is not None:
+            self._subscription.cancel()
+            self._subscription = None
+
+    def _next(self) -> None:
+        if not self._todo:
+            self._subscription = None
+            self._on_done(self._failed)
+            return
+        model = self._todo[0]
+        self._subscription = self._coordinator.start_or_join(
+            model,
+            self._device,
+            on_progress=lambda p: self._file_progress(model, p),
+            on_done=self._ended,
+            on_error=lambda _message: self._ended(),
+        )
+
+    def _file_progress(self, model: str, progress: downloader.DownloadProgress) -> None:
+        # The job is three equal thirds: the weights already on disk, the encoder's
+        # small xml, then its bin, which is nearly all the transfer. Show the bin's.
+        fraction = min(max(progress.fraction * 3 - 2, 0.0), 0.99)
+        self._on_progress(model, fraction)
+
+    def _ended(self) -> None:
+        model = self._todo.pop(0)
+        if not self._model_mgr.has_openvino(model):
+            logger.info("NPU encoder for {} still missing after its download", model)
+            self._failed.append(model)
+        if not self._todo:
+            self._on_progress(model, 1.0)
+        self._next()

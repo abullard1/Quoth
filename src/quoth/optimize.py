@@ -32,7 +32,7 @@ from loguru import logger
 
 from quoth import brand, calibration
 from quoth.animation import DotField
-from quoth.calibration import DoneFn, ProgressFn
+from quoth.calibration import CellResult, StartFn
 from quoth.config import Config
 from quoth.models import model_label
 from quoth.progress import SmoothProgressBar
@@ -59,7 +59,7 @@ class OptimizePage:
         config: Config,
         devices: list[str],
         *,
-        start: Callable[[list[str], list[str], ProgressFn, DoneFn], bool],
+        start: StartFn,
         cancel: Callable[[], None],
         on_advance: Callable[[], None],
         on_lock: Callable[[bool], None],
@@ -80,13 +80,17 @@ class OptimizePage:
         self._cells = calibration.cell_order([self._model], devices)
         self._cancelled = False
         self._closed = False
+        self._running = False
+        self._skipped: set[str] = set()
         self._build()
 
     def close(self) -> None:
         """Stop at the next cell as the window goes, and touch no widgets after."""
         self._cancelled = True
         self._closed = True
-        self._cancel_run()
+        if self._running:
+            # Only its own run: one started from Settings carries on.
+            self._cancel_run()
 
     def set_motion_enabled(self, enabled: bool) -> None:
         if enabled == self._motion:
@@ -192,8 +196,12 @@ class OptimizePage:
     # --- the run ---
 
     def _start(self) -> None:
+        # Reset first: `start` reports before it returns when it joins a download.
+        self._cancelled = False
+        self._skipped.clear()
+        self._set_current(calibration.measuring_label(*self._cells[0]))
         if not self._start_run(
-            [self._model], self._devices, self._progress, self._done
+            [self._model], self._devices, self._fetching, self._progress, self._done
         ):
             # The engine is held elsewhere (a benchmark or NPU preparation from
             # Settings); the step stays passable.
@@ -202,18 +210,29 @@ class OptimizePage:
                 "Quoth is busy", "You can continue and benchmark later in Settings."
             )
             return
-        self._cancelled = False
+        self._running = True
         self._on_lock(True)
-        self._set_current(calibration.measuring_label(*self._cells[0]))
         self._field.set_busy()
         self._stack.set_visible_child_name("running")
         # Progress only lands between devices, so creep toward the first milestone
         # rather than sitting at zero through the long first (compile) measurement.
         self._bar.trickle_to(1 / len(self._cells))
 
-    def _progress(self, done: int, total: int, *_cell) -> None:
+    def _fetching(self, model: str, fraction: float) -> None:
         if self._cancelled:
             return
+        if fraction < 1.0:
+            self._set_current(calibration.fetching_label(model))
+        else:
+            self._set_current(calibration.measuring_label(*self._cells[0]))
+
+    def _progress(
+        self, done: int, total: int, _model: str, _device: str, result: CellResult
+    ) -> None:
+        if self._cancelled:
+            return
+        if result.skipped:
+            self._skipped.add(result.skipped)
         # Glide to the device that just finished, then trickle on toward the next.
         self._bar.glide_to(done / total)
         if done < total:
@@ -231,14 +250,16 @@ class OptimizePage:
         """
         logger.debug("Onboarding benchmark skipped mid-run")
         self._cancelled = True
+        # Disable first: a cancelled download calls `_done` at once, re-enabling it.
+        self._optimize.set_sensitive(False)
         self._cancel_run()
         self._field.set_idle()
         self._bar.glide_to(self._bar.get_fraction())
-        self._optimize.set_sensitive(False)
         self._stack.set_visible_child_name("offer")
         self._on_advance()
 
     def _done(self, report: calibration.Report | None) -> None:
+        self._running = False
         if self._closed:
             return
         self._optimize.set_sensitive(True)
@@ -257,9 +278,10 @@ class OptimizePage:
             self._field.set_hardware(won[self._model][0])
         else:
             self._field.set_idle()
+        note = calibration.missing_note(self._skipped).strip()
         self._show_result(
             calibration.optimized_line(won, self._model),
-            "You can re-run this any time in Settings.",
+            note or "You can re-run this any time in Settings.",
         )
 
     def _show_result(self, title: str, description: str) -> None:

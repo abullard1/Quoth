@@ -106,7 +106,7 @@ class TestMeasure:
             FakeModelManager(encoder=False),
             factory=lambda *a, **k: built.append(1) or _FakeCtx(),
         )
-        assert r == CellResult(compiled=False, skipped=True)
+        assert r == CellResult(compiled=False, skipped=cal.NOT_DOWNLOADED)
         assert built == []  # never attempted to build a bogus NPU context
 
     def test_npu_with_encoder_but_runtime_init_failed_is_not_compiled(self):
@@ -307,7 +307,7 @@ class TestRun:
         cal.save(p, Report(_FP, {"small|NPU": CellResult(True, 780.0)}))
         measure, _ = _fake_measure(
             {
-                ("small", "NPU"): CellResult(False, skipped=True),
+                ("small", "NPU"): CellResult(False, skipped=cal.NOT_DOWNLOADED),
                 ("small", "CPU"): CellResult(True, 4800.0),
             }
         )
@@ -321,7 +321,7 @@ class TestRun:
             measure_fn=measure,
             on_progress=lambda d, t, m, dev, r: seen.append(r.skipped),
         )
-        assert seen == [True, False]
+        assert seen == [cal.NOT_DOWNLOADED, None]
         assert report.cells["small|NPU"] == CellResult(True, 780.0)
         assert cal.load(p) == report
 
@@ -675,3 +675,27 @@ class TestWorthOffering:
 )
 def test_the_preparation_note_appears_only_where_a_device_compiles(devices, note):
     assert cal.preparation_note(devices) == note
+
+
+class TestMissingFilesWording:
+    def test_the_run_says_it_downloads_first(self):
+        assert (
+            cal.download_note(["base", "small"])
+            == " Quoth downloads the NPU files for Base and Small first."
+        )
+        assert cal.download_note([]) == ""
+        assert cal.fetching_label("base") == ("Downloading NPU files for Base…")
+
+    def test_offline_wins_over_a_failed_download(self):
+        assert cal.missing_note({cal.OFFLINE, cal.DOWNLOAD_FAILED}) == (
+            " The NPU wasn't measured because you're offline. Run the benchmark again"
+            " once you're connected."
+        )
+        assert cal.missing_note({cal.DOWNLOAD_FAILED}) == (
+            " The NPU wasn't measured because its files couldn't be downloaded. Run the"
+            " benchmark again to download them."
+        )
+
+    def test_nothing_to_say_without_a_reason_to_act_on(self):
+        assert cal.missing_note(set()) == ""
+        assert cal.missing_note({cal.NOT_DOWNLOADED}) == ""

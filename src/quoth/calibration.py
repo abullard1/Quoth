@@ -50,13 +50,20 @@ class CellResult:
     `compiled` means the measurement succeeded; for an NPU cell it also means the
     OpenVINO blob is cached, so its next load is fast, and an eviction resets it.
     `ms` is the best inference time, kept across an eviction, or None when the cell
-    was only warmed or failed. `skipped` marks a cell a run did not attempt because
-    its assets are not installed; it is never stored.
+    was only warmed or failed. `skipped` says why a run did not attempt the cell, as
+    its row reads (one of the reasons below); such a cell is never stored.
     """
 
     compiled: bool
     ms: float | None = None
-    skipped: bool = False
+    skipped: str | None = None
+
+
+# Why a cell went unmeasured: the device's files are missing, and the run could not
+# fetch them because the machine is offline or the download failed.
+NOT_DOWNLOADED = "Not downloaded"
+OFFLINE = "Offline"
+DOWNLOAD_FAILED = "Couldn't download"
 
 
 @dataclass(frozen=True)
@@ -201,7 +208,7 @@ def measure(
         # Without the encoder `open_context` builds a CPU fallback, which must not be
         # stored as a compiled NPU cell.
         logger.debug("Skipping {} on {}: OpenVINO encoder not installed", model, device)
-        return CellResult(compiled=False, skipped=True)
+        return CellResult(compiled=False, skipped=NOT_DOWNLOADED)
     ctx = open_context(model, device, model_mgr, factory=factory)
     if ctx is None:
         return CellResult(compiled=False)
@@ -235,10 +242,15 @@ def _time_once(ctx, audio: np.ndarray) -> float:
 
 # The injected measurement seam: (model, device, model_mgr) -> CellResult.
 MeasureFn = Callable[[str, str, "ModelManager"], CellResult]
-# A run's callbacks as its views receive them: (done, total, model, device, result)
-# per cell, then the report, or None if the run raised.
+# A run's callbacks as its views receive them: (model, fraction) while a model's NPU
+# files download first, (done, total, model, device, result) per cell, then the
+# report, or None if the run raised.
+FetchFn = Callable[[str, float], None]
 ProgressFn = Callable[[int, int, str, str, CellResult], None]
 DoneFn = Callable[[Report | None], None]
+# How a view starts a run over (models, devices) with those callbacks; False when the
+# engine is busy.
+StartFn = Callable[[list[str], list[str], FetchFn, ProgressFn, DoneFn], bool]
 
 
 def cell_order(models: list[str], devices: list[str]) -> list[tuple[str, str]]:
@@ -416,6 +428,37 @@ def measuring_label(model: str, device: str) -> str:
     The benchmark dialog appends its own "(n of N)" count.
     """
     return f"Measuring {model_label(model)} on {device}…"
+
+
+def fetching_label(model: str) -> str:
+    """Return the live line while a model's NPU files download."""
+    return f"Downloading NPU files for {model_label(model)}…"
+
+
+def download_note(models: list[str]) -> str:
+    """Return, with its leading space, that a run fetches `models`' NPU files first.
+
+    Empty when there is nothing to fetch.
+    """
+    if not models:
+        return ""
+    names = device_phrase([model_label(m) for m in models])
+    return f" Quoth downloads the NPU files for {names} first."
+
+
+def missing_note(reasons: set[str]) -> str:
+    """Return, with its leading space, why the NPU went unmeasured and what to do.
+
+    `reasons` are the run's `skipped` values. Empty unless they hold OFFLINE or
+    DOWNLOAD_FAILED.
+    """
+    if OFFLINE in reasons:
+        why, then = "you're offline", "once you're connected"
+    elif DOWNLOAD_FAILED in reasons:
+        why, then = "its files couldn't be downloaded", "to download them"
+    else:
+        return ""
+    return f" The NPU wasn't measured because {why}. Run the benchmark again {then}."
 
 
 def device_phrase(devices: list[str]) -> str:

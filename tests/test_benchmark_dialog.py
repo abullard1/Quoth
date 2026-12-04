@@ -11,9 +11,9 @@ from unittest.mock import Mock
 import pytest
 from gi.repository import Adw, Gdk, Gtk
 
-from quoth import brand
+from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
-from tests.support import descendants, join_thread, settle, wait_until
+from tests.support import descendants, join_thread, settle, shown_texts, wait_until
 
 _INTRO = (
     "Quoth benchmarks your downloaded models on available hardware. Automatic mode uses the "
@@ -30,6 +30,7 @@ def _dialog(
     devices=None,
     start=None,
     cancel=None,
+    downloads_first=None,
     motion_enabled=True,
 ):
     from quoth.benchmark_dialog import BenchmarkDialog
@@ -39,6 +40,7 @@ def _dialog(
         devices or ["CPU"],
         start=start or (lambda *_args: False),
         cancel=cancel or (lambda: None),
+        downloads_first=downloads_first,
         motion_enabled=motion_enabled,
     )
 
@@ -308,8 +310,66 @@ def test_intro_and_busy_copy_are_accurate_and_non_blocking(display, devices, int
 def test_a_cell_skipped_for_missing_files_says_so(display):
     dialog = _dialog(models=["base"], devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
-    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=True))
+    dialog.advance(
+        1, 2, "base", "NPU", CellResult(False, skipped=calibration.NOT_DOWNLOADED)
+    )
     assert dialog._cell_status[("base", "NPU")].get_label() == "Not downloaded"
+
+
+def test_npu_files_download_before_the_run_measures(display):
+    dialog = _dialog(
+        devices=["NPU", "CPU"], start=lambda *_a: True, downloads_first=["base"]
+    )
+    prepare = shown_texts(dialog._stack.get_child_by_name("prepare"))
+    assert any("Quoth downloads the NPU files for Base first." in t for t in prepare)
+    dialog._on_run()
+
+    dialog.fetching("base", 0.4)
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 40%"
+    assert dialog._cell_status[("base", "CPU")].get_label() == "Waiting"
+    assert dialog._current.get_label() == "Downloading NPU files for Base…"
+
+    dialog.fetching("base", 1.0)
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
+    assert dialog._current.get_label().startswith("Measuring Base on NPU")
+
+
+def test_no_row_reads_measuring_while_a_later_model_downloads(display):
+    # Base has its files; Small downloads before anything is measured.
+    dialog = _dialog(
+        models=["base", "small"], devices=["NPU", "CPU"], start=lambda *_a: True
+    )
+    dialog._on_run()
+    dialog.fetching("small", 0.25)
+
+    labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
+    assert labels[("small", "NPU")] == "Downloading 25%"
+    assert "Measuring…" not in labels.values()
+    assert dialog._current.get_label() == "Downloading NPU files for Small…"
+
+
+def test_a_joined_download_reports_before_the_run_starts(display):
+    def start(models, devices, on_fetch, _on_progress, _on_done):
+        on_fetch("base", 0.6)  # catching up with a transfer already running
+        return True
+
+    dialog = _dialog(devices=["NPU", "CPU"], start=start)
+    dialog._on_run()
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 60%"
+
+
+def test_a_device_left_out_offline_says_why_and_what_to_do(display):
+    dialog = _dialog(devices=["NPU", "CPU"], start=lambda *_a: True)
+    dialog._on_run()
+    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=calibration.OFFLINE))
+    dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Offline"
+
+    dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
+    assert dialog._verdict.get_label().endswith(
+        "The NPU wasn't measured because you're offline. Run the benchmark again"
+        " once you're connected."
+    )
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):
@@ -373,7 +433,13 @@ def test_short_cell_statuses_stay_on_one_line(display, width):
         dialog._on_run()
         wait_until(lambda: statuses[0].get_width() > 0)
         Gtk.test_widget_wait_for_draw(window)
-        dialog.advance(1, 12, "tiny", "NPU", CellResult(False, None, skipped=True))
+        dialog.advance(
+            1,
+            12,
+            "tiny",
+            "NPU",
+            CellResult(False, None, skipped=calibration.NOT_DOWNLOADED),
+        )
         dialog.advance(2, 12, "tiny", "GPU", CellResult(True, 357.0))
 
         assert [s.get_label() for s in statuses] == [
@@ -534,7 +600,7 @@ def test_controller_worker_failure_reaches_dialog_through_glib_and_app_bridge(
     def broken_measure(*_args):
         raise RuntimeError("the engine failed mid-run")
 
-    def start(models, devices, on_progress, on_done):
+    def start(models, devices, _on_fetch, on_progress, on_done):
         return controller.calibrate(
             models,
             devices,

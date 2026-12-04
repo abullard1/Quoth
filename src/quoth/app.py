@@ -23,6 +23,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -44,6 +45,7 @@ from quoth import (
     __version__,
     autostart,
     brand,
+    calibration,
     crash_reports,
     environment,
     ipc,
@@ -62,15 +64,29 @@ from quoth.about import (
 )
 from quoth.atomic_write import diagnostic
 from quoth.benchmark_dialog import BenchmarkDialog
-from quoth.calibration import DoneFn, ProgressFn, Report, preparation_note
+from quoth.calibration import (
+    DOWNLOAD_FAILED,
+    OFFLINE,
+    CellResult,
+    DoneFn,
+    FetchFn,
+    ProgressFn,
+    Report,
+    preparation_note,
+)
 from quoth.config import Config
-from quoth.downloads import DownloadCoordinator
+from quoth.downloads import DownloadCoordinator, EncoderFetch
 from quoth.engine_section import CalibrationBridge, fallback_note
 from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
 from quoth.languages import LANGUAGES, default_from_locale
 from quoth.listener import KeyListener, ListenerState, evdev_available
-from quoth.models import AVAILABLE_MODELS, ModelManager, model_label
+from quoth.models import (
+    AVAILABLE_MODELS,
+    ModelManager,
+    model_label,
+    needs_openvino_encoder,
+)
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
 from quoth.overlay import WaveformPill
@@ -311,6 +327,8 @@ class QuothApp(Adw.Application):
         self._pill: WaveformPill | None = None
         self._settings_window: SettingsWindow | None = None
         self._benchmark_dialog: BenchmarkDialog | None = None
+        # While a benchmark downloads its NPU files: that fetch and the run's on_done.
+        self._benchmark_fetch: tuple[EncoderFetch, DoneFn] | None = None
         self._typing_setup_shown = False
         # Paste failures already explained in full; later ones get the short notice.
         self._paste_failures_explained: set[InjectionResult] = set()
@@ -556,6 +574,7 @@ class QuothApp(Adw.Application):
             on_open_settings=self._show_settings,
             engine=self._controller,
             start_benchmark=self._start_benchmark,
+            cancel_benchmark=self._cancel_benchmark,
             portal_shortcuts=self._portal_shortcuts,
             motion_enabled=self._motion_enabled,
         )
@@ -1436,11 +1455,13 @@ class QuothApp(Adw.Application):
             logger.info("Benchmark not opened: no downloaded model")
             self._settings_window.show_toast("Download a model before benchmarking")
             return
+        devices = available_devices()
         dialog = BenchmarkDialog(
             models,
-            available_devices(),
+            devices,
             start=self._start_benchmark,
-            cancel=self._controller.cancel_calibration,
+            cancel=self._cancel_benchmark,
+            downloads_first=self._encoders_missing(models, devices),
             motion_enabled=self._motion_enabled,
         )
         dialog.connect("closed", self._on_benchmark_closed)
@@ -1451,25 +1472,102 @@ class QuothApp(Adw.Application):
         self,
         models: list[str],
         devices: list[str],
+        on_fetch: FetchFn,
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Drive the engine over the cells the dialog displays; False if it is busy.
+        """Drive the engine over the cells the view displays; False if it is busy.
 
-        The effective device is re-resolved as the run finishes, so a fresh ranking
-        takes effect before the dialog shows its verdict.
+        A model without the NPU files its cells need fetches them first, while the
+        engine stays free; offline, or if that fails, the run goes on without those
+        cells and says why. The effective device is re-resolved as the run finishes,
+        so a fresh ranking takes effect before the view shows its verdict.
         """
         if self._gate.active:
             # An NPU compile holds the engine, and the run would wait behind it.
             logger.debug("Benchmark refused: NPU preparation in progress")
             return False
+        if self._benchmark_fetch is not None or not self._controller.is_idle:
+            return False
+        missing = self._encoders_missing(models, devices)
+        if not missing:
+            return self._calibrate(models, devices, {}, on_progress, on_done)
+        if not Gio.NetworkMonitor.get_default().get_network_available():
+            logger.info("Benchmark without NPU files for {}: offline", missing)
+            skipped = dict.fromkeys(missing, OFFLINE)
+            return self._calibrate(models, devices, skipped, on_progress, on_done)
+
+        def fetched(failed: list[str]) -> None:
+            # A dictation or an NPU compile may have taken the engine meanwhile.
+            self._controller.when_idle(
+                lambda: self._gate.when_open(lambda: run_after_fetch(failed))
+            )
+
+        def run_after_fetch(failed: list[str]) -> None:
+            if self._benchmark_fetch is None or self._benchmark_fetch[0] is not fetch:
+                return  # cancelled while it waited
+            self._benchmark_fetch = None
+            skipped = dict.fromkeys(failed, DOWNLOAD_FAILED)
+            if not self._calibrate(models, devices, skipped, on_progress, on_done):
+                logger.info("Benchmark refused after its download: the engine is busy")
+                on_done(None)
+
+        device = next(d for d in devices if needs_openvino_encoder(d, missing[0]))
+        logger.info("Benchmark fetching NPU files for {} first", missing)
+        fetch = EncoderFetch(
+            self._downloads,
+            self._model_mgr,
+            missing,
+            device,
+            on_progress=on_fetch,
+            on_done=fetched,
+        )
+        self._benchmark_fetch = (fetch, on_done)
+        return True
+
+    def _calibrate(
+        self,
+        models: list[str],
+        devices: list[str],
+        skipped: dict[str, str],
+        on_progress: ProgressFn,
+        on_done: DoneFn,
+    ) -> bool:
+        """Start the run; a model in `skipped` says why its cells went unmeasured."""
+
+        def measure(model: str, device: str, model_mgr: ModelManager) -> CellResult:
+            result = calibration.measure(model, device, model_mgr)
+            if result.skipped and model in skipped:
+                return replace(result, skipped=skipped[model])
+            return result
+
         return self._controller.calibrate(
             models,
             devices,
             fingerprint(),
             on_progress=on_progress,
             on_done=lambda report: self._benchmark_done(report, on_done),
+            measure_fn=measure,
         )
+
+    def _encoders_missing(self, models: list[str], devices: list[str]) -> list[str]:
+        """Return the models that lack the NPU files some of `devices` need."""
+        return [
+            m
+            for m in models
+            if not self._model_mgr.has_openvino(m)
+            and any(needs_openvino_encoder(d, m) for d in devices)
+        ]
+
+    def _cancel_benchmark(self) -> None:
+        """Stop the benchmark: its download, or its run at the next cell."""
+        if self._benchmark_fetch is not None:
+            (fetch, on_done), self._benchmark_fetch = self._benchmark_fetch, None
+            fetch.cancel()
+            logger.info("Benchmark cancelled during its download")
+            self._benchmark_done(Report(fingerprint(), {}), on_done)
+            return
+        self._controller.cancel_calibration()
 
     def _benchmark_done(self, report: Report | None, on_done: DoneFn) -> None:
         self.withdraw_notification("quoth-benchmark")
