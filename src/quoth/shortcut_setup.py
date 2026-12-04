@@ -33,22 +33,23 @@ KEYBOARD_SETTINGS_FAILED_MSG = (
 )
 
 # A launcher that exits with an error this soon never showed a window, so the next one
-# is tried; a later failure is the settings app's own and is only logged.
+# is tried; a later failure is the settings app's own.
 _LAUNCH_GRACE_S = 5.0
 
 
 @dataclass(frozen=True)
 class _ShortcutSettings:
-    """Where a desktop adds a custom shortcut.
-
-    `launchers` open its settings, deepest page first; `steps` say what is left there.
-    """
+    """A desktop's shortcut settings launchers, deepest page first, and its steps."""
 
     launchers: tuple[tuple[str, ...], ...]
     steps: str
 
 
-_OPEN_LEAD = "The button below copies the command and opens your shortcut settings. "
+_KDE = _ShortcutSettings(
+    # Plasma 5 names the app systemsettings5.
+    (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
+    "Click Add New, then Command or Script. Paste the command and set your key.",
+)
 
 # Each desktop's shortcut settings, keyed by a `desktop_names()` entry. Desktops with no
 # settings GUI (Sway, Hyprland) and unknown ones have none; the copyable command and
@@ -61,12 +62,12 @@ _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
             ("cosmic-settings", "keyboard", "shortcuts", "custom"),
             ("cosmic-settings", "keyboard"),
         ),
-        _OPEN_LEAD + "In Custom shortcuts, under View and customize shortcuts, click "
+        "In Custom shortcuts, under View and customize shortcuts, click "
         "Add shortcut. Name it Quoth, paste the command and set your key.",
     ),
     "gnome": _ShortcutSettings(
         (("gnome-control-center", "keyboard"),),
-        _OPEN_LEAD + "Click View and Customize Shortcuts, then Custom Shortcuts, "
+        "Click View and Customize Shortcuts, then Custom Shortcuts, "
         "then Add Shortcut. Paste the command, name it Quoth and set your key.",
     ),
     "x-cinnamon": _ShortcutSettings(
@@ -75,18 +76,11 @@ _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
             ("cinnamon-settings", "keyboard", "--tab=shortcuts"),
             ("cinnamon-settings", "keyboard"),
         ),
-        _OPEN_LEAD + "Click Add custom shortcut, name it Quoth and paste the "
+        "Click Add custom shortcut, name it Quoth and paste the "
         "command. Then click unassigned under Keyboard bindings and press your key.",
     ),
-    **dict.fromkeys(
-        ("kde", "plasma"),
-        _ShortcutSettings(
-            # Plasma 5 names the app systemsettings5.
-            (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
-            _OPEN_LEAD + "Click Add New, then Command or Script. Paste the command "
-            "and set your key.",
-        ),
-    ),
+    "kde": _KDE,
+    "plasma": _KDE,
 }
 
 
@@ -131,6 +125,7 @@ def open_keyboard_settings(on_failed: Callable[[], None]) -> None:
 
 def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> None:
     if not launchers:
+        logger.warning("Could not open the keyboard settings")
         on_failed()
         return
     argv, rest = list(launchers[0]), launchers[1:]
@@ -140,26 +135,20 @@ def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> 
             Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
         )
     except GLib.Error as e:
-        logger.warning("Could not open keyboard settings with {}: {}", argv, e.message)
+        logger.debug("Keyboard settings {} did not start: {}", argv, e.message)
         _launch(rest, on_failed)
         return
     started = time.monotonic()
 
     def exited(proc: Gio.Subprocess, result: Gio.AsyncResult) -> None:
         try:
-            proc.wait_finish(result)
+            proc.wait_check_finish(result)
         except GLib.Error as e:
-            logger.warning("Lost track of keyboard settings {}: {}", argv, e.message)
-            return
-        if proc.get_successful():
-            return
-        if time.monotonic() - started > _LAUNCH_GRACE_S:
-            logger.debug("Keyboard settings {} exited with an error", argv)
-            return
-        logger.warning("Keyboard settings {} failed to open", argv)
-        _launch(rest, on_failed)
+            if time.monotonic() - started < _LAUNCH_GRACE_S:
+                logger.debug("Keyboard settings {} failed: {}", argv, e.message)
+                _launch(rest, on_failed)
 
-    proc.wait_async(None, exited)
+    proc.wait_check_async(None, exited)
 
 
 def setup_steps() -> str:

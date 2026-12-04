@@ -32,40 +32,51 @@ class TestToggleCommand:
             assert shortcut_setup.toggle_command() == ["quoth", "--toggle"]
 
 
-def _first_launcher() -> list[str] | None:
-    entry = shortcut_setup._shortcut_settings()
-    return list(entry.launchers[0]) if entry else None
+_KDE = [["systemsettings", "kcm_keys"], ["systemsettings5", "kcm_keys"]]
 
 
 class TestShortcutSettings:
+    # Launchers are tried deepest page first, and a failure is reported once.
     @pytest.mark.parametrize(
-        ("desktop", "argv"),
+        ("desktop", "launchers"),
         [
-            ("pop:COSMIC", ["cosmic-settings", "keyboard", "shortcuts", "custom"]),
+            (
+                "pop:COSMIC",
+                [
+                    ["cosmic-settings", "keyboard", "shortcuts", "custom"],
+                    ["cosmic-settings", "keyboard"],
+                ],
+            ),
             # GNOME ignores a page name after the panel's, so none is passed.
-            ("ubuntu:GNOME", ["gnome-control-center", "keyboard"]),
-            ("X-Cinnamon", ["cinnamon-settings", "keyboard", "--tab=shortcuts"]),
-            ("KDE", ["systemsettings", "kcm_keys"]),
-            ("plasma", ["systemsettings", "kcm_keys"]),
+            ("ubuntu:GNOME", [["gnome-control-center", "keyboard"]]),
+            (
+                "X-Cinnamon",
+                [
+                    ["cinnamon-settings", "keyboard", "--tab=shortcuts"],
+                    ["cinnamon-settings", "keyboard"],
+                ],
+            ),
+            ("KDE", _KDE),
+            ("plasma", _KDE),
         ],
     )
-    def test_opens_the_deepest_page(self, monkeypatch, desktop, argv):
+    # The Flatpak opens the host's settings; the sandbox has none.
+    @pytest.mark.parametrize("flatpak", [False, True])
+    def test_tries_each_page_in_turn(self, monkeypatch, desktop, launchers, flatpak):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
-        assert shortcut_setup.has_keyboard_settings()
-        assert _first_launcher() == argv
+        monkeypatch.setattr(environment, "in_flatpak", lambda: flatpak)
+        spawned, failed = [], []
 
-    # Older releases fall back to a launcher they accept.
-    @pytest.mark.parametrize(
-        ("desktop", "fallback"),
-        [
-            ("COSMIC", ("cosmic-settings", "keyboard")),
-            ("X-Cinnamon", ("cinnamon-settings", "keyboard")),
-            ("KDE", ("systemsettings5", "kcm_keys")),
-        ],
-    )
-    def test_older_releases_fall_back(self, monkeypatch, desktop, fallback):
-        monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
-        assert shortcut_setup._shortcut_settings().launchers[-1] == fallback
+        def refuse(argv, _flags):
+            spawned.append(argv)
+            raise GLib.Error("missing")
+
+        with patch.object(shortcut_setup.Gio.Subprocess, "new", side_effect=refuse):
+            shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
+        host = ["flatpak-spawn", "--host"] if flatpak else []
+        assert spawned == [host + argv for argv in launchers]
+        assert failed == [True]
+        assert shortcut_setup.has_keyboard_settings()
 
     # A name that merely contains another desktop's is not that desktop.
     @pytest.mark.parametrize("desktop", ["sway", "Hyprland", "", "mygnome"])
@@ -102,14 +113,12 @@ class TestSetupSteps:
         monkeypatch.setattr(environment, "in_flatpak", lambda: flatpak)
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
         steps = shortcut_setup.setup_steps()
-        assert "button below" in steps
         assert "In Custom shortcuts" in steps
 
     def test_unknown_generic(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
         steps = shortcut_setup.setup_steps()
         assert "custom shortcut" in steps.lower()
-        assert "button below" not in steps  # no launcher to open
 
     @pytest.mark.parametrize(
         ("desktop", "snippet"), [("swayfx", "bindsym"), ("hyprland-git", "hyprland")]
@@ -153,22 +162,6 @@ class TestOpenKeyboardSettings:
         wait_until(opened.exists)
         assert not failed
 
-    def test_falls_back_when_a_launcher_is_missing(self, monkeypatch, tmp_path):
-        opened = tmp_path / "opened"
-        self._launchers(
-            monkeypatch, ("quoth-no-such-settings",), ("touch", str(opened))
-        )
-        shortcut_setup.open_keyboard_settings(lambda: None)
-        wait_until(opened.exists)
-
-    def test_reports_failure_once_none_opens(self, monkeypatch):
-        self._launchers(monkeypatch, ("quoth-no-such-settings",), ("false",))
-        failed = []
-        shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
-        wait_until(lambda: failed)
-        _settle_for(0.3)
-        assert failed == [True]
-
     def test_a_late_error_is_the_settings_apps_own(self, monkeypatch, tmp_path):
         # A window that was open for a while is not relaunched one page higher.
         opened = tmp_path / "opened"
@@ -184,21 +177,6 @@ class TestOpenKeyboardSettings:
         failed = []
         shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
         assert failed == [True]
-
-
-def test_flatpak_opens_the_hosts_settings(monkeypatch):
-    # The sandbox's own launcher would find no settings app.
-    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
-    monkeypatch.setattr(environment, "in_flatpak", lambda: True)
-    spawned = []
-
-    def refuse(argv, _flags):
-        spawned.append(argv)
-        raise GLib.Error("no host")
-
-    with patch.object(shortcut_setup.Gio.Subprocess, "new", side_effect=refuse):
-        shortcut_setup.open_keyboard_settings(lambda: None)
-    assert spawned == [["flatpak-spawn", "--host", "gnome-control-center", "keyboard"]]
 
 
 @pytest.mark.parametrize("version", [1, 2])

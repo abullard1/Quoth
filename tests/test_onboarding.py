@@ -515,12 +515,6 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch)
     assert status.get_label() == failed
     status.announce.assert_called_once_with(failed, medium)
 
-    # A launcher that fails after the key is confirmed leaves the confirmation shown.
-    assistant.notify_toggle_detected()
-    confirmed = status.get_label()
-    failures[0]()
-    assert status.get_label() == confirmed
-
 
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     assistant_factory, monkeypatch

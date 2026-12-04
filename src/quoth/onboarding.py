@@ -1102,12 +1102,11 @@ class OnboardingAssistant:
                 "Command copied. Paste it into the new shortcut, then press your key "
                 "to test it."
             )
-        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
-
-    def _on_keyboard_settings_failed(self) -> None:
-        # A launcher can fail seconds later, after the key has already been confirmed.
-        if not self._shortcut_confirmed:
-            self._say_shortcut_status(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+        shortcut_setup.open_keyboard_settings(
+            lambda: self._say_shortcut_status(
+                shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
+            )
+        )
 
     def notify_toggle_detected(self) -> None:
         """Confirm that the binding works; app.py calls this when the shortcut fires."""

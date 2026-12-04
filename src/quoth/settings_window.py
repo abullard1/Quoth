@@ -499,7 +499,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             return None
         open_row = Adw.ActionRow(
             title=shortcut_setup.OPEN_SETTINGS_LABEL,
-            tooltip_text="Copies the command and opens your shortcut settings",
+            tooltip_text="Paste it into a new custom shortcut there",
             activatable=True,
         )
         open_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))

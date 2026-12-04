@@ -237,10 +237,10 @@ allowed_importers = ["quoth", "quoth.whisper", "quoth.hardware", "quoth.lottie"]
 as_packages = false
 
 [[tool.importlinter.contracts]]
-name = "Host processes only from typer and shortcut_setup"
+name = "Host processes only from typer"
 type = "protected"
 protected_modules = ["subprocess"]
-allowed_importers = ["quoth.typer", "quoth.shortcut_setup"]
+allowed_importers = ["quoth.typer"]
 
 [[tool.importlinter.contracts]]
 name = "Network egress only from downloader and updates"
