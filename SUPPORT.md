@@ -120,8 +120,10 @@ instead of holding with native keyboard capture. Through the shortcuts portal,
 as in the Flatpak, such a key's release arrives with its press, so holding it
 records nothing: choose **Tap to start and stop** for it. If a portal is
 unavailable, bind the toggle command in your desktop's keyboard settings; that
-shortcut toggles and cannot hold. Native keyboard capture accepts a single key or
-a modifier chord (such as `Ctrl+F13`).
+shortcut toggles and cannot hold. On COSMIC, GNOME, Cinnamon and KDE,
+**Copy command and open settings** copies the command and opens those settings.
+Native keyboard capture accepts a single key or a modifier chord (such as
+`Ctrl+F13`).
 
 | Action | Command |
 |---|---|

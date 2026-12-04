@@ -494,14 +494,12 @@ class SettingsWindow(Adw.PreferencesWindow):
     def _add_open_settings_row(
         self, group: Adw.PreferencesGroup
     ) -> Adw.ActionRow | None:
-        """Add a row opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Add a row that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.has_keyboard_settings():
             return None
         open_row = Adw.ActionRow(
-            title="Open keyboard settings",
-            tooltip_text=(
-                "Opens the desktop's keyboard settings, where shortcuts are added"
-            ),
+            title=shortcut_setup.OPEN_SETTINGS_LABEL,
+            tooltip_text="Paste it into a new custom shortcut there",
             activatable=True,
         )
         open_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
@@ -527,8 +525,11 @@ class SettingsWindow(Adw.PreferencesWindow):
         self.show_toast("Command copied")
 
     def _on_open_keyboard_settings(self, _row):
-        if not shortcut_setup.open_keyboard_settings():
-            self.show_toast(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+        self.get_clipboard().set(shortcut_setup.toggle_command_str())
+        self.show_toast("Command copied. Paste it into the new shortcut.")
+        shortcut_setup.open_keyboard_settings(
+            lambda: self.show_toast(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+        )
 
     def _build_feedback_group(self, page: Adw.PreferencesPage):
         # Cues for setups without an overlay. Each switch shows what "auto" resolves to
