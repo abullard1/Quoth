@@ -228,7 +228,11 @@ def test_settings_always_offers_reporting_and_applies_changes(
     assert Config().crash_reports is False
 
 
-def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
+def test_portal_shortcut_updates_in_place_and_unsubscribes(
+    settings_window, monkeypatch
+):
+    # A desktop without a settings app, so the command shows as a line.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
     portal = FakePortalShortcuts()
     config = Config()
     dialog = settings_window(config, portal_shortcuts=portal)
@@ -350,6 +354,7 @@ def test_open_settings_row_copies_the_command_first(
     failures = []
     monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
     dialog = settings_window(Config(), listener_state=ListenerState.STOPPED)
+    dialog.present()
     row = find_widget(dialog, Adw.ActionRow, shortcut_setup.OPEN_SETTINGS_LABEL)
     dialog.get_clipboard().set("something else")
 

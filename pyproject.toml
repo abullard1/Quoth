@@ -237,7 +237,7 @@ allowed_importers = ["quoth", "quoth.whisper", "quoth.hardware", "quoth.lottie"]
 as_packages = false
 
 [[tool.importlinter.contracts]]
-name = "Host processes only from typer"
+name = "subprocess only from typer"
 type = "protected"
 protected_modules = ["subprocess"]
 allowed_importers = ["quoth.typer"]

@@ -476,6 +476,7 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
 
     from quoth import shortcut_setup
 
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
     assistant = assistant_factory(
         portal_shortcuts=FakePortalShortcuts(status="unavailable")
     )
@@ -484,6 +485,7 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     assistant._advance()
     assistant._advance()
     status = assistant._shortcut_status
+    assert status.get_visible() and status.get_label().startswith("Waiting:")
     status.announce = Mock()
     medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
@@ -509,6 +511,11 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     failed = shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
     assert status.get_label() == failed
     status.announce.assert_called_once_with(failed, medium)
+
+    # A launcher that fails once the key works leaves the confirmation standing.
+    assistant.notify_toggle_detected()
+    failures[0]()
+    assert status.get_label() == "Shortcut detected. You're ready to dictate."
 
 
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
@@ -549,7 +556,9 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     assert assistant._shortcut_status.get_label().startswith("Waiting:")
 
 
-def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
+def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory, monkeypatch):
+    # A desktop without a settings app, so the command shows as a line.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
     portal = FakePortalShortcuts(status="unavailable")
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()

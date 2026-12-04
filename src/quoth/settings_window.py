@@ -528,9 +528,12 @@ class SettingsWindow(Adw.PreferencesWindow):
     def _on_open_keyboard_settings(self, _row):
         self.get_clipboard().set(shortcut_setup.TOGGLE_COMMAND)
         self.show_toast("Command copied. Paste it into the new shortcut.")
-        shortcut_setup.open_keyboard_settings(
-            lambda: self.show_toast(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
-        )
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # The launcher reports seconds later, when this window may have closed.
+        if self.get_visible():
+            self.show_toast(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def _build_feedback_group(self, page: Adw.PreferencesPage):
         # Cues for setups without an overlay. Each switch shows what "auto" resolves to
