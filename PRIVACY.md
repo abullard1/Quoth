@@ -1,6 +1,6 @@
 # Privacy notice
 
-Last updated: 3 December 2026
+Last updated: 4 December 2026
 
 This notice covers the Quoth app. Quoth transcribes on your computer and never
 sends your audio or dictated text anywhere. There is no account.
