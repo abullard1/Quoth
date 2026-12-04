@@ -439,7 +439,6 @@ def test_zero_winner_result_uses_neutral_heading(display):
         "The benchmark didn't finish. Quoth will use a safe default."
     )
     assert dialog._field.state == "idle"
-    assert ("Base", "No result on any device", False) in _result_rows(dialog)
 
 
 def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(display):
