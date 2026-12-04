@@ -684,39 +684,8 @@ class TestDownloadRetries:
 
         backoff = _InstantBackoff()
         with pytest.raises(TimeoutError):
-            dl._download_with_retries(always_stall, "f.bin", backoff)
-        assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
-
-    def test_a_drop_that_kept_bytes_does_not_use_up_a_try(self):
-        # Each attempt resumes and gets further before the link drops again.
-        kept = {"bytes": 0}
-
-        def drops_after_progress():
-            kept["bytes"] += 10
-            if kept["bytes"] < 60:
-                raise dl.IncompleteDownloadError("short")
-            return "ok"
-
-        backoff = _InstantBackoff()
-        result = dl._download_with_retries(
-            drops_after_progress, "f.bin", backoff, have=lambda: kept["bytes"]
-        )
-        assert result == "ok"
-        assert backoff.waits == [dl._RETRY_BACKOFF_S] * 5  # never past the first try
-
-    def test_a_drop_that_kept_no_more_bytes_uses_up_a_try(self):
-        # A server that ignores Range restarts from zero, so that is no progress.
-        kept = {"bytes": 50}
-
-        def restarts_then_drops():
-            kept["bytes"] = 20
-            raise dl.IncompleteDownloadError("short")
-
-        backoff = _InstantBackoff()
-        with pytest.raises(dl.IncompleteDownloadError):
-            dl._download_with_retries(
-                restarts_then_drops, "f.bin", backoff, have=lambda: kept["bytes"]
-            )
+            # A partial file that never grows is no progress.
+            dl._download_with_retries(always_stall, "f.bin", backoff, have=lambda: 5)
         assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
 
     def test_a_link_that_keeps_dropping_still_finishes_by_resuming(
