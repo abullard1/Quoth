@@ -11,7 +11,7 @@ picker lives in Settings, so the flow never asks a question a new user cannot an
 
 The spine is an Adw.NavigationView. The shortcut and ready steps are channel-specific:
 a desktop portal owns the key in supported sandboxes, native channels use evdev, and the
-manual fallback guides binding `quoth --toggle`; an external binding is confirmed live
+manual fallback guides binding the toggle command; an external binding is confirmed live
 when it fires (`notify_toggle_detected`, called by app.py). The one-time uinput
 setup is not a step: once onboarding ends, `typing_setup.TypingSetupDialog` offers it
 where the Flatpak lacks host /dev/uinput access.
@@ -1014,7 +1014,7 @@ class OnboardingAssistant:
 
     def _append_command(self, box: Gtk.Box) -> Gtk.Box:
         """Append the toggle command, selectable, beside a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
+        command = shortcut_setup.TOGGLE_COMMAND
         cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         cmd_row.set_halign(Gtk.Align.CENTER)
         cmd_label = Gtk.Label(label=command, selectable=True)

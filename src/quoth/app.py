@@ -96,6 +96,7 @@ from quoth.resolution import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow, UpdateBridge, UsageInfo
+from quoth.shortcut_setup import TOGGLE_COMMAND
 from quoth.skin_runtime import SkinRuntime
 from quoth.skin_section import SkinBridge
 from quoth.sound import SoundPlayer
@@ -184,7 +185,7 @@ class QuothApp(Adw.Application):
             "25 seconds, or the command line is wrong; and with 2 when it is not "
             "running or there is no session bus.\n\n"
             "Examples:\n"
-            "  quoth --toggle      Bind this to a desktop shortcut\n"
+            "  quoth --toggle      Toggle dictation, starting Quoth if needed\n"
             "  quoth --background  Add this to your startup programs\n"
             "  quoth --status      Print idle, recording or transcribing\n\n"
             f"Scripting and settings: {SCRIPTING_URL}\n"
@@ -357,8 +358,8 @@ class QuothApp(Adw.Application):
         self._config.seed("language", default_from_locale())
         _log_native_discovery()
         for name, activate in (
-            # The hotkey's action. `quoth --toggle` reaches it over D-Bus (see ipc.py)
-            # or, failing that, through do_command_line; both route the same way.
+            # The hotkey's action. The shortcut command and `quoth --toggle` reach it
+            # over D-Bus, the latter falling back to do_command_line; both route alike.
             ("toggle", lambda *_: self._request_toggle()),
             # Exported parameterless over D-Bus, as GNOME's app menu and Background Apps
             # require to quit through it; otherwise they close windows or kill Quoth.
@@ -689,8 +690,9 @@ class QuothApp(Adw.Application):
             )
         else:
             logger.success(
-                "Quoth ready ({}): dictate with `quoth --toggle` (bind it to a key)",
+                "Quoth ready ({}): dictate with `{}` (bind it to a key)",
                 self._device,
+                TOGGLE_COMMAND,
             )
 
     def _start_listener(self):
@@ -703,7 +705,7 @@ class QuothApp(Adw.Application):
             return
         if not evdev_available():
             logger.warning(
-                "evdev hotkey listener unavailable; dictate with `quoth --toggle`"
+                "evdev hotkey listener unavailable; dictate with `{}`", TOGGLE_COMMAND
             )
             return
         try:
@@ -834,10 +836,11 @@ class QuothApp(Adw.Application):
         )
 
     def _on_hotkey(self, pressed: bool, mode: str | None = None) -> None:
-        """Act on a press or release from a hotkey, `--toggle` or a script command.
+        """Act on a press or release from a hotkey, the toggle action or a script.
 
-        `--toggle` and scripts tap in any mode. While onboarding a press confirms the
-        shortcut, and while transcribing it cancels; otherwise `hotkey_action` decides.
+        The toggle action and scripts tap in any mode. While onboarding a press confirms
+        the shortcut, and while transcribing it cancels; otherwise `hotkey_action`
+        decides.
         """
         if self._shutting_down:
             return
@@ -1504,6 +1507,8 @@ class QuothApp(Adw.Application):
         Settings is the dialog's parent and where the benchmarked status then shows.
         """
         self.withdraw_notification("quoth-calibrate")
+        # The notification can outlive Quoth, and its button then bus-starts one.
+        self._start()
         self._show_settings()
         # Running onboarding comes forward instead; it has its own Optimize step.
         if self._settings_window is not None:

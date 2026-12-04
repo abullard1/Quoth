@@ -794,6 +794,26 @@ def _installed_smoke(
             not missing_data,
             ", ".join(missing_data),
         )
+        # The bus runs its Exec line when the shortcut command finds no instance, so
+        # it must name this package's own `quoth`.
+        service = share / "dbus-1" / "services" / f"{_APP_ID}.service"
+        try:
+            lines = dict(
+                line.split("=", 1)
+                for line in service.read_text().splitlines()
+                if "=" in line
+            )
+        except OSError as error:
+            _check("D-Bus service file", False, str(error))
+        else:
+            argv = shlex.split(lines.get("Exec", ""))
+            _check(
+                "D-Bus service file",
+                lines.get("Name") == _APP_ID
+                and argv == [str(prefix / "bin" / "quoth"), "--gapplication-service"]
+                and os.access(argv[0], os.X_OK),
+                repr(lines),
+            )
         license_root = prefix / "share" / "licenses"
         lucide_notice = license_root / "quoth" / "LICENSE.lucide-icons"
         _check(

@@ -38,7 +38,7 @@ def test_activates_the_action_on_the_running_instance():
     # Another signature unpacks alike, but the instance refuses it.
     assert args[4].get_type_string() == "(sava{sv})"
     assert args[4].unpack() == ("toggle", [], {})
-    assert args[6] == Gio.DBusCallFlags.NONE
+    assert args[6] == Gio.DBusCallFlags.NO_AUTO_START
 
 
 def test_no_running_instance_falls_through():

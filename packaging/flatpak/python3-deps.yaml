@@ -1,8 +1,8 @@
 # Runtime PyPI deps. Generated, then trimmed to runtime-only:
 #   flatpak-pip-generator --runtime=org.gnome.Sdk//50 --prefer-wheels=numpy --yaml \
 #     -o python3-deps loguru numpy sentry-sdk
-# - evdev is omitted: the sandbox uses portal shortcuts or manual `quoth --toggle`,
-#   and listener.py guards the import.
+# - evdev is omitted: the sandbox uses portal shortcuts or the toggle command, and
+#   listener.py guards the import.
 # - hatchling (the build backend) is build-only; see python3-build-deps.yaml.
 # - pycairo comes from the GNOME runtime; patched PyGObject is a separate module.
 #   The quoth wheel installs --no-deps.

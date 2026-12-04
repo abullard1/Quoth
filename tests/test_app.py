@@ -1693,6 +1693,16 @@ class TestActivation:
         app._onboarding.present.assert_called_once_with()
         app._open_benchmark.assert_not_called()
 
+    def test_the_optimize_offer_starts_quoth_first(self):
+        # A notification left from an earlier session can start Quoth through the bus.
+        app = _make_app()
+        calls = []
+        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
+        app._settings_window = None
+        app._on_run_benchmark(None, None)
+        assert calls == ["start", "settings"]
+
     def test_settings_waits_for_onboarding(self):
         # It would change the model, device or hotkey that setup is choosing.
         app = _make_app()
@@ -1715,8 +1725,12 @@ class TestActivation:
                 _spec(KeyListener, state=ListenerState.AVAILABLE),
                 ("KEY_F13", "tap-to-toggle", "CPU"),
             ),
-            (None, None, ("quoth --toggle",)),
-            (None, _spec(KeyListener, state=ListenerState.FAILED), ("quoth --toggle",)),
+            (None, None, ("gapplication action dev.quoth.Quoth toggle",)),
+            (
+                None,
+                _spec(KeyListener, state=ListenerState.FAILED),
+                ("gapplication action dev.quoth.Quoth toggle",),
+            ),
         ],
         ids=["portal", "listener", "toggle", "failed-listener"],
     )
