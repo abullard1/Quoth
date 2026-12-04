@@ -521,12 +521,12 @@ def _download_with_retries(
             if delay is None or attempt == _MAX_ATTEMPTS:
                 raise  # the caller's boundary logs the final failure once
             logger.warning(
-                "Download of {} failed (attempt {}/{}: {}); retrying in {:.0f}s",
+                "Download of {} failed ({}); retrying in {:.0f}s, giving up after {}"
+                " more without new bytes",
                 name,
-                attempt,
-                _MAX_ATTEMPTS,
                 failure_reason(e),
                 delay,
+                _MAX_ATTEMPTS - attempt,
             )
             if cancel.wait(delay):
                 raise DownloadCancelled() from None
