@@ -19,6 +19,7 @@ from quoth.trigger import PUSH_TO_HOLD
 from tests.support import (
     FakePortalShortcuts,
     accessible_mismatch,
+    clipboard_text,
     descendants,
     shown_texts,
 )
@@ -338,6 +339,28 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     assert hold in dialog._shortcut_group.get_description()
 
 
+def test_open_settings_row_copies_the_command_first(
+    settings_window, find_widget, monkeypatch
+):
+    from gi.repository import Adw
+
+    from quoth import shortcut_setup
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+    failures = []
+    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
+    dialog = settings_window(Config(), listener_state=ListenerState.STOPPED)
+    row = find_widget(dialog, Adw.ActionRow, shortcut_setup.OPEN_SETTINGS_LABEL)
+    dialog.get_clipboard().set("something else")
+
+    with patch.object(dialog, "show_toast") as toast:
+        row.activate()
+        assert clipboard_text(dialog) == shortcut_setup.TOGGLE_COMMAND
+        toast.assert_called_once_with("Command copied. Paste it into the new shortcut.")
+        failures[0]()
+        toast.assert_called_with(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+
+
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
     from gi.repository import Adw
 
@@ -458,7 +481,13 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
     from quoth.settings_window import UsageInfo
     from quoth.skin_section import SkinBridge
 
-    monkeypatch.setattr(shortcut_setup, "keyboard_settings_argv", lambda: ["true"])
+    # Both a line to copy and a settings app, so each kind of shortcut row is built.
+    setup = shortcut_setup.ManualSetup(
+        "Steps.",
+        (shortcut_setup.ConfigLine("command", "Custom shortcut", "Note"),),
+        (("true",),),
+    )
+    monkeypatch.setattr(shortcut_setup, "manual_setup", lambda: setup)
     monkeypatch.setattr(ModelManager, "cache_size_bytes", lambda _self: 1)
     # One model on disk, so its row has a delete button.
     monkeypatch.setattr(ModelManager, "is_downloaded", lambda _self, m: m == "base")

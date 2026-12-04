@@ -151,6 +151,7 @@ allowed-confusables = ["×", "“", "”", "–"]
 "src/quoth/pill_view.py" = ["E402"]
 "src/quoth/progress.py" = ["E402"]
 "src/quoth/settings_window.py" = ["E402"]
+"src/quoth/shortcut_setup.py" = ["E402"]
 "src/quoth/skin_runtime.py" = ["E402"]
 "src/quoth/sound.py" = ["E402"]
 "src/quoth/tray.py" = ["E402"]
@@ -236,10 +237,10 @@ allowed_importers = ["quoth", "quoth.whisper", "quoth.hardware", "quoth.lottie"]
 as_packages = false
 
 [[tool.importlinter.contracts]]
-name = "Host processes only from typer and shortcut_setup"
+name = "Host processes only from typer"
 type = "protected"
 protected_modules = ["subprocess"]
-allowed_importers = ["quoth.typer", "quoth.shortcut_setup"]
+allowed_importers = ["quoth.typer"]
 
 [[tool.importlinter.contracts]]
 name = "Network egress only from downloader and updates"

@@ -16,6 +16,7 @@ from tests.support import (
     FakePortalShortcuts,
     appearance,
     button,
+    clipboard_text,
     descendants,
     fake_engine,
     legibility,
@@ -478,7 +479,8 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     assistant = assistant_factory(
         portal_shortcuts=FakePortalShortcuts(status="unavailable")
     )
-    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", lambda: False)
+    failures = []
+    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
     assistant._advance()
     assistant._advance()
     status = assistant._shortcut_status
@@ -490,8 +492,20 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     assert status.get_label() == copied
     status.announce.assert_called_once_with(copied, medium)
 
+    # The one button copies the command before the settings open.
     status.announce.reset_mock()
+    assistant._win.get_clipboard().set("something else")
     assistant._on_open_keyboard_settings(None)
+    assert clipboard_text(assistant._win) == shortcut_setup.TOGGLE_COMMAND
+    opened = (
+        "Command copied. Paste it into the new shortcut, then press your key to "
+        "test it."
+    )
+    assert status.get_label() == opened
+    status.announce.assert_called_once_with(opened, medium)
+
+    status.announce.reset_mock()
+    failures[0]()
     failed = shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
     assert status.get_label() == failed
     status.announce.assert_called_once_with(failed, medium)
