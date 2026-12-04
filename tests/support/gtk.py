@@ -85,6 +85,16 @@ def wait_until(predicate, timeout: float = 3.0) -> None:
         time.sleep(0.005)
 
 
+def clipboard_text(widget) -> str | None:
+    """Return the text on `widget`'s clipboard, read through the main loop."""
+    result = []
+    widget.get_clipboard().read_text_async(
+        None, lambda clip, res: result.append(clip.read_text_finish(res))
+    )
+    wait_until(lambda: result)
+    return result[0]
+
+
 @contextmanager
 def appearance(stylesheet: str, *, dark: bool, priority: int | None = None):
     """Show widgets in one colour scheme with `stylesheet`, and animations off.

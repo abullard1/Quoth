@@ -1033,10 +1033,12 @@ class OnboardingAssistant:
         return cmd_row
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
-        """Append a button opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Append a button that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.has_keyboard_settings():
             return None
-        open_btn = Gtk.Button(label="Open keyboard settings", halign=Gtk.Align.CENTER)
+        open_btn = Gtk.Button(
+            label=shortcut_setup.OPEN_SETTINGS_LABEL, halign=Gtk.Align.CENTER
+        )
         open_btn.connect("clicked", self._on_open_keyboard_settings)
         box.append(open_btn)
         return open_btn
@@ -1094,7 +1096,17 @@ class OnboardingAssistant:
             self._say_shortcut_status("Copied. Now bind it in your keyboard settings.")
 
     def _on_open_keyboard_settings(self, _btn: Gtk.Button) -> None:
-        if not shortcut_setup.open_keyboard_settings():
+        self._win.get_clipboard().set(shortcut_setup.toggle_command_str())
+        if not self._shortcut_confirmed:
+            self._say_shortcut_status(
+                "Command copied. Paste it into the new shortcut, then press your key "
+                "to test it."
+            )
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # A launcher can fail seconds later, after the key has already been confirmed.
+        if not self._shortcut_confirmed:
             self._say_shortcut_status(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def notify_toggle_detected(self) -> None:

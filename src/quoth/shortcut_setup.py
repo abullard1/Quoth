@@ -4,33 +4,89 @@
 """Shared presentation for desktop-managed shortcuts and manual toggle setup.
 
 The Settings window and the onboarding page both show this: the `--toggle` command to
-bind by hand, per-desktop steps and settings launchers, and `portal_presentation` for
-the Flatpak's GlobalShortcuts session.
+bind by hand, per-desktop steps, the launchers that open each desktop's shortcut
+settings, and `portal_presentation` for the Flatpak's GlobalShortcuts session.
 """
 
 from __future__ import annotations
 
-import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
 from loguru import logger
 
 from quoth import APP_ID, environment
 from quoth.portal_shortcuts import SHORTCUT_ID
 
-# Shown by Settings and onboarding when the keyboard-settings launcher fails.
+# The button and row that copy the toggle command and open the shortcut settings.
+OPEN_SETTINGS_LABEL = "Copy command and open settings"
+
+# Shown by Settings and onboarding when no launcher opens the shortcut settings.
 KEYBOARD_SETTINGS_FAILED_MSG = (
-    "Couldn't open settings: copy the command and bind it manually"
+    "Couldn't open settings. The command is copied: add it as a custom shortcut by "
+    "hand."
 )
 
-# Launchers for each desktop's keyboard-shortcut settings page, run natively, keyed by a
-# `desktop_names()` entry. Desktops with no settings GUI (Sway, Hyprland) and unknown
-# ones get None; the copyable command and steps still guide them.
-_SETTINGS_ARGV: dict[str, list[str]] = {
-    "cosmic": ["cosmic-settings", "keyboard"],
-    "gnome": ["gnome-control-center", "keyboard", "shortcuts"],
-    "kde": ["systemsettings", "kcm_keys"],
-    "plasma": ["systemsettings", "kcm_keys"],
+# A launcher that exits with an error this soon never showed a window, so the next one
+# is tried; a later failure is the settings app's own and is only logged.
+_LAUNCH_GRACE_S = 5.0
+
+
+@dataclass(frozen=True)
+class _ShortcutSettings:
+    """Where a desktop adds a custom shortcut.
+
+    `launchers` open its settings, deepest page first; `steps` say what is left there.
+    """
+
+    launchers: tuple[tuple[str, ...], ...]
+    steps: str
+
+
+_OPEN_LEAD = "The button below copies the command and opens your shortcut settings. "
+
+# Each desktop's shortcut settings, keyed by a `desktop_names()` entry. Desktops with no
+# settings GUI (Sway, Hyprland) and unknown ones have none; the copyable command and
+# steps still guide them. GNOME ignores a page name after the panel's.
+_SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
+    "cosmic": _ShortcutSettings(
+        (
+            # The Custom shortcuts page has a command of its own from COSMIC 1.12;
+            # older versions reject it and open at the Keyboard page instead.
+            ("cosmic-settings", "keyboard", "shortcuts", "custom"),
+            ("cosmic-settings", "keyboard"),
+        ),
+        _OPEN_LEAD + "In Custom shortcuts, under View and customize shortcuts, click "
+        "Add shortcut. Name it Quoth, paste the command and set your key.",
+    ),
+    "gnome": _ShortcutSettings(
+        (("gnome-control-center", "keyboard"),),
+        _OPEN_LEAD + "Click View and Customize Shortcuts, then Custom Shortcuts, "
+        "then Add Shortcut. Paste the command, name it Quoth and set your key.",
+    ),
+    "x-cinnamon": _ShortcutSettings(
+        # Cinnamon before 5.8 has no tab option.
+        (
+            ("cinnamon-settings", "keyboard", "--tab=shortcuts"),
+            ("cinnamon-settings", "keyboard"),
+        ),
+        _OPEN_LEAD + "Click Add custom shortcut, name it Quoth and paste the "
+        "command. Then click unassigned under Keyboard bindings and press your key.",
+    ),
+    **dict.fromkeys(
+        ("kde", "plasma"),
+        _ShortcutSettings(
+            # Plasma 5 names the app systemsettings5.
+            (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
+            _OPEN_LEAD + "Click Add New, then Command or Script. Paste the command "
+            "and set your key.",
+        ),
+    ),
 }
 
 
@@ -49,40 +105,61 @@ def toggle_command_str() -> str:
     return " ".join(toggle_command())
 
 
-def keyboard_settings_argv() -> list[str] | None:
-    """Return the argv that opens this desktop's keyboard-settings page, or None.
-
-    None when no launcher is known or inside a Flatpak, so the view shows no "Open
-    settings" button; the copyable command and steps stay.
-    """
-    if environment.in_flatpak():
-        return None
+def _shortcut_settings() -> _ShortcutSettings | None:
+    """Return this desktop's shortcut settings, or None when it has no settings app."""
     names = environment.desktop_names()
-    for key, argv in _SETTINGS_ARGV.items():
-        if key in names:
-            return argv
-    return None
+    return next(
+        (entry for key, entry in _SHORTCUT_SETTINGS.items() if key in names), None
+    )
 
 
-def open_keyboard_settings() -> bool:
-    """Open the desktop's keyboard-settings page; return whether it launched.
+def has_keyboard_settings() -> bool:
+    """Whether this desktop has a shortcut settings page for the view to open."""
+    return _shortcut_settings() is not None
 
-    Non-blocking, since the settings app outlives us. The caller keeps the copyable
-    command and steps visible either way.
+
+def open_keyboard_settings(on_failed: Callable[[], None]) -> None:
+    """Open the desktop's shortcut settings at the deepest page it offers.
+
+    Runs on the host, through `flatpak-spawn` inside a Flatpak. Never waits, since the
+    settings app outlives us. A launcher that cannot start or quickly exits with an
+    error gives way to the next; `on_failed` runs on the main loop once none is left.
     """
-    argv = keyboard_settings_argv()
-    if not argv:
-        return False
+    entry = _shortcut_settings()
+    _launch(list(entry.launchers) if entry else [], on_failed)
+
+
+def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> None:
+    if not launchers:
+        on_failed()
+        return
+    argv, rest = list(launchers[0]), launchers[1:]
     try:
-        subprocess.Popen(
-            argv,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        proc = Gio.Subprocess.new(
+            environment.host_argv(argv),
+            Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
         )
-        return True
-    except OSError as e:
-        logger.warning("Could not open keyboard settings: {}", e)
-        return False
+    except GLib.Error as e:
+        logger.warning("Could not open keyboard settings with {}: {}", argv, e.message)
+        _launch(rest, on_failed)
+        return
+    started = time.monotonic()
+
+    def exited(proc: Gio.Subprocess, result: Gio.AsyncResult) -> None:
+        try:
+            proc.wait_finish(result)
+        except GLib.Error as e:
+            logger.warning("Lost track of keyboard settings {}: {}", argv, e.message)
+            return
+        if proc.get_successful():
+            return
+        if time.monotonic() - started > _LAUNCH_GRACE_S:
+            logger.debug("Keyboard settings {} exited with an error", argv)
+            return
+        logger.warning("Keyboard settings {} failed to open", argv)
+        _launch(rest, on_failed)
+
+    proc.wait_async(None, exited)
 
 
 def setup_steps() -> str:
@@ -106,11 +183,8 @@ def setup_steps() -> str:
             "Add to your Sway config and reload:\n"
             f"    bindsym --no-repeat Mod4+Shift+d exec {cmd}"
         )
-    if keyboard_settings_argv():
-        return (
-            "Open keyboard settings, add a custom shortcut, paste the command shown, "
-            "and press the key you want to use."
-        )
+    if entry := _shortcut_settings():
+        return entry.steps
     return (
         "In your desktop's keyboard-shortcut settings, add a custom shortcut that runs "
         "the command shown and assign it a key."
