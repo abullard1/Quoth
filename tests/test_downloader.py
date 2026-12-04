@@ -687,6 +687,59 @@ class TestDownloadRetries:
             dl._download_with_retries(always_stall, "f.bin", backoff)
         assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
 
+    def test_a_drop_that_kept_bytes_does_not_use_up_a_try(self):
+        # Each attempt resumes and gets further before the link drops again.
+        kept = {"bytes": 0}
+
+        def drops_after_progress():
+            kept["bytes"] += 10
+            if kept["bytes"] < 60:
+                raise dl.IncompleteDownloadError("short")
+            return "ok"
+
+        backoff = _InstantBackoff()
+        result = dl._download_with_retries(
+            drops_after_progress, "f.bin", backoff, have=lambda: kept["bytes"]
+        )
+        assert result == "ok"
+        assert backoff.waits == [dl._RETRY_BACKOFF_S] * 5  # never past the first try
+
+    def test_a_drop_that_kept_no_more_bytes_uses_up_a_try(self):
+        # A server that ignores Range restarts from zero, so that is no progress.
+        kept = {"bytes": 50}
+
+        def restarts_then_drops():
+            kept["bytes"] = 20
+            raise dl.IncompleteDownloadError("short")
+
+        backoff = _InstantBackoff()
+        with pytest.raises(dl.IncompleteDownloadError):
+            dl._download_with_retries(
+                restarts_then_drops, "f.bin", backoff, have=lambda: kept["bytes"]
+            )
+        assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
+
+    def test_a_link_that_keeps_dropping_still_finishes_by_resuming(
+        self, tmp_data_dir, monkeypatch
+    ):
+        # An origin that honours Range but cuts every response after 2 bytes, more
+        # drops than tries allow.
+        def urlopen(req, timeout=None):
+            start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+            rest = _GGML[start:]
+            headers = {"Content-Length": str(len(rest))}
+            if start:
+                end = len(_GGML) - 1
+                headers["Content-Range"] = f"bytes {start}-{end}/{len(_GGML)}"
+            return _FakeResponse(206 if start else 200, headers, rest[:2])
+
+        monkeypatch.setattr(dl.urllib.request, "urlopen", urlopen)
+        backoff = _InstantBackoff()
+        dest = tmp_data_dir / "f.bin"
+        _fetch("http://x/f", dest, backoff)
+        assert dest.read_bytes() == _GGML
+        assert len(backoff.waits) == len(_GGML) // 2 - 1  # a resume per drop
+
     @pytest.mark.parametrize("status", [429, 502, 503, 504])
     def test_temporary_status_waits_its_retry_after(self, tmp_data_dir, origin, status):
         origin.errors.append((status, {"Retry-After": "7"}))

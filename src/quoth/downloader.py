@@ -246,7 +246,10 @@ def _fetch_one(
     tmp = dest.with_name(partial_name(dest.name))
     try:
         _download_with_retries(
-            lambda: _download_file(url, tmp, progress.step, cancel), name, cancel
+            lambda: _download_file(url, tmp, progress.step, cancel),
+            name,
+            cancel,
+            have=lambda: tmp.stat().st_size if tmp.exists() else 0,
         )
         if sha256:
             _verify(tmp, sha256, name)
@@ -495,16 +498,25 @@ _MAX_RETRY_AFTER_S = 60
 
 
 def _download_with_retries(
-    fetch: Callable[[], object], name: str, cancel: threading.Event
+    fetch: Callable[[], object],
+    name: str,
+    cancel: threading.Event,
+    have: Callable[[], int] = lambda: 0,
 ) -> object:
     """Run the download `fetch` and return its result, retrying transient faults.
 
-    `_retry_delay` sets the wait. A cancel aborts at once, even mid-backoff.
+    `have` reports the bytes kept on disk. A failed attempt that kept more of them
+    than any before it does not use up a try, so a link that keeps dropping still
+    finishes a large file by resuming it. `_retry_delay` sets the wait. A cancel
+    aborts at once, even mid-backoff.
     """
-    for attempt in range(1, _MAX_ATTEMPTS + 1):
+    attempt, most = 1, have()
+    while True:
         try:
             return fetch()
         except _TRANSIENT_ERRORS as e:
+            if (kept := have()) > most:
+                attempt, most = 1, kept
             delay = _retry_delay(e, attempt)
             if delay is None or attempt == _MAX_ATTEMPTS:
                 raise  # the caller's boundary logs the final failure once
@@ -518,6 +530,7 @@ def _download_with_retries(
             )
             if cancel.wait(delay):
                 raise DownloadCancelled() from None
+            attempt += 1
 
 
 def _retry_delay(error: Exception, attempt: int) -> float | None:
