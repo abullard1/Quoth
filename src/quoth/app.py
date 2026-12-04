@@ -22,6 +22,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -156,6 +157,10 @@ _PASTE_ON_CLIPBOARD = (
 )
 # The notice that the hotkey toggles because the keyboard reports no release.
 _UNHOLDABLE_NOTICE = "quoth-hotkey-hold"
+# A desktop that repeats a held shortcut runs the toggle command on every repeat: the
+# first after its repeat delay, two thirds of a second at most by default, then many a
+# second. A toggle counts only after this long without one, so a held key is one press.
+_TOGGLE_QUIET_S = 1.0
 # The script commands, as `--name` options with their help text.
 _SCRIPT_COMMANDS = {
     "start": "Start dictation",
@@ -305,6 +310,8 @@ class QuothApp(Adw.Application):
         self._controller: RecordingController | None = None
         self._listener: KeyListener | None = None
         self._shutting_down = False
+        # When the last toggle arrived, whether or not it counted.
+        self._last_toggle_at = float("-inf")
         # Devices whose fallback was announced; once per launch is enough.
         self._noted_fallbacks: set[str] = set()
         self._portal_shortcuts: PortalShortcuts | None = None
@@ -892,15 +899,23 @@ class QuothApp(Adw.Application):
         """Handle a toggle from outside, such as a keybinding or `gapplication action`.
 
         Once Quoth has started it is a hotkey tap; before that, it is what starts Quoth.
-        Runs on the main thread either way.
+        A toggle within `_TOGGLE_QUIET_S` of the last is a held key's repeat and does
+        nothing. Runs on the main thread.
         """
-        if self._controller is None:
-            # Started quietly: a window would take focus from the field to dictate into.
-            logger.debug("IPC: toggle before start, starting")
-            self._start()
-        else:
-            logger.debug("IPC: toggle received")
-            self._on_hotkey(True, TAP_TO_TOGGLE)
+        try:
+            if time.monotonic() - self._last_toggle_at < _TOGGLE_QUIET_S:
+                logger.debug("IPC: toggle ignored as a repeat")
+            elif self._controller is None:
+                # Started quietly: a window would take focus from the field to
+                # dictate into.
+                logger.debug("IPC: toggle before start, starting")
+                self._start()
+            else:
+                logger.debug("IPC: toggle received")
+                self._on_hotkey(True, TAP_TO_TOGGLE)
+        finally:
+            # Timed from when this toggle is done: repeats queue behind a slow start.
+            self._last_toggle_at = time.monotonic()
 
     def _script_state(self) -> RecordingState:
         """Return the state scripts see.

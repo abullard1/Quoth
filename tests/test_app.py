@@ -66,6 +66,7 @@ def _make_app():
     app._controller.context_status = None
     app._listener = create_autospec(KeyListener, instance=True)
     app._shutting_down = False
+    app._last_toggle_at = float("-inf")
     app._noted_fallbacks = set()
     app._paste_failures_explained = set()
     app._typing_setup_shown = False
@@ -1764,6 +1765,48 @@ class TestRequestToggle:
         app._request_toggle()
         app._start.assert_called_once()
         app.activate.assert_not_called()
+
+    @staticmethod
+    def _toggle_at(app, monkeypatch, at):
+        monkeypatch.setattr("quoth.app.time.monotonic", lambda: at)
+        app._request_toggle()
+
+    def test_a_held_key_is_one_press(self, monkeypatch):
+        # The first repeat after the repeat delay, two close behind, one 0.84 s later.
+        app = _make_app()
+        app._controller.state = RecordingState.IDLE
+        for at in (100.0, 100.6, 100.63, 100.66, 101.5):
+            self._toggle_at(app, monkeypatch, at)
+        app._controller.start.assert_called_once()
+        app._controller.stop.assert_not_called()
+
+    def test_repeats_queued_behind_a_slow_start_are_one_press(self, monkeypatch):
+        app = _make_app()
+        app._controller = None
+        app.activate = MagicMock()
+        clock = [100.0]
+        monkeypatch.setattr("quoth.app.time.monotonic", lambda: clock[0])
+
+        def start():
+            clock[0] = 103.0
+            app._controller = create_autospec(RecordingController, instance=True)
+            app._controller.state = RecordingState.IDLE
+
+        app._start = MagicMock(side_effect=start)
+        app._request_toggle()
+        clock[0] = 103.01
+        app._request_toggle()
+        app._start.assert_called_once()
+        app._controller.start.assert_not_called()
+
+    def test_a_press_after_the_key_is_released_counts(self, monkeypatch):
+        app = _make_app()
+        app._controller.state = RecordingState.IDLE
+        self._toggle_at(app, monkeypatch, 100.0)
+        self._toggle_at(app, monkeypatch, 100.6)
+        app._controller.state = RecordingState.RECORDING
+        self._toggle_at(app, monkeypatch, 101.7)
+        app._controller.stop.assert_called_once()
 
 
 class TestScriptCommands:
