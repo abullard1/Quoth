@@ -45,15 +45,9 @@ class _ShortcutSettings:
     steps: str
 
 
-_KDE = _ShortcutSettings(
-    # Plasma 5 names the app systemsettings5.
-    (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
-    "Click Add New, then Command or Script. Paste the command and set your key.",
-)
-
 # Each desktop's shortcut settings, keyed by a `desktop_names()` entry. Desktops with no
 # settings GUI (Sway, Hyprland) and unknown ones have none; the copyable command and
-# steps still guide them. GNOME ignores a page name after the panel's.
+# steps still guide them.
 _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
     "cosmic": _ShortcutSettings(
         (
@@ -66,6 +60,7 @@ _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
         "Add shortcut. Name it Quoth, paste the command and set your key.",
     ),
     "gnome": _ShortcutSettings(
+        # GNOME ignores a page name after the panel's.
         (("gnome-control-center", "keyboard"),),
         "Click View and Customize Shortcuts, then Custom Shortcuts, "
         "then Add Shortcut. Paste the command, name it Quoth and set your key.",
@@ -79,8 +74,11 @@ _SHORTCUT_SETTINGS: dict[str, _ShortcutSettings] = {
         "Click Add custom shortcut, name it Quoth and paste the "
         "command. Then click unassigned under Keyboard bindings and press your key.",
     ),
-    "kde": _KDE,
-    "plasma": _KDE,
+    "kde": _ShortcutSettings(
+        # Plasma 5 names the app systemsettings5.
+        (("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
+        "Click Add New, then Command or Script. Paste the command and set your key.",
+    ),
 }
 
 
@@ -129,6 +127,7 @@ def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> 
         on_failed()
         return
     argv, rest = list(launchers[0]), launchers[1:]
+    logger.debug("Opening keyboard settings {}", argv)
     try:
         proc = Gio.Subprocess.new(
             environment.host_argv(argv),
@@ -144,8 +143,10 @@ def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> 
         try:
             proc.wait_check_finish(result)
         except GLib.Error as e:
+            logger.debug(
+                "Keyboard settings {} exited with an error: {}", argv, e.message
+            )
             if time.monotonic() - started < _LAUNCH_GRACE_S:
-                logger.debug("Keyboard settings {} failed: {}", argv, e.message)
                 _launch(rest, on_failed)
 
     proc.wait_check_async(None, exited)

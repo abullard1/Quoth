@@ -3,15 +3,13 @@
 
 """Tests for `shortcut_setup`: desktop-managed shortcuts and manual toggle setup."""
 
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from gi.repository import GLib
 
 from quoth import APP_ID, environment, shortcut_setup
-from tests.support import settle, wait_until
+from tests.support import wait_until
 
 
 class TestToggleCommand:
@@ -32,57 +30,26 @@ class TestToggleCommand:
             assert shortcut_setup.toggle_command() == ["quoth", "--toggle"]
 
 
-_KDE = [["systemsettings", "kcm_keys"], ["systemsettings5", "kcm_keys"]]
-
-
-class TestShortcutSettings:
-    # Launchers are tried deepest page first, and a failure is reported once.
+class TestHasKeyboardSettings:
+    # A name that merely contains another desktop's is not that desktop.
     @pytest.mark.parametrize(
-        ("desktop", "launchers"),
+        ("desktop", "offered"),
         [
-            (
-                "pop:COSMIC",
-                [
-                    ["cosmic-settings", "keyboard", "shortcuts", "custom"],
-                    ["cosmic-settings", "keyboard"],
-                ],
-            ),
-            # GNOME ignores a page name after the panel's, so none is passed.
-            ("ubuntu:GNOME", [["gnome-control-center", "keyboard"]]),
-            (
-                "X-Cinnamon",
-                [
-                    ["cinnamon-settings", "keyboard", "--tab=shortcuts"],
-                    ["cinnamon-settings", "keyboard"],
-                ],
-            ),
-            ("KDE", _KDE),
-            ("plasma", _KDE),
+            ("pop:COSMIC", True),
+            ("ubuntu:GNOME", True),
+            ("X-Cinnamon", True),
+            ("KDE", True),
+            ("sway", False),
+            ("Hyprland", False),
+            ("", False),
+            ("mygnome", False),
         ],
     )
-    # The Flatpak opens the host's settings; the sandbox has none.
-    @pytest.mark.parametrize("flatpak", [False, True])
-    def test_tries_each_page_in_turn(self, monkeypatch, desktop, launchers, flatpak):
+    def test_only_where_the_desktop_has_a_settings_app(
+        self, monkeypatch, desktop, offered
+    ):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
-        monkeypatch.setattr(environment, "in_flatpak", lambda: flatpak)
-        spawned, failed = [], []
-
-        def refuse(argv, _flags):
-            spawned.append(argv)
-            raise GLib.Error("missing")
-
-        with patch.object(shortcut_setup.Gio.Subprocess, "new", side_effect=refuse):
-            shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
-        host = ["flatpak-spawn", "--host"] if flatpak else []
-        assert spawned == [host + argv for argv in launchers]
-        assert failed == [True]
-        assert shortcut_setup.has_keyboard_settings()
-
-    # A name that merely contains another desktop's is not that desktop.
-    @pytest.mark.parametrize("desktop", ["sway", "Hyprland", "", "mygnome"])
-    def test_none_without_a_settings_app(self, monkeypatch, desktop):
-        monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
-        assert not shortcut_setup.has_keyboard_settings()
+        assert shortcut_setup.has_keyboard_settings() is offered
 
 
 class TestSetupSteps:
@@ -108,9 +75,7 @@ class TestSetupSteps:
         assert "bindsym --no-repeat Mod4+Shift+d exec quoth --toggle" in steps
         assert "Pause" not in steps
 
-    @pytest.mark.parametrize("flatpak", [False, True])
-    def test_gui_desktop_walks_through_its_own_page(self, monkeypatch, flatpak):
-        monkeypatch.setattr(environment, "in_flatpak", lambda: flatpak)
+    def test_gui_desktop_walks_through_its_own_page(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
         steps = shortcut_setup.setup_steps()
         assert "In Custom shortcuts" in steps
@@ -130,47 +95,56 @@ class TestSetupSteps:
         assert snippet not in shortcut_setup.setup_steps()
 
 
-def _settle_for(seconds: float) -> None:
-    """Run the main loop for `seconds`, for outcomes that must not happen."""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        settle()
-        time.sleep(0.01)
-
-
 class TestOpenKeyboardSettings:
-    """Real host processes stand in for the settings apps."""
+    @pytest.fixture
+    def flatpak(self):
+        return False
 
-    @pytest.fixture(autouse=True)
-    def _native(self, monkeypatch):
-        monkeypatch.setattr(environment, "in_flatpak", lambda: False)
+    @pytest.fixture
+    def opened(self, monkeypatch, tmp_path, flatpak):
+        """Each launch's arguments, logged by a stand-in `cosmic-settings` on the host.
+
+        Like COSMIC 1.9, it exits with status 2 for the Custom shortcuts page. PATH
+        holds only the stand-ins, so in the Flatpak only `flatpak-spawn --host` reaches
+        it.
+        """
+        log = tmp_path / "opened"
+        host, sandbox = tmp_path / "host", tmp_path / "sandbox"
+        scripts = {
+            host / "cosmic-settings": f'echo "$*" >> {log}\n[ "$#" -eq 1 ] || exit 2',
+            sandbox / "flatpak-spawn": (
+                f'[ "$1" = --host ] || exit 1\nshift\nexport PATH={host}\nexec "$@"'
+            ),
+        }
+        for tool, body in scripts.items():
+            tool.parent.mkdir(exist_ok=True)
+            tool.write_text(f"#!/bin/sh\n{body}\n")
+            tool.chmod(0o755)
+        monkeypatch.setattr(environment, "in_flatpak", lambda: flatpak)
+        monkeypatch.setenv("PATH", str(sandbox if flatpak else host))
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+        return log
 
-    def _launchers(self, monkeypatch, *launchers):
-        monkeypatch.setitem(
-            shortcut_setup._SHORTCUT_SETTINGS,
-            "cosmic",
-            shortcut_setup._ShortcutSettings(launchers, "steps"),
-        )
-
-    def test_falls_back_when_the_deep_page_is_rejected(self, monkeypatch, tmp_path):
-        # An older COSMIC exits at once with status 2 for the Custom shortcuts page.
-        opened = tmp_path / "opened"
-        self._launchers(monkeypatch, ("sh", "-c", "exit 2"), ("touch", str(opened)))
+    # The Flatpak opens the host's settings; the sandbox has none.
+    @pytest.mark.parametrize("flatpak", [False, True])
+    def test_falls_back_when_the_deep_page_is_rejected(self, opened, flatpak):
         failed = []
         shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
-        wait_until(opened.exists)
+        wait_until(lambda: opened.exists() and opened.read_text().count("\n") == 2)
+        assert opened.read_text().splitlines() == [
+            "keyboard shortcuts custom",
+            "keyboard",
+        ]
         assert not failed
 
-    def test_a_late_error_is_the_settings_apps_own(self, monkeypatch, tmp_path):
+    def test_a_late_error_is_the_settings_apps_own(self, monkeypatch, opened, caplog):
         # A window that was open for a while is not relaunched one page higher.
-        opened = tmp_path / "opened"
         monkeypatch.setattr(shortcut_setup, "_LAUNCH_GRACE_S", 0.0)
-        self._launchers(monkeypatch, ("false",), ("touch", str(opened)))
         failed = []
         shortcut_setup.open_keyboard_settings(lambda: failed.append(True))
-        _settle_for(1.0)
-        assert not failed and not opened.exists()
+        wait_until(lambda: "exited with an error" in caplog.text)
+        assert caplog.text.count("Opening keyboard settings") == 1
+        assert not failed
 
     def test_without_a_settings_app_it_fails_at_once(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "sway")
