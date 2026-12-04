@@ -199,6 +199,20 @@ def _show_welcome(assistant_factory, size):
     return assistant, text
 
 
+def _require_size(window, size):
+    """Skip unless the desktop gave `window` the size the test measures the copy at.
+
+    A desktop that tiles the window or fits it to the screen lays it out for another
+    size, so the copy would be measured in a layout the test does not name.
+    """
+    from gi.repository import Gtk
+
+    Gtk.test_widget_wait_for_draw(window)
+    granted = (window.get_width(), window.get_height())
+    if granted != size:
+        pytest.skip(f"the desktop gave the window {granted}, not {size}")
+
+
 @pytest.mark.parametrize("dark", [False, True])
 @pytest.mark.parametrize("size", [(420, 560), (900, 700), (1280, 800)])
 def test_the_welcome_copy_reads_against_the_smoke(assistant_factory, size, dark):
@@ -207,6 +221,7 @@ def test_the_welcome_copy_reads_against_the_smoke(assistant_factory, size, dark)
     with appearance(brand.css(dark=dark), dark=dark):
         # The blurb shows only in the hero layout, which a 1280 by 800 window takes.
         assistant, text = _show_welcome(assistant_factory, size)
+        _require_size(assistant._win, size)
         for label in text:
             assert legibility(assistant._win, label) >= 4.5, label.get_label()
 
@@ -224,6 +239,7 @@ def test_the_welcome_copy_reads_over_the_videos_brightest_frame(
     monkeypatch.setattr("quoth.onboarding._backdrop", lambda _name: frame)
     with appearance(brand.css(dark=True), dark=True):
         assistant, text = _show_welcome(assistant_factory, (1280, 720))
+        _require_size(assistant._win, (1280, 720))
         for label in text:
             assert legibility(assistant._win, label) >= 4.5, label.get_label()
 
