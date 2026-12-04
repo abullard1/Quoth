@@ -10,6 +10,7 @@ import urllib.error
 
 import pytest
 
+from quoth import downloader
 from quoth.downloader import IntegrityError
 from quoth.downloads import DownloadCoordinator
 from tests.support import DeferredScheduler, FakeScheduler
@@ -419,3 +420,61 @@ def test_a_worker_that_cannot_start_fails_the_transfer():
     c.start_or_join("base", "CPU", on_error=errors.append)
     assert errors == [_RETRY]
     assert not c.is_downloading("base")
+
+
+class TestEncoderFetch:
+    def _fetch(self, fake, encoder, events):
+        from quoth.downloads import EncoderFetch
+        from tests.support import FakeModelManager
+
+        return EncoderFetch(
+            _coord(fake),
+            FakeModelManager(encoder=encoder),
+            ["base", "small"],
+            "NPU",
+            on_progress=lambda model, fraction: events.append((model, fraction)),
+            on_done=lambda failed: events.append(("done", failed)),
+        )
+
+    def test_progress_never_runs_back_and_ends_once(self):
+        fake, events, arrived = FakeDownload(), [], set()
+        self._fetch(fake, arrived, events)
+        assert [(c.model, c.device) for c in fake.calls] == [("base", "NPU")]
+
+        progress = downloader.DownloadProgress
+        # As the job reports it: the weights already on disk, the xml, then the bin.
+        for job, done, total in [
+            (1 / 3, 0, 0),
+            (2 / 3, 9, 9),
+            (0.8, 4, 10),
+            (1, 10, 10),
+        ]:
+            fake.calls[0].on_progress(progress(job, done, total, 0.0))
+        arrived.add("base")
+        fake.calls[0].on_done()
+        fake.calls[1].on_done()
+
+        base = [fraction for model, fraction in events if model == "base"]
+        assert base == sorted(base) and 1.0 not in base  # 1.0 waits for the last
+        assert events[-2:] == [("small", 1.0), ("done", ["small"])]
+
+    @pytest.mark.parametrize(
+        "end",
+        [lambda call: call.on_done(), lambda call: call.on_error("Couldn't download")],
+        ids=["encoder-skipped", "request-failed"],
+    )
+    def test_a_model_left_without_its_encoder_is_named_and_the_next_starts(self, end):
+        # The encoder is best-effort, so a failed one can still end in on_done.
+        fake, events = FakeDownload(), []
+        self._fetch(fake, set(), events)
+        end(fake.calls[0])
+        assert fake.calls[1].model == "small"
+        fake.calls[1].on_done()
+        assert events[-1] == ("done", ["base", "small"])
+
+    def test_cancel_stops_the_transfer_and_reports_nothing(self):
+        fake, events = FakeDownload(), []
+        fetch = self._fetch(fake, set(), events)
+        fetch.cancel()
+        assert fake.calls[0].cancel.is_set()
+        assert len(fake.calls) == 1 and events == []

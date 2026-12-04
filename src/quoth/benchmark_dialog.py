@@ -6,8 +6,8 @@
 Clicking "Run" in the Hardware acceleration settings opens this modal, which walks
 Prepare -> Measure -> Result. It is a view only: the engine is
 `RecordingController.calibrate`, reached through the injected `start` and `cancel`
-callbacks; the composition root owns the run and pushes progress and the result back
-through `advance()` and `finish()`. The result copy comes from
+callbacks; the composition root owns the run and pushes the download, progress and
+result back through `fetching()`, `advance()` and `finish()`. The result copy comes from
 `calibration.speed_label` and `verdict`.
 """
 
@@ -25,8 +25,8 @@ from loguru import logger
 
 from quoth import brand, calibration
 from quoth.animation import DotField
-from quoth.calibration import CellResult, DoneFn, ProgressFn, Report
-from quoth.models import model_label
+from quoth.calibration import CellResult, Report, StartFn
+from quoth.models import model_label, needs_openvino_encoder
 
 _OUTER_GUTTER = 24
 
@@ -34,10 +34,11 @@ _OUTER_GUTTER = 24
 class BenchmarkDialog(Adw.Dialog):
     """The staged benchmark modal, shown with `.present(parent_window)`.
 
-    It is driven by `start(models, devices, on_progress, on_done) -> bool`, which begins
-    a run over the cells it displays (False if the engine is busy), and `cancel()`; the
-    app pushes results back through `advance` and `finish`. `models` must be non-empty:
-    the caller (`app._open_benchmark`) guards the "no model installed" case.
+    It is driven by `start(models, devices, on_fetch, on_progress, on_done) -> bool`,
+    which begins a run over the cells it displays (False if the engine is busy), and
+    `cancel()`; the app pushes results back through `fetching`, `advance` and `finish`.
+    `models` must be non-empty: the caller (`app._open_benchmark`) guards the "no
+    model installed" case.
     """
 
     def __init__(
@@ -45,7 +46,7 @@ class BenchmarkDialog(Adw.Dialog):
         models: list[str],
         devices: list[str],
         *,
-        start: Callable[[list[str], list[str], ProgressFn, DoneFn], bool],
+        start: StartFn,
         cancel: Callable[[], None],
         motion_enabled: bool = True,
     ):
@@ -58,6 +59,7 @@ class BenchmarkDialog(Adw.Dialog):
         self._models = models
         self._devices = devices
         self._cells = calibration.cell_order(models, devices)
+        self._skipped: set[str] = set()
         self._cell_status: dict[tuple[str, str], Gtk.Label] = {}
         self._done_count = 0
         self._cancelled = False
@@ -251,7 +253,18 @@ class BenchmarkDialog(Adw.Dialog):
 
         A False from `start` means the engine is busy; the prepare note says why.
         """
-        if not self._start(self._models, self._devices, self.advance, self.finish):
+        # Reset first: `start` reports before it returns when it joins a download.
+        self._cancelled = False
+        self._result_announced = False
+        self._done_count = 0
+        self._skipped.clear()
+        for status in self._cell_status.values():
+            status.set_label("Waiting")
+        self._bar.set_fraction(0.0)
+        self._show_next(0)
+        if not self._start(
+            self._models, self._devices, self.fetching, self.advance, self.finish
+        ):
             logger.debug("Benchmark run refused")
             self._note.set_label(
                 "Quoth is busy. Wait for the current operation to finish, then try again."
@@ -260,17 +273,7 @@ class BenchmarkDialog(Adw.Dialog):
             self.set_title("Hardware benchmark")
             self._stack.set_visible_child_name("prepare")
             return
-        self._cancelled = False
         self._stop.set_sensitive(True)
-        self._result_announced = False
-        self._done_count = 0
-        first = self._cells[0]
-        for cell, status in self._cell_status.items():
-            status.set_label("Measuring…" if cell == first else "Waiting")
-        self._bar.set_fraction(0.0)
-        self._set_current(
-            f"{calibration.measuring_label(*first)} (1 of {len(self._cells)})"
-        )
         self.set_title("Measuring your hardware")
         self._field.set_busy()
         self._stack.set_visible_child_name("measure")
@@ -287,13 +290,37 @@ class BenchmarkDialog(Adw.Dialog):
         self._set_current("Stopping after this measurement…")
         self._cancel()
 
+    def fetching(self, model: str, fraction: float) -> None:
+        """Show `model`'s NPU files downloading; 1.0 ends every download."""
+        if self._closed or self._cancelled:
+            return
+        # Nothing is measured while files download.
+        for status in self._cell_status.values():
+            status.set_label("Waiting")
+        if fraction >= 1.0:
+            self._bar.set_fraction(0.0)
+            self._show_next(0)
+            return
+        for cell in self._cells:
+            if cell[0] == model and needs_openvino_encoder(cell[1], model):
+                self._cell_status[cell].set_label(f"Downloading {fraction:.0%}")
+        self._bar.set_fraction(fraction)
+        self._set_current(calibration.fetching_label(model))
+
+    def _show_next(self, done: int) -> None:
+        cell = self._cells[done]
+        self._cell_status[cell].set_label("Measuring…")
+        self._set_current(
+            f"{calibration.measuring_label(*cell)} ({done + 1} of {len(self._cells)})"
+        )
+
     def advance(
         self, done: int, total: int, model: str, device: str, result: CellResult
     ) -> None:
         """Mark a finished cell with its speed, advance the bar and show the next cell.
 
         The app pushes this once per cell; an attempted cell without a timing reads "No
-        result", and one skipped for files not downloaded says so.
+        result", and a skipped one says why.
         """
         if self._closed:
             return
@@ -302,17 +329,14 @@ class BenchmarkDialog(Adw.Dialog):
         status = self._cell_status.get((model, device))
         if status is not None:
             if result.skipped:
-                status.set_label("Not downloaded")
+                status.set_label(result.skipped)
+                self._skipped.add(result.skipped)
             elif result.compiled and result.ms is not None:
                 status.set_label(calibration.speed_label(result.ms))
             else:
                 status.set_label("No result")
         if done < total and not self._cancelled:
-            nxt = self._cells[done]
-            self._cell_status[nxt].set_label("Measuring…")
-            self._set_current(
-                f"{calibration.measuring_label(*nxt)} ({done + 1} of {total})"
-            )
+            self._show_next(done)
 
     def finish(self, report: Report | None) -> None:
         """Render the verdict and per-model winners when the run ends or is cancelled.
@@ -338,7 +362,9 @@ class BenchmarkDialog(Adw.Dialog):
             )
         else:
             heading = "Benchmark results"
-            verdict = calibration.verdict(won, measured=measured, total=total)
+            verdict = calibration.verdict(
+                won, measured=measured, total=total
+            ) + calibration.missing_note(self._skipped)
         self._result_heading.set_label(heading)
         self._verdict.set_label(verdict)
         self._result_list.remove_all()

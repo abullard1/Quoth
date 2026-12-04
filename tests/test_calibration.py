@@ -106,7 +106,7 @@ class TestMeasure:
             FakeModelManager(encoder=False),
             factory=lambda *a, **k: built.append(1) or _FakeCtx(),
         )
-        assert r == CellResult(compiled=False, skipped=True)
+        assert r == CellResult(compiled=False, skipped=cal.NOT_DOWNLOADED)
         assert built == []  # never attempted to build a bogus NPU context
 
     def test_npu_with_encoder_but_runtime_init_failed_is_not_compiled(self):
@@ -307,7 +307,7 @@ class TestRun:
         cal.save(p, Report(_FP, {"small|NPU": CellResult(True, 780.0)}))
         measure, _ = _fake_measure(
             {
-                ("small", "NPU"): CellResult(False, skipped=True),
+                ("small", "NPU"): CellResult(False, skipped=cal.NOT_DOWNLOADED),
                 ("small", "CPU"): CellResult(True, 4800.0),
             }
         )
@@ -321,7 +321,7 @@ class TestRun:
             measure_fn=measure,
             on_progress=lambda d, t, m, dev, r: seen.append(r.skipped),
         )
-        assert seen == [True, False]
+        assert seen == [cal.NOT_DOWNLOADED, None]
         assert report.cells["small|NPU"] == CellResult(True, 780.0)
         assert cal.load(p) == report
 
@@ -485,6 +485,26 @@ class TestSpeedLabel:
 class TestMeasuringLabel:
     def test_capitalises_the_model_and_names_the_device(self):
         assert cal.measuring_label("small", "GPU") == "Measuring Small on GPU…"
+
+
+@pytest.mark.parametrize(
+    ("reason", "note"),
+    [
+        (
+            cal.OFFLINE,
+            " The NPU wasn't measured because you're offline. Run the benchmark again"
+            " once you're connected.",
+        ),
+        (
+            cal.DOWNLOAD_FAILED,
+            " The NPU wasn't measured because its files couldn't be downloaded. Run the"
+            " benchmark again to download them.",
+        ),
+        (cal.NOT_DOWNLOADED, ""),
+    ],
+)
+def test_the_missing_note_says_why_the_npu_went_unmeasured(reason, note):
+    assert cal.missing_note({reason}) == note
 
 
 class TestDevicePhrase:

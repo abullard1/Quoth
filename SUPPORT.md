@@ -380,10 +380,11 @@ use even where Intel's packages are installed. On Arch, install
 the account signed in at the computer access to the NPU. If your account still
 can't open `/dev/accel/accel0`, as in the Flatpak on Debian 13 or Ubuntu 24.04,
 run `sudo usermod -aG render "$USER"` and log in again.
-Settings shows the acceleration available on your system. When OpenVINO fails
-to start, Quoth uses the GPU, else the CPU. When the GPU can't run the model,
-as on Intel Gen7 graphics (Ivy Bridge, Haswell, Bay Trail), it uses the CPU.
-Either way, it tells you.
+Settings shows the acceleration available on your system. Its hardware benchmark
+measures your downloaded models on each device, and first downloads a model's NPU
+encoder when it is missing. When OpenVINO fails to start, Quoth uses the GPU, else the
+CPU. When the GPU can't run the model, as on Intel Gen7 graphics (Ivy Bridge, Haswell,
+Bay Trail), it uses the CPU. Either way, it tells you.
 
 ## Customise Quoth
 
