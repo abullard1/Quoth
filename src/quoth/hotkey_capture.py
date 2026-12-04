@@ -343,21 +343,60 @@ class _HeldKeys(Gtk.Stack):
         )
 
 
+_ROW = {
+    "selection_mode": Gtk.SelectionMode.NONE,
+    "can_focus": False,
+    "column_spacing": 8,
+    "row_spacing": 8,
+    "halign": Gtk.Align.CENTER,
+    "valign": Gtk.Align.CENTER,
+}
+
+
+class Keycaps(Gtk.FlowBox):
+    """A hotkey shown as one keycap per key, joined by plus signs.
+
+    It wraps between keys where the window is too narrow for them all, and the labels
+    follow the user's keymap, which a Gtk.ShortcutLabel's US-QWERTY ones do not.
+    """
+
+    def __init__(self, hotkey: str):
+        # FlowBox's natural width fits only this many keys a line; one would stack them.
+        super().__init__(min_children_per_line=2, **_ROW)
+        self._caps: list[Gtk.Widget] = []
+        self.set_hotkey(hotkey)
+
+    def set_hotkey(self, hotkey: str) -> None:
+        self.remove_all()
+        labels = _key_labels(hotkey)
+        self._caps = [_cap(label, "title-1") for label in labels]
+        for cap in self._caps[:-1]:
+            self.append(_joined(cap))
+        self.append(self._caps[-1])
+
+    def set_pressed(self, pressed: bool) -> None:
+        for cap in self._caps:
+            if pressed:
+                cap.add_css_class("pressed")
+            else:
+                cap.remove_css_class("pressed")
+
+
+def _key_labels(hotkey: str) -> list[str]:
+    """Return the keycap label of each key in `hotkey`, modifiers first."""
+    parsed = _parse_binding(hotkey)
+    if parsed is None:
+        return [hotkey_label(hotkey)]
+    modifiers, key = parsed
+    return [*map(keynames.modifier_label, modifiers), hotkey_label(key)]
+
+
 def _key_row() -> Gtk.FlowBox:
     """Build an empty row of held keys, ending in the ellipsis for the key to come.
 
-    It wraps between keys where the window is too narrow for every modifier at once,
-    onto two lines at most so the dialog stays short.
+    It wraps onto two lines at most, so the dialog stays short.
     """
-    row = Gtk.FlowBox(
-        selection_mode=Gtk.SelectionMode.NONE,
-        can_focus=False,
-        min_children_per_line=3,
-        column_spacing=8,
-        row_spacing=8,
-        halign=Gtk.Align.CENTER,
-        valign=Gtk.Align.CENTER,
-    )
+    row = Gtk.FlowBox(min_children_per_line=3, **_ROW)
     row.add_css_class("quoth-held-keys")
     more = Gtk.Label(label="…")
     more.add_css_class("title-2")
@@ -371,17 +410,26 @@ def _keycap(label: str) -> Gtk.Revealer:
     Revealing it once it is in the row widens it from nothing, so the keys already
     there slide aside to make room rather than jump.
     """
-    cap = Gtk.Box(valign=Gtk.Align.CENTER)
-    cap.add_css_class("quoth-keycap")
+    cap = _cap(label)
     cap.add_css_class("pressed")
-    cap.append(Gtk.Label(label=label))
-    plus = Gtk.Label(label="+")
-    plus.add_css_class("title-2")
-    plus.add_css_class("dim-label")
-    item = Gtk.Box(spacing=8)
+    item = _joined(cap)
     item.add_css_class("quoth-key-in")
-    item.append(cap)
-    item.append(plus)
     return Gtk.Revealer(
         child=item, transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT
     )
+
+
+def _cap(label: str, *label_classes: str) -> Gtk.Box:
+    cap = Gtk.Box(valign=Gtk.Align.CENTER)
+    cap.add_css_class("quoth-keycap")
+    cap.append(Gtk.Label(label=label, css_classes=list(label_classes)))
+    return cap
+
+
+def _joined(cap: Gtk.Widget) -> Gtk.Box:
+    """Return `cap` beside the plus that joins it to the next key."""
+    plus = Gtk.Label(label="+", css_classes=["title-2", "dim-label"])
+    item = Gtk.Box(spacing=8)
+    item.append(cap)
+    item.append(plus)
+    return item

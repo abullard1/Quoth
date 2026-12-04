@@ -121,6 +121,16 @@ def test_each_stage_is_a_named_group(capture):
         assert Gtk.test_accessible_has_property(box, prop)
 
 
+def test_a_shortcut_shows_one_keycap_per_key(display):
+    from quoth.hotkey_capture import Keycaps, hotkey_label
+
+    keycaps = Keycaps("CTRL+ALT+KEY_F13")
+    f13 = hotkey_label("KEY_F13")
+    assert shown_texts(keycaps) == ["Ctrl", "+", "Alt", "+", f13]
+    keycaps.set_hotkey("KEY_F13")
+    assert shown_texts(keycaps) == [f13]
+
+
 def test_held_modifiers_show_as_keycaps_as_the_chord_builds(capture):
     capture, _ = capture
     assert _held(capture) == []  # the keyboard, until a key goes down

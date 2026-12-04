@@ -150,15 +150,6 @@ def _boxed(value: object) -> GObject.Value:
     return GObject.Value(int, value)
 
 
-def _keycap_text(hotkey: str) -> str:
-    """Return the keycap's label, free to wrap between modifiers in a narrow window.
-
-    The key stays beside the last modifier, so a key whose glyph is "+" reads right.
-    """
-    breaks = max(hotkey.count("+") - 1, 0)  # a token's "+" only joins its modifiers
-    return hotkey_capture.hotkey_label(hotkey).replace("+", "+\u200b", breaks)
-
-
 class OnboardingAssistant:
     """The first-run setup window.
 
@@ -808,30 +799,20 @@ class OnboardingAssistant:
         return self._build_shortcut_sandbox()
 
     def _build_shortcut_native(self) -> Adw.NavigationPage:
-        """Build the native shortcut page: the real key presses the cap on screen.
+        """Build the native shortcut page: the real key presses the caps on screen.
 
-        The page acts out the chosen mode (tap or hold), a ring leaving the cap for as
+        The page acts out the chosen mode (tap or hold), a ring leaving the caps for as
         long as dictation would listen.
         """
-        # A boxed keycap, not a ShortcutLabel, which renders US-QWERTY; hotkey_label
-        # follows the user's keymap.
-        self._shortcut_keys = Gtk.Label(
-            label=_keycap_text(self._config.hotkey),
-            wrap=True,
-            justify=Gtk.Justification.CENTER,
-        )
-        self._shortcut_keys.add_css_class("title-1")
-        self._keycap = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self._keycap.add_css_class("quoth-keycap")
-        self._keycap.append(self._shortcut_keys)
-        # The halo fills the overlay and the cap sits inset by its reach, so the
+        self._keycaps = hotkey_capture.Keycaps(self._config.hotkey)
+        # The halo fills the overlay and the caps sit inset by its reach, so the
         # rings have room of their own and never reach the title below.
-        self._keycap.set_margin_start(HALO_REACH_PX)
-        self._keycap.set_margin_end(HALO_REACH_PX)
-        self._keycap.set_margin_top(HALO_REACH_PX)
-        self._keycap.set_margin_bottom(HALO_REACH_PX)
+        self._keycaps.set_margin_start(HALO_REACH_PX)
+        self._keycaps.set_margin_end(HALO_REACH_PX)
+        self._keycaps.set_margin_top(HALO_REACH_PX)
+        self._keycaps.set_margin_bottom(HALO_REACH_PX)
         self._halo = Halo(brand.KEYCAP_CORNER_PX, motion_enabled=self._motion_enabled)
-        cap = Gtk.Overlay(child=self._keycap)
+        cap = Gtk.Overlay(child=self._keycaps)
         cap.add_overlay(self._halo)
         cap.set_margin_top(24 - HALO_REACH_PX)
 
@@ -895,7 +876,7 @@ class OnboardingAssistant:
         if self._key_down:
             return True  # the key repeating while held
         self._key_down = True
-        self._keycap.add_css_class("pressed")
+        self._keycaps.set_pressed(True)
         self._demo_hotkey(pressed=True)
         return True
 
@@ -905,7 +886,7 @@ class OnboardingAssistant:
         ):
             return
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._demo_hotkey(pressed=False)
 
     def _demo_hotkey(self, pressed: bool) -> None:
@@ -941,7 +922,7 @@ class OnboardingAssistant:
         self._listening = False
         self._halo.stop()
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._shortcut_lead.set_label(
             "Hold it now." if self._config.mode == PUSH_TO_HOLD else "Tap it now."
         )
@@ -978,7 +959,7 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._shortcut_keys.set_label(_keycap_text(name))
+        self._keycaps.set_hotkey(name)
         self._reset_shortcut_demo()
 
     def _build_shortcut_sandbox(self) -> Adw.NavigationPage:

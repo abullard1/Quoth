@@ -516,7 +516,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
     assert not assistant._portal_manual_command.get_visible()
-    assert not hasattr(assistant, "_keycap")
+    assert not hasattr(assistant, "_keycaps")
     assert portal.configure_calls == 0
 
     portal.change("unbound")
@@ -879,17 +879,16 @@ def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
     # Five keys: every modifier and the key.
     assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
     assistant._build_shortcut_native()
-    assert assistant._keycap.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
+    assert assistant._keycaps.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
 
 
-def test_a_plus_key_stays_beside_its_modifier(assistant, monkeypatch):
-    from quoth import hotkey_capture
-
-    # The label follows the keymap, so pin the one a US layout gives.
-    monkeypatch.setattr(hotkey_capture, "hotkey_label", lambda _token: "Ctrl++")
-    assistant._config.hotkey = "CTRL+KEY_KPPLUS"
-    assistant._build_shortcut_native()
-    assert assistant._shortcut_keys.get_label() == "Ctrl++"
+def _caps_pressed(assistant) -> set[bool]:
+    caps = descendants(assistant._keycaps)
+    return {
+        "pressed" in cap.get_css_classes()
+        for cap in caps
+        if "quoth-keycap" in cap.get_css_classes()
+    }
 
 
 class TestShortcutDemo:
@@ -940,9 +939,9 @@ class TestShortcutDemo:
     def test_hold_listens_until_the_key_is_let_go(self, assistant, press):
         assistant._config.mode = "push-to-hold"
         assert press(True).startswith("Listening")
-        assert "pressed" in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {True}
         assert press(False).startswith("That's it")
-        assert "pressed" not in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {False}
 
 
 def test_skipped_calibration_keeps_its_page_locked_until_it_lands(

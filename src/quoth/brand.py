@@ -112,7 +112,7 @@ _BRAND_RULES = (
     ".quoth-keycap.pressed { box-shadow: 0 2px 0 alpha(currentColor, 0.12);"
     "  transform: translateY(4px); transition: box-shadow 34ms, transform 34ms; }"
     # The Shortcut page's sizes, set on its column by the window breakpoints.
-    ".compact .quoth-keycap { padding: 12px 28px; }"
+    ".compact .quoth-keycap { padding: 12px 20px; }"
     ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
     "  font-size: 15pt; }"
     ".roomy .quoth-keycap { padding: 26px 60px; }"
