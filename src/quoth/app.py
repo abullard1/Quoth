@@ -1455,13 +1455,11 @@ class QuothApp(Adw.Application):
             logger.info("Benchmark not opened: no downloaded model")
             self._settings_window.show_toast("Download a model before benchmarking")
             return
-        devices = available_devices()
         dialog = BenchmarkDialog(
             models,
-            devices,
+            available_devices(),
             start=self._start_benchmark,
             cancel=self._cancel_benchmark,
-            downloads_first=self._encoders_missing(models, devices),
             motion_enabled=self._motion_enabled,
         )
         dialog.connect("closed", self._on_benchmark_closed)
@@ -1498,19 +1496,15 @@ class QuothApp(Adw.Application):
             return self._calibrate(models, devices, skipped, on_progress, on_done)
 
         def fetched(failed: list[str]) -> None:
-            # A dictation or an NPU compile may have taken the engine meanwhile.
-            self._controller.when_idle(
-                lambda: self._gate.when_open(lambda: run_after_fetch(failed))
-            )
+            # A dictation may have taken the engine meanwhile.
+            self._controller.when_idle(lambda: run_after_fetch(failed))
 
         def run_after_fetch(failed: list[str]) -> None:
             if self._benchmark_fetch is None or self._benchmark_fetch[0] is not fetch:
                 return  # cancelled while it waited
             self._benchmark_fetch = None
             skipped = dict.fromkeys(failed, DOWNLOAD_FAILED)
-            if not self._calibrate(models, devices, skipped, on_progress, on_done):
-                logger.info("Benchmark refused after its download: the engine is busy")
-                on_done(None)
+            self._calibrate(models, devices, skipped, on_progress, on_done)
 
         device = next(d for d in devices if needs_openvino_encoder(d, missing[0]))
         logger.info("Benchmark fetching NPU files for {} first", missing)

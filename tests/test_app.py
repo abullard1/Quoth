@@ -2140,19 +2140,6 @@ class TestBenchmarkFetchesNpuFiles:
         assert self._skip_reason(app) == calibration.DOWNLOAD_FAILED
         on_done.assert_not_called()
 
-    def test_a_compile_started_during_the_download_is_waited_out(self):
-        app = self._app()
-        on_done = MagicMock()
-        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
-        app._downloads.start_or_join.call_args.kwargs["on_done"]()
-        app._gate.raise_for("small", "NPU")
-        self.waiters.pop()()
-        app._controller.calibrate.assert_not_called()
-
-        app._gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
-        app._controller.calibrate.assert_called_once()
-        on_done.assert_not_called()
-
     def test_cancel_while_it_waits_for_the_engine_measures_nothing(self):
         app = self._app()
         on_done = MagicMock()

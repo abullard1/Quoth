@@ -39,18 +39,10 @@ class PrepareGate:
         self._withdraw = withdraw
         self._pair: tuple[str, str] | None = None
         self._started = 0.0
-        self._waiters: list[Callable[[], None]] = []
 
     @property
     def active(self) -> bool:
         return self._pair is not None
-
-    def when_open(self, callback: Callable[[], None]) -> None:
-        """Run `callback` now, or once the compile lands and the gate lifts."""
-        if self._pair is None:
-            callback()
-        else:
-            self._waiters.append(callback)
 
     def raise_for(self, model: str, device: str) -> None:
         """Gate recording for this pair and show the notice."""
@@ -100,6 +92,3 @@ class PrepareGate:
         logger.info("Prepared {} on {} in {:.1f}s: {}", model, device, elapsed, result)
         if outcome.loaded and outcome.openvino_active:
             mark_compiled(model, device)
-        waiters, self._waiters = self._waiters, []
-        for callback in waiters:
-            callback()

@@ -443,17 +443,21 @@ class TestEncoderFetch:
 
         progress = downloader.DownloadProgress
         # As the job reports it: the weights already on disk, the xml, then the bin.
-        for job, file_bytes in [(1 / 3, 0), (0.5, 120), (2 / 3, 0), (0.8, 400), (1, 0)]:
-            fake.calls[0].on_progress(progress(job, file_bytes, 1000, 0.0))
+        for job, done, total in [
+            (1 / 3, 0, 0),
+            (2 / 3, 9, 9),
+            (0.8, 4, 10),
+            (1, 10, 10),
+        ]:
+            fake.calls[0].on_progress(progress(job, done, total, 0.0))
         arrived.add("base")
         fake.calls[0].on_done()
         assert fake.calls[1].model == "small"
         # The encoder is best-effort, so a failed one still ends in on_done.
         fake.calls[1].on_done()
 
-        # The bar starts at nothing, follows the bin, and reaches 1.0 once at the end.
-        assert [round(f, 2) for m, f in events[:5]] == [0.0, 0.0, 0.0, 0.4, 0.99]
-        assert events[5:] == [("small", 1.0), ("done", ["small"])]
+        # Only the bin's bytes show, and 1.0 comes once, as the last model ends.
+        assert events == [("base", 0.4), ("small", 1.0), ("done", ["small"])]
 
     def test_a_failed_request_moves_on(self):
         fake, events = FakeDownload(), []

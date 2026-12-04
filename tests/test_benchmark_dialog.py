@@ -13,7 +13,7 @@ from gi.repository import Adw, Gdk, Gtk
 
 from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
-from tests.support import descendants, join_thread, settle, shown_texts, wait_until
+from tests.support import descendants, join_thread, settle, wait_until
 
 _INTRO = (
     "Quoth benchmarks your downloaded models on available hardware. Automatic mode uses the "
@@ -30,7 +30,6 @@ def _dialog(
     devices=None,
     start=None,
     cancel=None,
-    downloads_first=None,
     motion_enabled=True,
 ):
     from quoth.benchmark_dialog import BenchmarkDialog
@@ -40,7 +39,6 @@ def _dialog(
         devices or ["CPU"],
         start=start or (lambda *_args: False),
         cancel=cancel or (lambda: None),
-        downloads_first=downloads_first,
         motion_enabled=motion_enabled,
     )
 
@@ -317,35 +315,21 @@ def test_a_cell_skipped_for_missing_files_says_so(display):
 
 
 def test_npu_files_download_before_the_run_measures(display):
-    dialog = _dialog(
-        devices=["NPU", "CPU"], start=lambda *_a: True, downloads_first=["base"]
-    )
-    prepare = shown_texts(dialog._stack.get_child_by_name("prepare"))
-    assert any("Quoth downloads the NPU files for Base first." in t for t in prepare)
-    dialog._on_run()
-
-    dialog.fetching("base", 0.4)
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 40%"
-    assert dialog._cell_status[("base", "CPU")].get_label() == "Waiting"
-    assert dialog._current.get_label() == "Downloading NPU files for Base…"
-
-    dialog.fetching("base", 1.0)
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
-    assert dialog._current.get_label().startswith("Measuring Base on NPU")
-
-
-def test_no_row_reads_measuring_while_a_later_model_downloads(display):
     # Base has its files; Small downloads before anything is measured.
     dialog = _dialog(
         models=["base", "small"], devices=["NPU", "CPU"], start=lambda *_a: True
     )
     dialog._on_run()
-    dialog.fetching("small", 0.25)
 
+    dialog.fetching("small", 0.25)
     labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
     assert labels[("small", "NPU")] == "Downloading 25%"
     assert "Measuring…" not in labels.values()
     assert dialog._current.get_label() == "Downloading NPU files for Small…"
+
+    dialog.fetching("small", 1.0)
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
+    assert dialog._current.get_label().startswith("Measuring Base on NPU")
 
 
 def test_a_joined_download_reports_before_the_run_starts(display):

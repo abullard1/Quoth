@@ -37,9 +37,8 @@ class BenchmarkDialog(Adw.Dialog):
     It is driven by `start(models, devices, on_fetch, on_progress, on_done) -> bool`,
     which begins a run over the cells it displays (False if the engine is busy), and
     `cancel()`; the app pushes results back through `fetching`, `advance` and `finish`.
-    `downloads_first` names the models whose NPU files the run fetches before it
-    measures. `models` must be non-empty: the caller (`app._open_benchmark`) guards
-    the "no model installed" case.
+    `models` must be non-empty: the caller (`app._open_benchmark`) guards the "no
+    model installed" case.
     """
 
     def __init__(
@@ -49,7 +48,6 @@ class BenchmarkDialog(Adw.Dialog):
         *,
         start: StartFn,
         cancel: Callable[[], None],
-        downloads_first: list[str] | None = None,
         motion_enabled: bool = True,
     ):
         super().__init__(title="Hardware benchmark")
@@ -60,7 +58,6 @@ class BenchmarkDialog(Adw.Dialog):
         self._cancel = cancel
         self._models = models
         self._devices = devices
-        self._downloads_first = downloads_first or []
         self._cells = calibration.cell_order(models, devices)
         self._skipped: set[str] = set()
         self._cell_status: dict[tuple[str, str], Gtk.Label] = {}
@@ -123,8 +120,7 @@ class BenchmarkDialog(Adw.Dialog):
             "Find the fastest setup for your hardware",
             "Quoth benchmarks your downloaded models on available hardware. Automatic mode "
             "uses the fastest measured device for each model. Larger models can take longer."
-            + calibration.preparation_note(self._devices)
-            + calibration.download_note(self._downloads_first),
+            + calibration.preparation_note(self._devices),
         )
         page.set_valign(Gtk.Align.START)
         for side in ("top", "bottom", "start", "end"):

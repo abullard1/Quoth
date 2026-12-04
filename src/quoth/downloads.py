@@ -300,10 +300,10 @@ class EncoderFetch:
         )
 
     def _file_progress(self, model: str, progress: downloader.DownloadProgress) -> None:
-        # The job is three equal thirds: the weights already on disk, the encoder's
-        # small xml, then its bin, which is nearly all the transfer. Show the bin's.
-        fraction = min(max(progress.fraction * 3 - 2, 0.0), 0.99)
-        self._on_progress(model, fraction)
+        # Follow the file in flight: the encoder's bin is nearly all the transfer.
+        # A finished file's last tick is skipped so the bar never runs back.
+        if progress.downloaded < progress.total:
+            self._on_progress(model, progress.downloaded / progress.total)
 
     def _ended(self) -> None:
         model = self._todo.pop(0)

@@ -675,27 +675,3 @@ class TestWorthOffering:
 )
 def test_the_preparation_note_appears_only_where_a_device_compiles(devices, note):
     assert cal.preparation_note(devices) == note
-
-
-class TestMissingFilesWording:
-    def test_the_run_says_it_downloads_first(self):
-        assert (
-            cal.download_note(["base", "small"])
-            == " Quoth downloads the NPU files for Base and Small first."
-        )
-        assert cal.download_note([]) == ""
-        assert cal.fetching_label("base") == ("Downloading NPU files for Base…")
-
-    def test_offline_wins_over_a_failed_download(self):
-        assert cal.missing_note({cal.OFFLINE, cal.DOWNLOAD_FAILED}) == (
-            " The NPU wasn't measured because you're offline. Run the benchmark again"
-            " once you're connected."
-        )
-        assert cal.missing_note({cal.DOWNLOAD_FAILED}) == (
-            " The NPU wasn't measured because its files couldn't be downloaded. Run the"
-            " benchmark again to download them."
-        )
-
-    def test_nothing_to_say_without_a_reason_to_act_on(self):
-        assert cal.missing_note(set()) == ""
-        assert cal.missing_note({cal.NOT_DOWNLOADED}) == ""

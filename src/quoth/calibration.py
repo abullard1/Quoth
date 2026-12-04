@@ -435,17 +435,6 @@ def fetching_label(model: str) -> str:
     return f"Downloading NPU files for {model_label(model)}…"
 
 
-def download_note(models: list[str]) -> str:
-    """Return, with its leading space, that a run fetches `models`' NPU files first.
-
-    Empty when there is nothing to fetch.
-    """
-    if not models:
-        return ""
-    names = device_phrase([model_label(m) for m in models])
-    return f" Quoth downloads the NPU files for {names} first."
-
-
 def missing_note(reasons: set[str]) -> str:
     """Return, with its leading space, why the NPU went unmeasured and what to do.
 
