@@ -5,7 +5,7 @@
 
 The Settings window and the onboarding page both show this: the `--toggle` command to
 bind by hand, per-desktop steps and settings launchers, and `portal_presentation` for
-the Flatpak's GlobalShortcuts session.
+the GlobalShortcuts portal session, the hotkey where Quoth can't read the keyboard.
 """
 
 from __future__ import annotations

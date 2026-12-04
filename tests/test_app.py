@@ -127,7 +127,6 @@ class TestListenerLifecycle:
         app = _make_app()
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -155,7 +154,6 @@ class TestListenerLifecycle:
         # The listener's report, as the main loop runs it.
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -325,7 +323,6 @@ class TestListenerLifecycle:
         app._settings_window = _spec(SettingsWindow) if window else None
         message = "Keyboard capture couldn't start. Restart Quoth to try again."
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.side_effect = RuntimeError("no new thread")
@@ -414,7 +411,6 @@ class TestListenerLifecycle:
             return _spec(KeyListener, **{"start.return_value": True})
 
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", side_effect=listener),
         ):
             app._start_listener()
@@ -426,7 +422,6 @@ class TestListenerLifecycle:
         app._listener = None
         app._settings_window = _spec(SettingsWindow)
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.return_value = False
@@ -1407,6 +1402,7 @@ def _stub_start(monkeypatch, app):
     monkeypatch.setattr("quoth.app.brand.install", MagicMock())
     monkeypatch.setattr("quoth.app.WaveformPill", create_autospec(WaveformPill))
     monkeypatch.setattr("quoth.app.environment.in_flatpak", lambda: False)
+    monkeypatch.setattr("quoth.app.keyboard_available", lambda: True)
     monkeypatch.setattr(
         "quoth.app.RecordingController", create_autospec(RecordingController)
     )
@@ -1457,6 +1453,25 @@ class TestActivation:
         # The reset happens before changes are logged, so it says so itself.
         reset = "Launch at login set to False: the autostart entry is missing, hidden "
         assert any(m.startswith(reset) for m in caplog.messages) is reads
+
+    @pytest.mark.parametrize(
+        ("flatpak", "readable", "portal"),
+        [(False, True, False), (False, False, True), (True, True, True)],
+    )
+    def test_the_portal_is_the_hotkey_only_where_quoth_cannot_read_keys(
+        self, monkeypatch, flatpak, readable, portal
+    ):
+        app = _make_app()
+        _stub_start(monkeypatch, app)
+        app._config.portal_shortcut_enabled = True
+        monkeypatch.setattr("quoth.app.environment.in_flatpak", lambda: flatpak)
+        monkeypatch.setattr("quoth.app.keyboard_available", lambda: readable)
+        session = create_autospec(PortalShortcuts)
+        monkeypatch.setattr("quoth.app.PortalShortcuts", session)
+        app._start()
+        assert (app._portal_shortcuts is not None) is portal
+        if portal:
+            session.return_value.start.assert_called_once_with(restore=True)
 
     @pytest.mark.parametrize(
         ("onboarded", "models", "onboards"),
@@ -1717,8 +1732,13 @@ class TestActivation:
             ),
             (None, None, ("quoth --toggle",)),
             (None, _spec(KeyListener, state=ListenerState.FAILED), ("quoth --toggle",)),
+            (
+                _spec(PortalShortcuts, status="unavailable", binding=""),
+                None,
+                ("quoth --toggle",),
+            ),
         ],
-        ids=["portal", "listener", "toggle", "failed-listener"],
+        ids=["portal", "listener", "toggle", "failed-listener", "no-portal"],
     )
     def test_the_ready_line_says_how_to_dictate(
         self, caplog, shortcuts, listener, shown
@@ -2604,13 +2624,10 @@ class TestPortalRecordingBridges:
         app._notice = MagicMock()
         return app
 
-    def test_flatpak_does_not_start_native_listener(self):
+    def test_a_portal_hotkey_starts_no_native_listener(self):
         app = self._app()
         app._listener = None
-        with (
-            patch("quoth.app.evdev_available", return_value=True),
-            patch("quoth.app.KeyListener") as listener,
-        ):
+        with patch("quoth.app.KeyListener") as listener:
             app._start_listener()
         listener.assert_not_called()
 
@@ -2758,7 +2775,6 @@ class TestPortalIntent:
         # Natively no shortcut session owns the hotkey, so only shutdown keeps it off.
         app._portal_shortcuts = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener") as listener,
         ):
             app._start_listener()

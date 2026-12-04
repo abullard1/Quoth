@@ -9,12 +9,13 @@ that takes a new user from "what is this" to their first dictation: Welcome -> T
 model step: the schema's default model starts downloading as onboarding opens, and the
 picker lives in Settings, so the flow never asks a question a new user cannot answer.
 
-The spine is an Adw.NavigationView. The shortcut and ready steps are channel-specific:
-a desktop portal owns the key in supported sandboxes, native channels use evdev, and the
-manual fallback guides binding `quoth --toggle`; an external binding is confirmed live
-when it fires (`notify_toggle_detected`, called by app.py). The one-time uinput
-setup is not a step: once onboarding ends, `typing_setup.TypingSetupDialog` offers it
-where the Flatpak lacks host /dev/uinput access.
+The spine is an Adw.NavigationView. The shortcut and ready steps follow the hotkey's
+source: Quoth's own key listener where it can read the keyboard, else the desktop
+portal's shortcut, whose page guides binding `quoth --toggle` where the desktop has no
+portal; an external binding is confirmed live when it fires (`notify_toggle_detected`,
+called by app.py). The one-time uinput setup is not a step: once onboarding ends,
+`typing_setup.TypingSetupDialog` offers it where the Flatpak lacks host /dev/uinput
+access.
 """
 
 from __future__ import annotations
@@ -55,7 +56,6 @@ from quoth.calibration import DoneFn, ProgressFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
 from quoth.downloads import DownloadCoordinator, Subscription
-from quoth.listener import keyboard_available
 from quoth.models import MODELS_BY_NAME, ModelManager
 from quoth.optimize import OptimizePage
 from quoth.recording import RecordingController
@@ -794,9 +794,7 @@ class OnboardingAssistant:
     def _build_shortcut(self) -> Adw.NavigationPage:
         if self._portal_shortcuts is not None:
             return self._build_shortcut_portal()
-        if keyboard_available(self._config.hotkey):
-            return self._build_shortcut_native()
-        return self._build_shortcut_sandbox()
+        return self._build_shortcut_native()
 
     def _build_shortcut_native(self) -> Adw.NavigationPage:
         """Build the native shortcut page: the real key presses the cap on screen.
@@ -969,23 +967,6 @@ class OnboardingAssistant:
         self._config.hotkey = name
         self._shortcut_keys.set_label(hotkey_capture.hotkey_label(name))
         self._reset_shortcut_demo()
-
-    def _build_shortcut_sandbox(self) -> Adw.NavigationPage:
-        status = Adw.StatusPage(
-            title="Bind a key to dictate",
-            description=shortcut_setup.setup_steps(),
-        )
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self._append_command(box)
-        self._append_open_settings(box)
-
-        self._shortcut_status = Gtk.Label(
-            label="Waiting: press your new key to test it…", wrap=True
-        )
-        self._shortcut_status.add_css_class("dim-label")
-        box.append(self._shortcut_status)
-        status.set_child(box)
-        return self._chrome("Shortcut", status, self._skip_and_continue())
 
     def _build_shortcut_portal(self) -> Adw.NavigationPage:
         status = Adw.StatusPage()
@@ -1307,16 +1288,9 @@ class OnboardingAssistant:
                     "Quoth is ready. Set up your dictation shortcut in Settings before "
                     "you start."
                 )
-        elif keyboard_available(self._config.hotkey):
+        else:
             key = hotkey_capture.hotkey_label(self._config.hotkey)
             desc = f"Quoth is ready. Press {key} any time to dictate."
-        elif self._shortcut_confirmed:
-            desc = "Quoth is ready. Press the shortcut you bound to start dictating."
-        else:
-            desc = (
-                "Quoth is ready. Set up your dictation shortcut in Settings before you "
-                "start."
-            )
         self._ready_description.set_label(desc)
 
     def _native_overlay_hint(self) -> Gtk.Widget:

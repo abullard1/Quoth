@@ -113,15 +113,17 @@ finishes first. Once the model is downloaded, transcription works offline.
 
 ## Shortcuts and commands
 
-Use the guided shortcut setup first. **Hold while you talk** works with native
-keyboard capture and with portals that report key releases. A key that cannot
-report its release, such as Pause on most built-in laptop keyboards, toggles
-instead of holding with native keyboard capture. Through the shortcuts portal,
-as in the Flatpak, such a key's release arrives with its press, so holding it
-records nothing: choose **Tap to start and stop** for it. If a portal is
-unavailable, bind the toggle command in your desktop's keyboard settings; that
-shortcut toggles and cannot hold. Native keyboard capture accepts a single key or
-a modifier chord (such as `Ctrl+F13`).
+Use the guided shortcut setup first. Where Quoth can read the keyboard, it
+captures your key itself. Elsewhere, as always in the Flatpak, it asks the
+desktop's shortcuts portal, and the desktop keeps the binding. **Hold while you
+talk** works with native keyboard capture and with portals that report key
+releases. A key that cannot report its release, such as Pause on most built-in
+laptop keyboards, toggles instead of holding with native keyboard capture.
+Through the shortcuts portal, such a key's release arrives with its press, so
+holding it records nothing: choose **Tap to start and stop** for it. If a portal
+is unavailable, bind the toggle command in your desktop's keyboard settings;
+that shortcut toggles and cannot hold. Native keyboard capture accepts a single
+key or a modifier chord (such as `Ctrl+F13`).
 
 | Action | Command |
 |---|---|
@@ -310,7 +312,8 @@ Automated desktop tests have covered:
 Native shortcut capture needs read access to `/dev/input`, a separate permission
 from paste through `/dev/uinput`. That access can expose every input device, so
 Quoth does not assume you are in the `input` group. If no keyboard can be
-opened, bind `quoth --toggle` in your desktop's keyboard settings instead.
+opened, Quoth asks the desktop's shortcuts portal instead, and where the desktop
+has none, shows how to bind `quoth --toggle` in its keyboard settings.
 
 > [!CAUTION]
 > The `/dev/uinput` access from the `.deb` or Arch package, or from the
@@ -324,11 +327,10 @@ opened, bind `quoth --toggle` in your desktop's keyboard settings instead.
 
 The Flatpak's sandbox limits are under [Flatpak](#flatpak).
 
-In the Flatpak on KDE Plasma 6.0 to 6.3, as on Debian 13, System Settings
-opens its Shortcuts page each time Quoth starts; Plasma 6.4 fixed this. Close
-it, or use the `.deb`, whose native shortcut needs no portal. Plasma 5 can't
-register the Flatpak's shortcut, so Quoth shows steps to bind
-`flatpak run dev.quoth.Quoth --toggle` instead.
+When Quoth's shortcut comes through the portal on KDE Plasma 6.0 to 6.3, as on
+Debian 13, System Settings opens its Shortcuts page each time Quoth starts;
+Plasma 6.4 fixed this. Close it. Plasma 5 can't register Quoth's portal
+shortcut, so Quoth shows steps to bind the toggle command instead.
 
 `wtype` can report success without pasting: under Sway with wtype 0.4, a GTK
 keymap bug stops <kbd>Shift</kbd>+<kbd>Insert</kbd> reaching GTK 3 applications

@@ -361,11 +361,9 @@ def test_continue_after_going_back_opens_the_next_page(assistant):
     ids=["cpu-only", "with-npu"],
 )
 def test_each_page_forward_button_opens_the_next_step(
-    assistant_factory, monkeypatch, devices, clicks, titles
+    assistant_factory, devices, clicks, titles
 ):
-    from quoth import onboarding
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     for label in clicks:
         button(assistant._nav.get_visible_page(), label).emit("clicked")
@@ -374,11 +372,9 @@ def test_each_page_forward_button_opens_the_next_step(
 
 @pytest.mark.parametrize("devices", [["CPU"], ["CPU", "NPU"]])
 def test_every_page_is_built_once_across_repeated_back_and_forward(
-    assistant_factory, monkeypatch, devices
+    assistant_factory, devices
 ):
-    from quoth import onboarding
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     built = [0] * len(assistant._builders)
     original = assistant._builders
@@ -407,14 +403,11 @@ def test_every_page_is_built_once_across_repeated_back_and_forward(
     assert [assistant._nav.find_page(f"step-{i}") for i in range(len(built))] == pages
 
 
-def test_reused_pages_keep_choices_and_refresh_ready_copy(
-    assistant, find_widget, monkeypatch
-):
+def test_reused_pages_keep_choices_and_refresh_ready_copy(assistant, find_widget):
     from gi.repository import Adw
 
-    from quoth import crash_reports, onboarding
+    from quoth import crash_reports
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant._advance()  # Try it
     assistant._advance()  # Shortcut
     shortcut = assistant._nav.get_visible_page()
@@ -443,10 +436,11 @@ def test_reused_pages_keep_choices_and_refresh_ready_copy(
     assert _label(ready, "Quoth is ready. Press Pause any time to dictate.")
 
 
-def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monkeypatch):
-    from quoth import onboarding
+def test_manual_shortcut_confirmation_survives_back_navigation(assistant_factory):
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     shortcut = assistant._nav.get_visible_page()
@@ -460,12 +454,12 @@ def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monke
     assert assistant._shortcut_status.get_label().startswith("Shortcut detected.")
 
 
-def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
+def test_a_detected_shortcut_is_read_out(assistant_factory):
     from gi.repository import Gtk
 
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     assistant._shortcut_status.announce = Mock()
@@ -477,12 +471,16 @@ def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
     )
 
 
-def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch):
+def test_copy_and_keyboard_settings_feedback_is_read_out(
+    assistant_factory, monkeypatch
+):
     from gi.repository import Gtk
 
-    from quoth import onboarding, shortcut_setup
+    from quoth import shortcut_setup
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", lambda: False)
     assistant._advance()
     assistant._advance()
@@ -503,11 +501,9 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch)
 
 
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
-    assistant_factory, monkeypatch
+    assistant_factory,
 ):
-    from quoth import onboarding
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     portal = FakePortalShortcuts()
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
@@ -924,12 +920,8 @@ class TestShortcutDemo:
         assert "pressed" not in assistant._keycap.get_css_classes()
 
 
-def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
+def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_factory):
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     benchmark = FakeBenchmark()
     activated = []
     assistant = assistant_factory(
@@ -957,12 +949,8 @@ def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
     assert optimize_page.get_can_pop()
 
 
-def test_a_run_that_lands_after_close_touches_no_widgets(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
+def test_a_run_that_lands_after_close_touches_no_widgets(assistant_factory):
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     benchmark = FakeBenchmark()
     engine = fake_engine()
     assistant = assistant_factory(

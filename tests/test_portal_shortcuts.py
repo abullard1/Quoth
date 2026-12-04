@@ -6,13 +6,24 @@
 import pytest
 from gi.repository import GLib
 
+from quoth import environment
 from quoth.portal_shortcuts import SHORTCUT_ID, PortalShortcuts
 from tests.support import wait_until
+
+_owners = []
 
 
 @pytest.fixture(autouse=True)
 def _outside_plasma_5(monkeypatch):
     monkeypatch.delenv("KDE_SESSION_VERSION", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _close_sessions(fake_portal):
+    # Before the portal leaves the bus, which a live session would take for a restart.
+    yield
+    while _owners:
+        _owners.pop().close()
 
 
 def assignment(shortcut_id=SHORTCUT_ID, trigger="F13"):
@@ -42,12 +53,16 @@ class Harness:
             lambda: self.events.append("pressed"),
             lambda: self.events.append("released"),
             lambda: self.events.append(f"lost:{self.owner.status}"),
-            bus_get=lambda _type, _cancellable, callback: callback(None, None),
-            bus_get_finish=lambda _result: self.bus,
+            connect=lambda _cancellable, callback: callback(None, None),
+            connect_finish=lambda _result: self.bus,
         )
+        _owners.append(self.owner)
 
     def calls_to(self, method):
         return [c for c in self.desktop.calls_to(method) if c.sender == self.name]
+
+    def calls_to_any(self):
+        return [c for c in self.desktop.calls if c.sender == self.name]
 
     def last(self, method, count=1):
         wait_until(lambda: len(self.calls_to(method)) >= count)
@@ -423,6 +438,94 @@ def test_explicit_configure_restarts_after_a_session_failure(fake_portal):
 
     assert harness.owner.status == "requesting"
     assert harness.last("BindShortcuts").params[0] == harness.session
+
+
+def test_a_restarted_portal_gets_the_shortcut_bound_again(fake_portal):
+    harness = Harness(fake_portal)
+    harness.ready([assignment()])
+    harness.emit("Activated", SHORTCUT_ID)
+
+    fake_portal.restart()
+    harness.create(count=2)
+    harness.bind([assignment()], count=2)
+
+    assert harness.owner.status == "ready"
+    # The new portal hears Quoth's name before the session it makes.
+    assert len(harness.calls_to("Register")) == 2
+    # The held press can't be released by a portal that went away.
+    assert harness.events == ["pressed", "lost:checking"]
+    assert harness.last("BindShortcuts", 2).params[0] == harness.session
+
+
+def test_a_portal_that_appears_later_gets_a_session(fake_portal):
+    # At login Quoth can start before the portal, which then answers nothing.
+    fake_portal.version_error = (
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "The name is not activatable",
+    )
+    harness = Harness(fake_portal)
+    harness.start(restore=True)
+    harness.settled()
+    assert harness.owner.status == "unavailable"
+
+    fake_portal.version_error = None
+    fake_portal.restart()
+    harness.create()
+    harness.bind([assignment()])
+
+    assert harness.owner.status == "ready"
+
+
+def test_a_portal_restart_leaves_a_declined_shortcut_unbound(fake_portal):
+    harness = Harness(fake_portal)
+    harness.start(restore=True)
+    harness.create()
+    harness.bind(1)
+    assert harness.owner.status == "denied"
+
+    fake_portal.restart()
+    harness.create(count=2)
+
+    assert harness.owner.status == "unbound"
+    assert len(harness.bind_calls) == 1
+
+
+def test_a_native_quoth_names_itself_before_it_probes(fake_portal):
+    harness = Harness(fake_portal)
+    harness.ready()
+
+    (register,) = harness.calls_to("Register")
+    assert register.params == ("dev.quoth.Quoth", {})
+    # The portal names a connection at its first call, so nothing may come before.
+    assert harness.calls_to_any()[0] is register
+
+
+@pytest.mark.parametrize(
+    ("message", "status"),
+    [
+        ("Connection already associated with an application ID", "unbound"),
+        ("App info not found for 'dev.quoth.Quoth'", "unavailable"),
+    ],
+    ids=["named-already", "no-desktop-file"],
+)
+def test_a_name_the_portal_refuses_leaves_no_shortcut(fake_portal, message, status):
+    fake_portal.failures["Register"] = ("org.freedesktop.portal.Error.Failed", message)
+    harness = Harness(fake_portal)
+    harness.start()
+    if status == "unbound":
+        harness.create()
+    harness.settled()
+
+    assert harness.owner.status == status
+
+
+def test_the_flatpak_is_named_by_its_sandbox(fake_portal, monkeypatch):
+    monkeypatch.setattr(environment, "in_flatpak", lambda: True)
+    harness = Harness(fake_portal)
+    harness.ready()
+
+    assert harness.calls_to("Register") == []
+    assert harness.owner.status == "unbound"
 
 
 def test_close_discards_a_late_session_and_closes_its_request(fake_portal):

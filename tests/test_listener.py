@@ -216,32 +216,35 @@ class TestFindKeyboards:
         mock_evdev.list_devices.return_value = []
         assert find_keyboards(ecodes.KEY_F13) == []
 
-    def test_availability_probe_closes_every_selected_handle(self):
-        first, second = MagicMock(), MagicMock()
-        with patch(
-            "quoth.listener.find_keyboards", return_value=[first, second]
-        ) as find:
-            assert keyboard_available("KEY_PAUSE") is True
-        find.assert_called_once_with(ecodes.KEY_PAUSE)
-        first.close.assert_called_once()
-        second.close.assert_called_once()
+    @pytest.mark.parametrize(
+        ("keys", "available"),
+        [
+            ([ecodes.KEY_POWER], True),
+            ([ecodes.KEY_A, ecodes.KEY_PAUSE], True),
+            ([ecodes.BTN_SOUTH, ecodes.BTN_START], False),
+        ],
+        ids=["power-button", "keyboard", "gamepad"],
+    )
+    @patch("quoth.listener.evdev")
+    def test_availability_needs_a_readable_device_with_keys(
+        self, mock_evdev, keys, available
+    ):
+        # A gamepad is readable without the input group, so it shows no key access.
+        device = MagicMock(capabilities=MagicMock(return_value={ecodes.EV_KEY: keys}))
+        mock_evdev.list_devices.return_value = ["/dev/input/event0"]
+        mock_evdev.InputDevice.return_value = device
+        assert keyboard_available() is available
+        device.close.assert_called_once()
 
-    def test_availability_probe_handles_global_discovery_error(self):
-        with patch("quoth.listener.find_keyboards", side_effect=OSError("missing")):
-            assert keyboard_available("KEY_PAUSE") is False
+    @patch("quoth.listener.evdev")
+    def test_availability_skips_devices_it_cannot_open(self, mock_evdev):
+        mock_evdev.list_devices.return_value = ["/dev/input/event0"]
+        mock_evdev.InputDevice.side_effect = PermissionError("denied")
+        assert keyboard_available() is False
 
-    def test_availability_probe_rejects_an_unknown_key(self):
-        with patch("quoth.listener.find_keyboards") as find:
-            assert keyboard_available("KEY_NOPE") is False
-        find.assert_not_called()
-
-    def test_availability_probe_handles_missing_optional_evdev(self):
-        with (
-            patch("quoth.listener.evdev", None),
-            patch("quoth.listener.find_keyboards") as find,
-        ):
-            assert keyboard_available("KEY_PAUSE") is False
-        find.assert_not_called()
+    def test_availability_needs_evdev(self):
+        with patch("quoth.listener.evdev", None):
+            assert keyboard_available() is False
 
 
 class TestMappingsAndGuards:
@@ -425,13 +428,6 @@ class TestDispatch:
 
         assert released == [1]
         assert listener._accepting is False
-
-    def test_availability_probe_accepts_modifier_chords(self):
-        device = MagicMock()
-        with patch("quoth.listener.find_keyboards", return_value=[device]) as find:
-            assert keyboard_available("CTRL+KEY_F13") is True
-        find.assert_called_once_with(ecodes.KEY_F13)
-        device.close.assert_called_once()
 
     def test_modifier_chord_fires_only_with_exact_modifiers_and_releases_on_mod_up(
         self,

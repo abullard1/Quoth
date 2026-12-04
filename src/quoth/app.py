@@ -69,7 +69,7 @@ from quoth.engine_section import CalibrationBridge, fallback_note
 from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
 from quoth.languages import LANGUAGES, default_from_locale
-from quoth.listener import KeyListener, ListenerState, evdev_available
+from quoth.listener import KeyListener, ListenerState, keyboard_available
 from quoth.models import AVAILABLE_MODELS, ModelManager, model_label
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
@@ -96,6 +96,7 @@ from quoth.resolution import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow, UpdateBridge, UsageInfo
+from quoth.shortcut_setup import toggle_command_str
 from quoth.skin_runtime import SkinRuntime
 from quoth.skin_section import SkinBridge
 from quoth.sound import SoundPlayer
@@ -488,8 +489,14 @@ class QuothApp(Adw.Application):
             notify=self._notify_preparing,
             withdraw=lambda: self.withdraw_notification("quoth-preparing"),
         )
-        # The Flatpak's hotkey source, once the engine its presses drive exists.
-        if environment.in_flatpak():
+        # The hotkey, once the engine its presses drive exists: Quoth reads the keyboard
+        # itself where it can, and elsewhere asks the desktop's shortcut portal. Where
+        # the desktop has none, the setup views offer the toggle command.
+        if environment.in_flatpak() or not keyboard_available():
+            if not environment.in_flatpak():
+                logger.info(
+                    "No readable input device; the hotkey is a desktop shortcut"
+                )
             self._portal_shortcuts = PortalShortcuts(
                 lambda: self._on_hotkey(True),
                 lambda: self._on_hotkey(False),
@@ -670,7 +677,10 @@ class QuothApp(Adw.Application):
                 device,
                 outcome.name,
             )
-        elif self._portal_shortcuts is not None:
+        elif (
+            self._portal_shortcuts is not None
+            and self._portal_shortcuts.status != "unavailable"
+        ):
             logger.success(
                 "Quoth ready ({}): desktop shortcut {} ({})",
                 self._device,
@@ -689,22 +699,18 @@ class QuothApp(Adw.Application):
             )
         else:
             logger.success(
-                "Quoth ready ({}): dictate with `quoth --toggle` (bind it to a key)",
+                "Quoth ready ({}): dictate with `{}` (bind it to a key)",
                 self._device,
+                toggle_command_str(),
             )
 
     def _start_listener(self):
-        """Start native key capture; Flatpak's shortcut session has its own owner."""
+        """Start native key capture, unless the portal's shortcut is the hotkey."""
         if (
             self._shutting_down
             or self._portal_shortcuts is not None
             or self._listener is not None
         ):
-            return
-        if not evdev_available():
-            logger.warning(
-                "evdev hotkey listener unavailable; dictate with `quoth --toggle`"
-            )
             return
         try:
             candidate = KeyListener(

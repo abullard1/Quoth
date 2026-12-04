@@ -109,3 +109,45 @@ def test_an_already_cancelled_request_is_never_sent(fake_portal):
     wait_until(lambda: outcomes)
     assert outcomes[0].matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED)
     assert fake_portal.calls == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "registered"),
+    [
+        (None, True),
+        (("org.freedesktop.portal.Error.Failed", "already associated"), True),
+        (("org.freedesktop.DBus.Error.UnknownMethod", "No such method"), True),
+        (("org.freedesktop.portal.Error.Failed", "App info not found"), False),
+    ],
+    ids=["named", "named-already", "no-registry", "no-desktop-file"],
+)
+def test_registering_says_whether_the_portal_knows_quoth(
+    fake_portal, failure, registered
+):
+    if failure:
+        fake_portal.failures["Register"] = failure
+    outcomes = []
+    portal.register(fake_portal.client(), "dev.quoth.Quoth", None, outcomes.append)
+
+    wait_until(lambda: outcomes)
+    assert (outcomes[0] is None) is registered
+    assert fake_portal.calls_to("Register")[0].params == ("dev.quoth.Quoth", {})
+
+
+def test_connect_opens_a_connection_nothing_else_shares(private_bus, monkeypatch):
+    # GTK calls the portal on the shared connection, which would name it first.
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", private_bus)
+    opened = []
+    for _ in range(2):
+        portal.connect(
+            None,
+            lambda _source, result, *_: opened.append(
+                Gio.DBusConnection.new_for_address_finish(result)
+            ),
+        )
+    wait_until(lambda: len(opened) == 2)
+
+    first, second = opened
+    assert first.get_unique_name() != second.get_unique_name()
+    for connection in opened:
+        connection.close_sync(None)

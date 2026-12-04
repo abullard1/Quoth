@@ -21,6 +21,10 @@ NAME = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
 _REQUEST_IFACE = "org.freedesktop.portal.Request"
 _SESSION_IFACE = "org.freedesktop.portal.Session"
+_REGISTRY_IFACE = "org.freedesktop.host.portal.Registry"
+_UNKNOWN_METHOD = "org.freedesktop.DBus.Error.UnknownMethod"
+_UNKNOWN_INTERFACE = "org.freedesktop.DBus.Error.UnknownInterface"
+_INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 # Response codes: 0 answered, 1 cancelled by the user, anything else failed.
 _RESPONSE_CANCELLED = 1
 
@@ -35,6 +39,76 @@ def token() -> str:
 def failure(message: str, code: Gio.IOErrorEnum = Gio.IOErrorEnum.FAILED) -> GLib.Error:
     """Return the IO error that reports a portal exchange gone wrong."""
     return GLib.Error.new_literal(Gio.io_error_quark(), message, code)
+
+
+def lacks(error: GLib.Error, interface: str) -> bool:
+    """Whether `error` says the portal has no `interface`, or no method on it."""
+    remote = Gio.DBusError.get_remote_error(error)
+    return remote in {_UNKNOWN_INTERFACE, _UNKNOWN_METHOD} or (
+        remote == _INVALID_ARGS
+        and "No such interface" in error.message
+        and interface in error.message
+    )
+
+
+def connect(cancellable: Gio.Cancellable, callback: Callable[..., None]) -> None:
+    """Open a session bus connection that nothing else shares, for `callback`.
+
+    The portal decides which app a connection belongs to at its first call, and GTK
+    calls the portal on the shared connection as it starts, so a caller that names
+    itself to the portal needs its own. `Gio.DBusConnection.new_for_address_finish`
+    finishes it.
+    """
+    address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, cancellable)
+    Gio.DBusConnection.new_for_address(
+        address,
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+        None,
+        cancellable,
+        callback,
+    )
+
+
+def register(
+    bus: Gio.DBusConnection,
+    app_id: str,
+    cancellable: Gio.Cancellable,
+    done: Callable[[GLib.Error | None], None],
+) -> None:
+    """Name this unsandboxed process to the portal as `app_id`, then call `done`.
+
+    Call it first on a connection of the caller's own (see `connect`), since the portal
+    names a connection at its first call. `done` gets None when the portal knows the
+    process as `app_id`: also when the caller named this connection before, and when an
+    older portal has no registry and asks for no name. Otherwise it gets the error, as
+    when the app's desktop file is not installed.
+    """
+
+    def returned(_bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+        try:
+            bus.call_finish(result)
+        except GLib.Error as error:
+            done(None if _registered(error) else error)
+        else:
+            done(None)
+
+    bus.call(
+        NAME,
+        PATH,
+        _REGISTRY_IFACE,
+        "Register",
+        GLib.Variant("(sa{sv})", (app_id, {})),
+        None,
+        Gio.DBusCallFlags.NONE,
+        -1,
+        cancellable,
+        returned,
+    )
+
+
+def _registered(error: GLib.Error) -> bool:
+    return "already associated" in error.message or lacks(error, _REGISTRY_IFACE)
 
 
 def subscribe(
@@ -161,6 +235,7 @@ def close_session(bus: Gio.DBusConnection, session: str) -> None:
 
 
 def _call(bus: Gio.DBusConnection, path: str, interface: str, method: str) -> None:
+    # Closing never starts a portal: one that is not running holds nothing to close.
     bus.call(
-        NAME, path, interface, method, None, None, Gio.DBusCallFlags.NONE, -1, None
+        NAME, path, interface, method, None, None, Gio.DBusCallFlags.NO_AUTO_START, -1
     )

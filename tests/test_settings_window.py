@@ -275,11 +275,11 @@ def test_shortcut_text_is_shown_verbatim(settings_window, monkeypatch):
     )
     native = settings_window(listener_state=ListenerState.AVAILABLE)
     portal = FakePortalShortcuts()
-    sandboxed = settings_window(portal_shortcuts=portal)
+    desktop = settings_window(portal_shortcuts=portal)
 
     assert "&" in shown_texts(native._hotkey_row)
     portal.change("ready", "Press <Super>d")
-    assert "Press <Super>d" in shown_texts(sandboxed._portal_shortcut_row)
+    assert "Press <Super>d" in shown_texts(desktop._portal_shortcut_row)
 
 
 def test_native_shortcut_remains_without_portal(settings_window):
@@ -489,7 +489,7 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
             ["Dictation shortcut"],
         ),
     ],
-    ids=["native", "flatpak"],
+    ids=["native", "portal"],
 )
 def test_tooltips_cover_whole_groups_in_one_short_form(
     every_group, kwargs, shortcut_groups
