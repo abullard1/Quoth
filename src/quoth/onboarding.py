@@ -1181,29 +1181,17 @@ class OnboardingAssistant:
         description = column.get_last_child()
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
-        download_note = Gtk.Label(
-            label=(
-                "Your speech model is still downloading in the background. "
-                "Dictation will be ready when it finishes."
-            ),
-            wrap=True,
-            justify=Gtk.Justification.CENTER,
-            visible=False,
-        )
-        download_note.add_css_class("dim-label")
-        column.insert_child_after(download_note, description.get_prev_sibling())
         download_subscription = None
 
-        def clear_download_note(*_args) -> bool:
+        def stop_watching(*_args) -> bool:
             nonlocal download_subscription
             if download_subscription is not None:
                 download_subscription.cancel()
                 download_subscription = None
-            download_note.set_visible(False)
             return False
 
-        def download_failed(_message: str) -> None:
-            clear_download_note()
+        def download_ended(*_args) -> None:
+            stop_watching()
             self._refresh_ready()
 
         # The optional native-overlay hint and the support note share one box so
@@ -1255,16 +1243,15 @@ class OnboardingAssistant:
             if self._closed:
                 return
             self._refresh_ready()
-            clear_download_note()
+            stop_watching()
             # Observing Ready must not start a download or retry a failed one.
             if self._downloads.is_downloading(self._config.model):
-                download_note.set_visible(True)
                 model = self._config.model
                 download_subscription = self._downloads.start_or_join(
                     model,
                     provision_for(model, self._config.device, self._model_mgr),
-                    on_done=clear_download_note,
-                    on_error=download_failed,
+                    on_done=download_ended,
+                    on_error=download_ended,
                 )
             # Once: coming back to this page shows the finished mark, not a replay.
             if self._ready_shown:
@@ -1273,9 +1260,11 @@ class OnboardingAssistant:
             self._ready_shown = True
             mark.play(lambda: None if self._closed else ripple.play())
 
+        # A reused page slides in with what it showed when it was left.
+        page.connect("showing", lambda _page: self._refresh_ready())
         page.connect("shown", on_shown)
-        page.connect("hidden", clear_download_note)
-        self._win.connect("close-request", clear_download_note)
+        page.connect("hidden", stop_watching)
+        self._win.connect("close-request", stop_watching)
         self._refresh_ready()
         return page
 
@@ -1283,10 +1272,16 @@ class OnboardingAssistant:
         if self._ready_description is None:
             return
         model = self._config.model
-        if not (
-            self._model_mgr.is_downloaded(model)
-            or self._downloads.is_downloading(model)
-        ):
+        # An NPU download can still be fetching the encoder after the model file lands.
+        if self._downloads.is_downloading(model):
+            # The shortcut waits for the finished page: pressing it now is refused.
+            self._ready_title.set_label("Almost ready")
+            self._ready_description.set_label(
+                "Your speech model is still downloading in the background. "
+                "Dictation will be ready when it finishes."
+            )
+            return
+        if not self._model_mgr.is_downloaded(model):
             self._ready_title.set_label("Almost ready")
             self._ready_description.set_label(
                 "The speech model didn't download. Open Settings to download it, "

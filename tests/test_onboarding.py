@@ -104,11 +104,15 @@ def _label(widget, text: str):
 
 
 @pytest.fixture
-def ready_download(assistant):
+def ready_download(assistant, monkeypatch):
     from unittest.mock import Mock
 
+    from quoth import onboarding
     from quoth.downloads import DownloadCoordinator
     from tests.support import FakeScheduler
+
+    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
+    assistant._config.hotkey = "KEY_F13"
 
     download = Mock(return_value=None)
     assistant._downloads = DownloadCoordinator(
@@ -116,12 +120,22 @@ def ready_download(assistant):
     )
     background = assistant._downloads.start_or_join(assistant._config.model, "CPU")
     page = assistant._build_ready()
-    note = _label(
-        page,
-        "Your speech model is still downloading in the background. "
-        "Dictation will be ready when it finishes.",
+    return assistant, page, download, background
+
+
+_DOWNLOADING = (
+    "Almost ready",
+    "Your speech model is still downloading in the background. "
+    "Dictation will be ready when it finishes.",
+)
+_READY = ("You're all set!", "Quoth is ready. Press F13 any time to dictate.")
+
+
+def _ready_copy(assistant) -> tuple[str, str]:
+    return (
+        assistant._ready_title.get_label(),
+        assistant._ready_description.get_label(),
     )
-    return assistant, page, note, download, background
 
 
 def _coordinator():
@@ -265,7 +279,6 @@ def test_ready_says_so_when_the_model_did_not_download(assistant_factory):
     assistant = assistant_factory(downloads=downloads, downloaded=False)
     page = assistant._build_ready()
     page.emit("shown")
-    assert assistant._ready_title.get_label() == "You're all set!"
 
     download.call_args.kwargs["on_error"]("connection reset")
 
@@ -277,36 +290,34 @@ def test_ready_says_so_when_the_model_did_not_download(assistant_factory):
 
 
 @pytest.mark.parametrize("outcome", ["on_done", "on_error"])
-def test_ready_download_note_tracks_existing_transfer(ready_download, outcome):
-    assistant, page, note, download, _background = ready_download
+def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
+    assistant, page, download, _background = ready_download
     page.emit("shown")
 
-    assert note.get_visible()
-    assert note.has_css_class("dim-label")
-    assert note.get_prev_sibling().get_label() == "You're all set!"
+    assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 1
 
     download.call_args.kwargs[outcome](*([] if outcome == "on_done" else ["failed"]))
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     page.emit("hidden")
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     assert download.call_count == 1
 
     assistant._downloads.start_or_join(assistant._config.model, "CPU")
     page.emit("shown")
-    assert note.get_visible()
+    assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 2
 
 
 def test_ready_does_not_restart_cancelled_download(ready_download):
-    _assistant, page, note, download, background = ready_download
+    assistant, page, download, background = ready_download
     background.cancel()
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     download.call_args.kwargs["on_cancelled"]()
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     assert download.call_count == 1
 
 
@@ -314,17 +325,16 @@ def test_ready_does_not_restart_cancelled_download(ready_download):
 def test_ready_retires_observer_without_stopping_prefetch(ready_download, leave):
     from unittest.mock import patch
 
-    assistant, page, note, download, _background = ready_download
+    assistant, page, download, _background = ready_download
     page.emit("shown")
     page.emit("shown")  # A cancelled back gesture shows the same page again.
     if leave == "close":
         assistant._win.emit("close-request")
     else:
         page.emit("hidden")
-    assert not note.get_visible()
     assert not download.call_args.kwargs["cancel"].is_set()
 
-    with patch.object(note, "set_visible") as update:
+    with patch.object(assistant, "_refresh_ready") as update:
         download.call_args.kwargs["on_done"]()
         update.assert_not_called()
 
