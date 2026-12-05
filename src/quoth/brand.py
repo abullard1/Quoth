@@ -115,8 +115,9 @@ _BRAND_RULES = (
     ".compact .quoth-keycap { padding: 12px 20px; }"
     ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
     "  font-size: 15pt; }"
-    ".roomy .quoth-keycap { padding: 26px 60px; }"
-    ".roomy .quoth-keycap > label { font-size: 34pt; }"
+    # Four keys or more take a size smaller, so they still fit one line.
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap { padding: 26px 60px; }"
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap > label { font-size: 34pt; }"
     "box.roomy > label.title-1 { font-size: 26pt; }"
     # The capture dialog's held keys: smaller caps that pop in as each goes down.
     ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"

@@ -81,6 +81,7 @@ _INTRO_ASPECT = 492 / 1072
 # The Shortcut page's bigger cap once there is room both ways. Its size names are CSS
 # classes on the column, which brand.py sizes the cap from.
 _SHORTCUT_ROOMY = "min-width: 760sp and min-height: 680sp"
+_SHORTCUT_WIDTH = 840
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
@@ -834,7 +835,12 @@ class OnboardingAssistant:
             lambda *_: hotkey_capture.capture_hotkey(self._win, self._on_hotkey_chosen),
         )
         column.append(change)
-        status = Adw.Clamp(maximum_size=brand.STATUS_WIDTH, child=column)
+        # Wider than the text column, so a shortcut of three or four keys fits one line.
+        status = Adw.Clamp(
+            maximum_size=_SHORTCUT_WIDTH,
+            tightening_threshold=_SHORTCUT_WIDTH,
+            child=column,
+        )
 
         nxt = Gtk.Button(label="Continue")
         nxt.add_css_class("suggested-action")

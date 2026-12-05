@@ -390,6 +390,7 @@ class Keycaps(Gtk.FlowBox):
 
     def __init__(self, hotkey: str):
         super().__init__(**_ROW)
+        self.add_css_class("quoth-keycaps")
         self._caps: list[Gtk.Widget] = []
         self.set_hotkey(hotkey)
 
@@ -401,6 +402,10 @@ class Keycaps(Gtk.FlowBox):
             self.append(_joined(cap))
         self.append(self._caps[-1])
         _fit_row(self, len(labels), 2)
+        if len(labels) > 3:
+            self.add_css_class("long")
+        else:
+            self.remove_css_class("long")
 
     def set_pressed(self, pressed: bool) -> None:
         for cap in self._caps:
