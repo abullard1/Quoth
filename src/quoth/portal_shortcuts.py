@@ -286,7 +286,7 @@ class PortalShortcuts:
         # Plasma 5 registers a shortcut only from a session option that Quoth does not
         # send, so its bind opens System Settings with nothing in it to set.
         if not version or os.environ.get("KDE_SESSION_VERSION") == "5":
-            logger.debug(
+            logger.warning(
                 "GlobalShortcuts portal version {} cannot register a shortcut", version
             )
             self._unavailable()
@@ -506,7 +506,7 @@ class PortalShortcuts:
         self._requesting = False
         self._bind_after_create = False
         if error is not None and self._portal_missing(error):
-            logger.debug("No GlobalShortcuts portal: could not {}", action)
+            logger.warning("No GlobalShortcuts portal: could not {}", action)
         elif error is not None:
             logger.warning("Failed to {}: {}", action, error.message)
         self._set_state(status="unavailable")
