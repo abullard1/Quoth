@@ -56,26 +56,18 @@ def standard_text_dpi(display):
         settle()
 
 
-def _assert_action_reachable(dialog, action_row):
-    adjustment = dialog._scroller.get_vadjustment()
-    assert adjustment.get_page_size() > 0
-    assert adjustment.get_upper() >= adjustment.get_page_size()
-
-    def at_bottom():
-        target = adjustment.get_upper() - adjustment.get_page_size()
-        adjustment.set_value(target)
+def _assert_vertically_in_view(widget, dialog):
+    def in_view():
+        success, bounds = widget.compute_bounds(dialog)
         return (
-            adjustment.get_value() == pytest.approx(target)
-            and action_row.compute_bounds(dialog._scroller)[1].get_y()
-            < dialog._scroller.get_height()
+            success
+            and bounds.get_height() > 0
+            and bounds.get_y() >= 0
+            and bounds.get_y() + bounds.get_height() <= dialog.get_height()
         )
 
-    wait_until(at_bottom)
-    success, bounds = action_row.compute_bounds(dialog._scroller)
-    assert success
-    assert bounds.get_height() > 0
-    assert bounds.get_y() < dialog._scroller.get_height()
-    assert bounds.get_y() + bounds.get_height() > 0
+    # Waits out the slide-up of a narrow dialog, which opens as a bottom sheet.
+    wait_until(in_view)
 
 
 def _assert_horizontally_contained(widget, dialog):
@@ -99,10 +91,12 @@ def test_live_change_updates_stack_and_field(display):
 
     dialog.set_motion_enabled(False)
     assert dialog._stack.get_transition_duration() == 0
+    assert dialog._actions.get_transition_duration() == 0
     assert not dialog._field._motion
 
     dialog.set_motion_enabled(True)
     assert dialog._stack.get_transition_duration() == duration
+    assert dialog._actions.get_transition_duration() == duration
     assert dialog._field._motion
 
 
@@ -129,7 +123,7 @@ def test_stages_share_one_clamped_scroll_layout(display):
     [(900, None, False), (420, None, True), (510, "24pt", True)],
     ids=("wide", "narrow", "narrow-large-font"),
 )
-def test_every_stage_stays_contained_and_reachable(
+def test_every_stage_stays_contained_with_its_actions_in_view(
     display, standard_text_dpi, parent_width, font_size, narrow
 ):
     provider = Gtk.CssProvider()
@@ -239,8 +233,7 @@ def test_every_stage_stays_contained_and_reachable(
             for label in descendants(visible):
                 if isinstance(label, Gtk.Label) and label.get_label():
                     _assert_horizontally_contained(label, dialog)
-            _assert_action_reachable(dialog, dialog._action_rows[index])
-            dialog._scroller.get_vadjustment().set_value(0)
+            _assert_vertically_in_view(dialog._action_rows[index], dialog)
     finally:
         dialog.force_close()
         window.destroy()

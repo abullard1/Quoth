@@ -299,6 +299,25 @@ def test_ready_download_note_tracks_existing_transfer(ready_download, outcome):
     assert download.call_count == 2
 
 
+def test_ready_actions_stay_in_view_in_the_smallest_window(ready_download):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_HEIGHT, _MIN_WIDTH
+
+    assistant, page, note, _download, _background = ready_download
+    window = assistant._win
+    window.set_default_size(_MIN_WIDTH, _MIN_HEIGHT)
+    assistant._nav.replace([page])
+    window.present()
+    wait_until(note.get_mapped)  # the download note makes the page its longest
+    Gtk.test_widget_wait_for_draw(window)
+
+    for label in ("Customize in Settings", "Start dictating"):
+        visible, bounds = button(page, label).compute_bounds(window)
+        assert visible
+        assert bounds.get_y() + bounds.get_height() <= window.get_height(), label
+
+
 def test_ready_does_not_restart_cancelled_download(ready_download):
     _assistant, page, note, download, background = ready_download
     background.cancel()
@@ -577,8 +596,6 @@ def test_portal_ready_copy_tracks_binding_and_skipped_setup(assistant_factory):
 
 
 def test_microphone_failure_keeps_the_trial_skippable(assistant):
-    from gi.repository import Gtk
-
     from quoth.try_it import Step
 
     assistant._engine.unavailable = True
@@ -588,9 +605,6 @@ def test_microphone_failure_keeps_the_trial_skippable(assistant):
     skip = button(page, "Skip for now")
     assert assistant._try_it._step is Step.MIC_FAILED
     assert skip is not None and skip.get_sensitive()
-    scroller = assistant._try_it._heading.get_ancestor(Gtk.ScrolledWindow)
-    assert scroller is not None
-    assert skip.get_ancestor(Gtk.ScrolledWindow) == scroller
 
 
 def test_successful_trial_changes_skip_to_continue(assistant):
@@ -642,7 +656,6 @@ def test_privacy_always_offers_reporting_and_persists_consent(
 
     scroller = row.get_ancestor(Gtk.ScrolledWindow)
     assert scroller is not None
-    assert button(page, "Continue").get_ancestor(Gtk.ScrolledWindow) == scroller
     visible, bounds = row.compute_bounds(scroller)
     assert visible
     assert bounds.get_height() > 0
