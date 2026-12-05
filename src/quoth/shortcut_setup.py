@@ -11,6 +11,7 @@ the hotkey where Quoth can't read the keyboard.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +19,8 @@ from dataclasses import dataclass
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk
 from loguru import logger
 
 from quoth import APP_ID, environment
@@ -228,7 +230,7 @@ class PortalPresentation:
     `action` labels the button that calls `PortalShortcuts.configure`, None for no
     button, and `can_configure` says whether it is enabled. `lines` are the lines to
     show, `manual` means the user binds the toggle command by hand, and `ready` means
-    a key is bound.
+    a key is bound. `key` names that key, empty where the desktop doesn't say.
     """
 
     title: str
@@ -238,25 +240,53 @@ class PortalPresentation:
     lines: tuple[ConfigLine, ...] = ()
     manual: bool = False
     ready: bool = False
+    key: str = ""
+
+
+# A GTK accelerator standing alone, as in GNOME's "Press <Control><Alt>d".
+_GTK_ACCELERATOR = re.compile(r"(?<!\w)(?:<\w+>)*\w+(?!\w)")
+
+
+def _key_name(description: str) -> str:
+    """Return the key a desktop's trigger description names, as the user reads it.
+
+    GNOME puts GTK accelerators in a sentence, which become GTK's own labels
+    ("Ctrl+Alt+D"); other desktops already send readable text, Hyprland none.
+    """
+    # KDE's Qt names hold words GTK would misread, as "Up" in "Volume Up".
+    if "gnome" not in environment.desktop_names():
+        return description
+    labels = []
+    for accelerator in _GTK_ACCELERATOR.findall(description):
+        # A lone letter is more likely a word, such as "o" in Spanish's "or".
+        if len(accelerator) < 2:
+            continue
+        _ok, key, modifiers = Gtk.accelerator_parse(accelerator)
+        if key:
+            labels.append(Gtk.accelerator_get_label(key, modifiers))
+    return " or ".join(labels) or description
 
 
 def portal_presentation(owner) -> PortalPresentation:
     """Return what a setup view shows for the `PortalShortcuts` session `owner`."""
     key = _portal_key_setup()
     if owner.status == "ready":
+        name = _key_name(owner.binding)
         if owner.version >= 2:
             return PortalPresentation(
-                owner.binding or "Your dictation shortcut",
+                name or "Your dictation shortcut",
                 "Your desktop manages this shortcut.",
                 action="Change shortcut",
                 can_configure=True,
                 ready=True,
+                key=name,
             )
         return PortalPresentation(
-            owner.binding or "Your dictation shortcut",
+            name or "Your dictation shortcut",
             f"Change this shortcut {key.steps}.",
             lines=key.lines,
             ready=True,
+            key=name,
         )
     if owner.status == "needs-key":
         if owner.version >= 2:

@@ -1299,9 +1299,11 @@ class OnboardingAssistant:
         self._ready_title.set_label("You're all set!")
         if self._portal_shortcuts is not None:
             info = shortcut_setup.portal_presentation(self._portal_shortcuts)
-            if info.ready:
-                desc = f"Quoth is ready. Shortcut: {info.title}. Use it any time to dictate."
-            elif info.manual and self._shortcut_confirmed:
+            if info.key:
+                desc = (
+                    f"Quoth is ready. Shortcut: {info.key}. Use it any time to dictate."
+                )
+            elif info.ready or (info.manual and self._shortcut_confirmed):
                 desc = (
                     "Quoth is ready. Press the shortcut you bound to start dictating."
                 )

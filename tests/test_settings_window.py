@@ -275,7 +275,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(
 
 
 def test_shortcut_text_is_shown_verbatim(settings_window, monkeypatch):
-    # GNOME describes a binding as "Press <Super>d", and a keycap can read "<" or "&".
+    # A desktop's key text and a keycap can both read "<" or "&".
     monkeypatch.setattr(
         "quoth.settings_window.hotkey_capture.hotkey_label", lambda _t: "&"
     )
@@ -284,8 +284,8 @@ def test_shortcut_text_is_shown_verbatim(settings_window, monkeypatch):
     desktop = settings_window(portal_shortcuts=portal)
 
     assert "&" in shown_texts(native._hotkey_row)
-    portal.change("ready", "Press <Super>d")
-    assert "Press <Super>d" in shown_texts(desktop._portal_shortcut_row)
+    portal.change("ready", "Ctrl+<")
+    assert "Ctrl+<" in shown_texts(desktop._portal_shortcut_row)
 
 
 def test_native_shortcut_remains_without_portal(settings_window):
