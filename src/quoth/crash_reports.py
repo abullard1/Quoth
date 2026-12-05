@@ -246,7 +246,7 @@ def save_context() -> None:
     try:
         log.crash_context.write_text(json.dumps(_context()))
     except OSError as e:
-        logger.debug("Crash context not saved ({})", e)
+        logger.warning("Crash context not saved ({})", e)
 
 
 def _context() -> dict:
