@@ -156,6 +156,9 @@ _PASTE_ON_CLIPBOARD = (
 )
 # The notice that the hotkey toggles because the keyboard reports no release.
 _UNHOLDABLE_NOTICE = "quoth-hotkey-hold"
+# The confirmation of a copy from the tray, withdrawn after this many seconds.
+_COPIED_NOTICE = "quoth-copied"
+_COPIED_NOTICE_S = 3
 # The script commands, as `--name` options with their help text.
 _SCRIPT_COMMANDS = {
     "start": "Start dictation",
@@ -229,6 +232,7 @@ class QuothApp(Adw.Application):
             None,
         )
         self._dictation_service: ipc.DictationService | None = None
+        self._copied_timeout = 0
 
     def do_handle_local_options(self, options):
         """Open the settings first in every process, so a missing schema fails clearly.
@@ -1069,9 +1073,28 @@ class QuothApp(Adw.Application):
                 GLib.idle_add(
                     self._show_error, "Copy failed", "Couldn't copy the dictation."
                 )
+            else:
+                GLib.idle_add(self._notice_copied)
 
         # wl-copy may host-spawn under Flatpak; keep it off the main thread.
         threading.Thread(target=copy, name="copy-dictation", daemon=True).start()
+
+    def _notice_copied(self) -> None:
+        """Confirm the copy, since the tray menu has closed and shows nothing."""
+        if self._shutting_down:
+            return
+        self._notice(_COPIED_NOTICE, "Dictation copied")
+        # A repeat copy restarts the countdown, or the earlier one would cut it short.
+        if self._copied_timeout:
+            GLib.source_remove(self._copied_timeout)
+        self._copied_timeout = GLib.timeout_add_seconds(
+            _COPIED_NOTICE_S, self._withdraw_copied
+        )
+
+    def _withdraw_copied(self) -> bool:
+        self._copied_timeout = 0
+        self.withdraw_notification(_COPIED_NOTICE)
+        return GLib.SOURCE_REMOVE
 
     def _clear_dictations(self) -> None:
         self._controller.forget_recent()
@@ -1810,6 +1833,7 @@ class QuothApp(Adw.Application):
             "quoth-preparing",
             "quoth-benchmark",
             _UNHOLDABLE_NOTICE,
+            _COPIED_NOTICE,
         ):
             self.withdraw_notification(notice)
         self._unwatch_theme()

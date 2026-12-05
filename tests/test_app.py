@@ -98,6 +98,7 @@ def _make_app():
     app._user_css_provider = None
     app._motion_enabled = True
     app._dictation_service = None
+    app._copied_timeout = 0
     app._signal_sources = []
     return app
 
@@ -2654,10 +2655,11 @@ class TestPortalRecordingBridges:
 
 
 class TestRecentDictations:
-    @pytest.mark.parametrize(("copied", "told"), [(True, False), (False, True)])
-    def test_a_failed_copy_is_shown(self, copied, told):
+    @pytest.mark.parametrize("copied", [True, False])
+    def test_a_copy_says_whether_it_worked(self, copied):
         app = _make_app()
         app._show_error = MagicMock()
+        app._notice = MagicMock()
 
         class Inline:
             def __init__(self, target, name, daemon):
@@ -2670,10 +2672,20 @@ class TestRecentDictations:
             patch("quoth.app.copy_text", return_value=copied) as copy,
             patch("quoth.app.threading.Thread", Inline),
             patch("quoth.app.GLib.idle_add", side_effect=lambda fn, *a: fn(*a)),
+            patch("quoth.app.GLib.timeout_add_seconds"),
         ):
             app._copy_dictation("hello world")
         copy.assert_called_once_with("hello world")
-        assert app._show_error.called is told
+        assert app._show_error.called is not copied
+        assert app._notice.called is copied
+
+    def test_the_copy_confirmation_withdraws_itself(self):
+        app = _make_app()
+        app._notice = MagicMock()
+        with patch("quoth.app.GLib.timeout_add_seconds") as timer:
+            app._notice_copied()
+        timer.call_args.args[1]()
+        app.withdraw_notification.assert_called_once_with("quoth-copied")
 
     def test_lowering_the_setting_trims_the_list_and_the_menu(self):
         app = _make_app()
@@ -2803,6 +2815,7 @@ class TestPortalIntent:
             "quoth-preparing",
             "quoth-benchmark",
             "quoth-hotkey-hold",
+            "quoth-copied",
         }
 
     def test_a_termination_signal_quits(self, caplog):
