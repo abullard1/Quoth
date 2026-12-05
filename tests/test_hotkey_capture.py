@@ -91,12 +91,18 @@ def test_a_risky_key_is_selected_only_once_confirmed(capture):
     assert chosen == ["KEY_A"]
 
 
-def test_keys_reach_the_warning_buttons(capture):
-    capture, _ = capture
+def test_the_warning_takes_enter_and_reads_a_new_combination(capture):
+    capture, chosen = capture
     capture._on_key_pressed(None, Gdk.KEY_a, 38, 0)
+    warning = capture._dialog.get_child()
 
+    # Holding the key repeats it; the warning stays as it is.
+    capture._on_key_pressed(None, Gdk.KEY_a, 38, 0)
+    assert capture._dialog.get_child() is warning
     # Enter (evdev 28) activates the focused button instead of becoming the key.
     assert capture._on_key_pressed(None, Gdk.KEY_Return, 36, 0) is False
+    capture._on_key_pressed(None, Gdk.KEY_F13, 191, 0)
+    assert chosen == ["KEY_F13"]
 
 
 def test_the_warning_shows_the_key_label_verbatim(display, monkeypatch):

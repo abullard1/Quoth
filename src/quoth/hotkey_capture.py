@@ -42,6 +42,19 @@ _GDK_MODIFIERS = (
     ("SHIFT", Gdk.ModifierType.SHIFT_MASK),
     ("SUPER", Gdk.ModifierType.SUPER_MASK),
 )
+# Unmodified, these work the warning's buttons; any other key is a new combination.
+_BUTTON_KEYS = frozenset(
+    {
+        Gdk.KEY_Tab,
+        Gdk.KEY_Return,
+        Gdk.KEY_KP_Enter,
+        Gdk.KEY_space,
+        Gdk.KEY_Left,
+        Gdk.KEY_Right,
+        Gdk.KEY_Up,
+        Gdk.KEY_Down,
+    }
+)
 
 # What onboarding and Settings call each input mode, so the two read the same.
 MODE_LABELS = {
@@ -124,9 +137,9 @@ def capture_hotkey(
 class _HotkeyCapture:
     """A staged capture dialog that reads a key or modifier chord.
 
-    The stages run press -> warn/confirm. `_listening` gates the key handler so the
-    warning-stage buttons keep working, and unmodified Escape cancels so it is not
-    bound by accident.
+    The stages run press -> warn/confirm. The warning keeps listening, so a new
+    combination replaces it while its buttons still take the keyboard, and unmodified
+    Escape cancels so it is not bound by accident.
     """
 
     def __init__(
@@ -140,6 +153,7 @@ class _HotkeyCapture:
         self._listening = False
         self._held_modifiers: dict[str, str] = {}
         self._pending_bare_modifier: str | None = None
+        self._warned: str | None = None
         self._dialog = Adw.Dialog(title="Dictation key")
         self._dialog.set_content_width(480)
         if on_closed is not None:
@@ -159,15 +173,12 @@ class _HotkeyCapture:
         self._dialog.present(self._parent)
 
     def _on_key_pressed(self, _controller, keyval, keycode, state) -> bool:
-        if (
-            keyval == Gdk.KEY_Escape
-            and not self._held_modifiers
-            and not any(state & mask for _name, mask in _GDK_MODIFIERS)
-        ):
+        unmodified = not any(state & mask for _name, mask in _GDK_MODIFIERS)
+        if keyval == Gdk.KEY_Escape and not self._held_modifiers and unmodified:
             self._dialog.close()
             return True
-        if not self._listening:
-            return False  # warning stage: let the keys reach the buttons
+        if not self._listening and keyval in _BUTTON_KEYS and unmodified:
+            return False
         token = token_for_keycode(keycode)
         if token is None:
             logger.debug(
@@ -176,9 +187,10 @@ class _HotkeyCapture:
             return True  # unmapped scancode: ignore, keep listening
         if (modifier := keynames.modifier_for_token(token)) is not None:
             self._held_modifiers[token] = modifier
-            if self._pending_bare_modifier is None:
-                self._pending_bare_modifier = token
-            self._held_keys.show(self._held_modifiers.values())
+            if self._listening:
+                if self._pending_bare_modifier is None:
+                    self._pending_bare_modifier = token
+                self._held_keys.show(self._held_modifiers.values())
             return True
         self._pending_bare_modifier = None
         active = set(self._held_modifiers.values()) | {
@@ -186,6 +198,8 @@ class _HotkeyCapture:
         }
         mods = tuple(name for name in keynames.HOTKEY_MODIFIERS if name in active)
         binding = "+".join((*mods, token))
+        if binding == self._warned:
+            return True  # key repeat while the warning is up
         risk = keynames.hotkey_risk(binding)
         if risk is None:
             self._finish(binding)
@@ -221,6 +235,7 @@ class _HotkeyCapture:
     def _show_prompt(self) -> None:
         self._held_modifiers.clear()
         self._pending_bare_modifier = None
+        self._warned = None
         self._held_keys = _HeldKeys()
         self._set_stage(
             "Press a key",
@@ -232,6 +247,7 @@ class _HotkeyCapture:
 
     def _show_warning(self, token: str, risk: str) -> None:
         self._listening = False
+        self._warned = token
         logger.debug("Hotkey capture: '{}' flagged risky ({})", token, risk)
         label = hotkey_label(token)
         # No visual: the key name is the headline.
