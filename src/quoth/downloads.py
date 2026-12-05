@@ -305,7 +305,7 @@ class EncoderFetch:
         model = self._todo.pop(0)
         # A failed encoder does not fail its request, so the disk says what arrived.
         if not self._model_mgr.has_openvino(model):
-            logger.info("NPU encoder for {} still missing after its download", model)
+            logger.debug("NPU encoder for {} still missing after its download", model)
             self._failed.append(model)
         if not self._todo:
             self._on_progress(model, 1.0)

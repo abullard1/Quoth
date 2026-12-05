@@ -1487,7 +1487,7 @@ class QuothApp(Adw.Application):
         if not missing:
             return self._calibrate(models, devices, measure, on_progress, on_done)
         if not Gio.NetworkMonitor.get_default().get_network_available():
-            logger.info("Benchmark without NPU files for {}: offline", missing)
+            logger.warning("Benchmark without NPU files for {}: offline", missing)
             unfetched = measure_unfetched(missing, offline=True)
             return self._calibrate(models, devices, unfetched, on_progress, on_done)
 
