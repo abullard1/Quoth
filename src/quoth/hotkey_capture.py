@@ -331,6 +331,7 @@ class _HeldKeys(Gtk.Stack):
             cap = _keycap(keynames.modifier_label(name))
             widest.insert(cap, i)
             cap.set_reveal_child(True)
+        _fit_row(widest, len(keynames.HOTKEY_MODIFIERS) + 1, 3)
         self.add_named(widest, "widest")
         self._row = _key_row()
         self.add_named(self._row, "keys")
@@ -352,6 +353,7 @@ class _HeldKeys(Gtk.Stack):
                 self._caps[name] = cap = _keycap(names[-1])
                 self._row.insert(cap, len(names) - 1)
                 cap.set_reveal_child(True)
+        _fit_row(self._row, len(names) + 1, 3)
         self.set_visible_child_name("keys" if held else "keyboard")
         self.announce(
             "+".join(names) if names else "Press a key",
@@ -369,6 +371,16 @@ _ROW = {
 }
 
 
+def _fit_row(row: Gtk.FlowBox, keys: int, per_line: int) -> None:
+    """Size `row` for its `keys` children, at least `per_line` of them a line.
+
+    FlowBox's natural width spaces out max_children_per_line slots, filled or not,
+    which would push the keys left of centre; with a minimum of one it would stack them.
+    """
+    row.set_max_children_per_line(keys)
+    row.set_min_children_per_line(min(per_line, keys))
+
+
 class Keycaps(Gtk.FlowBox):
     """A hotkey shown as one keycap per key, joined by plus signs.
 
@@ -377,8 +389,7 @@ class Keycaps(Gtk.FlowBox):
     """
 
     def __init__(self, hotkey: str):
-        # FlowBox's natural width fits only this many keys a line; one would stack them.
-        super().__init__(min_children_per_line=2, **_ROW)
+        super().__init__(**_ROW)
         self._caps: list[Gtk.Widget] = []
         self.set_hotkey(hotkey)
 
@@ -389,6 +400,7 @@ class Keycaps(Gtk.FlowBox):
         for cap in self._caps[:-1]:
             self.append(_joined(cap))
         self.append(self._caps[-1])
+        _fit_row(self, len(labels), 2)
 
     def set_pressed(self, pressed: bool) -> None:
         for cap in self._caps:
@@ -412,11 +424,12 @@ def _key_row() -> Gtk.FlowBox:
 
     It wraps onto two lines at most, so the dialog stays short.
     """
-    row = Gtk.FlowBox(min_children_per_line=3, **_ROW)
+    row = Gtk.FlowBox(**_ROW)
     row.add_css_class("quoth-held-keys")
     more = Gtk.Label(label="…")
     more.add_css_class("title-2")
     row.append(more)
+    _fit_row(row, 1, 3)
     return row
 
 

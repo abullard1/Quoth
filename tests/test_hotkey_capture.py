@@ -137,6 +137,19 @@ def test_a_shortcut_shows_one_keycap_per_key(display):
     assert shown_texts(keycaps) == [f13]
 
 
+def test_keycaps_are_only_as_wide_as_their_keys(display):
+    # Width beyond the keys would sit on one side and push them off centre.
+    from quoth.hotkey_capture import Keycaps
+
+    keycaps = Keycaps("CTRL+ALT+KEY_F13")
+    for hotkey in ("CTRL+ALT+KEY_F13", "KEY_PAUSE"):
+        keycaps.set_hotkey(hotkey)
+        keys = list(keycaps.observe_children())
+        width = sum(key.measure(Gtk.Orientation.HORIZONTAL, -1)[1] for key in keys)
+        width += keycaps.get_column_spacing() * (len(keys) - 1)
+        assert keycaps.measure(Gtk.Orientation.HORIZONTAL, -1)[1] == width
+
+
 def test_held_modifiers_show_as_keycaps_as_the_chord_builds(capture):
     capture, _ = capture
     assert _held(capture) == []  # the keyboard, until a key goes down
