@@ -36,6 +36,7 @@ def hooks(monkeypatch):
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
     monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
     monkeypatch.setattr(faulthandler, "enable", lambda **_: None)
+    monkeypatch.setattr(log, "_crash_file", None)
     log.install_crash_hooks()
     yield records
     logger.remove(sink)
@@ -124,25 +125,65 @@ crash()
     assert "in crash" in stack
 
 
-# The stack is from the run that just crashed, or has waited in crash.prev.log since an
-# earlier launch for consent to send it.
-@pytest.mark.parametrize("stack_in", ["crash.log", "crash.prev.log"])
-def test_previous_crash_is_kept_for_the_next_launch(monkeypatch, tmp_path, stack_in):
-    """A native crash's stack survives the restart that truncates crash.log."""
-    crash_log, previous = tmp_path / "crash.log", tmp_path / "crash.prev.log"
-    crash_log.touch()
-    (tmp_path / stack_in).write_text("Fatal Python error: Segmentation fault\n")
-    monkeypatch.setattr(log, "crash_log", crash_log)
-    monkeypatch.setattr(log, "previous_crash_log", previous)
+@pytest.fixture
+def crash_dir(monkeypatch, tmp_path):
+    """Point the crash files at tmp_path, with the hooks restored afterwards."""
+    for name, file in (
+        ("crash_log", "crash.log"),
+        ("previous_crash_log", "crash.prev.log"),
+        ("crash_context", "crash.json"),
+        ("previous_crash_context", "crash.prev.json"),
+    ):
+        monkeypatch.setattr(log, name, tmp_path / file)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(log, "_crash_file", None)
     monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    return tmp_path
+
+
+# The stack is from the run that just crashed, or has waited in crash.prev.log since an
+# earlier launch for consent to send it; its context travels with it.
+# A crash that saved no context leaves no older one beside its stack.
+@pytest.mark.parametrize(
+    ("stack_in", "context_in"),
+    [
+        ("crash.log", "crash.json"),
+        ("crash.prev.log", "crash.prev.json"),
+        ("crash.log", None),
+    ],
+)
+def test_previous_crash_is_kept_for_the_next_launch(
+    monkeypatch, crash_dir, stack_in, context_in
+):
+    """A native crash's stack survives the restart that truncates crash.log."""
+    (crash_dir / "crash.log").touch()
+    (crash_dir / stack_in).write_text("Fatal Python error: Segmentation fault\n")
+    (crash_dir / "crash.prev.json").write_text("older")
+    if context_in:
+        (crash_dir / context_in).write_text("{}")
     monkeypatch.setattr(faulthandler, "enable", lambda **_: None)
     log.install_crash_hooks()
     log._crash_file.close()
 
-    assert previous.read_text().startswith("Fatal Python error")
-    assert crash_log.read_text() == ""
+    assert log.previous_crash_log.read_text().startswith("Fatal Python error")
+    assert log.crash_log.read_text() == ""
+    assert not log.crash_context.exists()
+    if context_in:
+        assert log.previous_crash_context.read_text() == "{}"
+    else:
+        assert not log.previous_crash_context.exists()
+
+
+def test_an_unusable_crash_context_never_stops_crash_capture(monkeypatch, crash_dir):
+    (crash_dir / "crash.log").write_text("Fatal Python error: Aborted\n")
+    (crash_dir / "crash.prev.json").mkdir()
+    enabled = []
+    monkeypatch.setattr(faulthandler, "enable", lambda **_: enabled.append(True))
+    log.install_crash_hooks()
+    log._crash_file.close()
+
+    assert enabled == [True]
 
 
 def _run(script: str, state_home) -> subprocess.CompletedProcess:

@@ -22,6 +22,7 @@ from quoth.config import Config
 from quoth.recording import (
     ContextLoadOutcome,
     ContextStatus,
+    RecentDictation,
     RecordingCallbacks,
     RecordingController,
     RecordingState,
@@ -762,6 +763,47 @@ class TestMicSource:
         assert audio.started == 0
 
 
+class TestRecentDictations:
+    @staticmethod
+    def _dictations(texts, **config):
+        """A controller whose dictations transcribe to `texts` in turn."""
+        results = iter(texts)
+
+        class Whisper(FakeWhisper):
+            def transcribe_buffer(self, *args, **kwargs):
+                super().transcribe_buffer(*args, **kwargs)
+                return next(results)
+
+        c, _sched, audio, _events = _make(
+            config=_config(**config), whisper_factory=Whisper
+        )
+        return c, audio
+
+    def test_the_newest_are_kept_up_to_the_setting(self):
+        c, audio = self._dictations(["one", "two", "three"], recent_dictations=2)
+        for _ in range(3):
+            _dictate(c, audio)
+        assert c.recent == (RecentDictation(3, "three"), RecentDictation(2, "two"))
+
+    def test_lowering_the_setting_drops_the_oldest_and_zero_keeps_none(self):
+        c, audio = self._dictations(["one", "two", "three"])
+        for _ in range(2):
+            _dictate(c, audio)
+        c._config.recent_dictations = 1
+        c.limit_recent()
+        assert [entry.text for entry in c.recent] == ["two"]
+        c._config.recent_dictations = 0
+        c.limit_recent()
+        _dictate(c, audio)
+        assert c.recent == ()
+
+    def test_forgetting_drops_every_dictation(self):
+        c, audio = self._dictations(["one"])
+        _dictate(c, audio)
+        c.forget_recent()
+        assert c.recent == ()
+
+
 class TestRecordingFlow:
     def test_empty_buffer_finishes_without_thread(self):
         c, _sched, audio, events = _make()
@@ -776,7 +818,7 @@ class TestRecordingFlow:
         c, sched, audio, _events = _make(
             type_text=lambda t: typed.append(t) or InjectionResult.SUCCESS
         )
-        assert c.last_text is None
+        assert c.recent == ()
         _dictate(c, audio)
         assert c.state is RecordingState.IDLE
         # Without the ~50 ms delay the paste chord's key events can be dropped.
@@ -785,7 +827,7 @@ class TestRecordingFlow:
         assert paste(*args) is False  # a True return would make GLib paste again
         join_thread(c, "_inject_threads")  # injection runs on a worker thread
         assert typed == ["hello world "]
-        assert c.last_text == "hello world"
+        assert c.recent == (RecentDictation(1, "hello world"),)
 
     @pytest.mark.parametrize(
         ("result", "pasted"),
