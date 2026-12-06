@@ -1004,7 +1004,11 @@ class OnboardingAssistant:
             caption = Gtk.Label(label=line.caption)
             caption.add_css_class("dim-label")
             caption.add_css_class("caption")
-            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            row = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=2,
+                tooltip_text=line.note or None,
+            )
             row.append(caption)
             line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             line_box.set_halign(Gtk.Align.CENTER)
@@ -1022,7 +1026,9 @@ class OnboardingAssistant:
         if not shortcut_setup.manual_setup().launchers:
             return None
         open_btn = Gtk.Button(
-            label=shortcut_setup.OPEN_SETTINGS_LABEL, halign=Gtk.Align.CENTER
+            label=shortcut_setup.OPEN_SETTINGS_LABEL,
+            tooltip_text=shortcut_setup.COMMAND_NOTE,
+            halign=Gtk.Align.CENTER,
         )
         open_btn.connect("clicked", self._on_open_keyboard_settings)
         box.append(open_btn)
