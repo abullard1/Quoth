@@ -1237,9 +1237,13 @@ class OnboardingAssistant:
         start_btn.add_css_class("suggested-action")
         self._ready_start = start_btn
 
-        def _on_start(_btn: Gtk.Button) -> None:
+        def _on_start(btn: Gtk.Button) -> None:
             settings_btn.set_sensitive(False)
-            _set_busy()
+            # Closing while the model downloads starts nothing to wait for.
+            if self._downloads.is_downloading(self._config.model):
+                btn.set_sensitive(False)
+            else:
+                _set_busy()
             self._finish()
 
         def _on_settings(_btn: Gtk.Button) -> None:

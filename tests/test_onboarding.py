@@ -21,6 +21,7 @@ from tests.support import (
     descendants,
     fake_engine,
     legibility,
+    shown_texts,
     wait_until,
 )
 
@@ -323,6 +324,17 @@ def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
     page.emit("shown")
     assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 2
+
+
+def test_close_during_the_download_does_not_claim_to_start(ready_download):
+    from unittest.mock import patch
+
+    assistant, page, _download, _background = ready_download
+    page.emit("shown")
+    with patch.object(assistant, "_finish") as finish:
+        button(page, "Close").emit("clicked")
+    finish.assert_called_once_with()
+    assert "Starting…" not in shown_texts(page)
 
 
 def test_ready_does_not_restart_cancelled_download(ready_download):
