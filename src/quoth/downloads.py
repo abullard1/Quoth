@@ -278,6 +278,7 @@ class EncoderFetch:
         self._todo = list(cells)
         self._total_mb = sum(_encoder_mb(model) for model, _ in cells)
         self._ended_mb = 0  # the encoders of the models already ended
+        self._fraction = 0.0
         self._on_progress = on_progress
         self._on_done = on_done
         self._subscription: Subscription | None = None
@@ -299,14 +300,19 @@ class EncoderFetch:
         self._subscription = self._coordinator.start_or_join(
             model,
             device,
-            on_progress=lambda p: self._on_progress(model, self._overall(model, p)),
+            on_progress=lambda p: self._progress(model, p),
             on_done=self._ended,
             on_error=lambda _message: self._ended(),
         )
 
-    def _overall(self, model: str, progress: downloader.DownloadProgress):
+    def _progress(self, model: str, progress: downloader.DownloadProgress) -> None:
+        # Only `_ended` ends the fetch: a joined transfer that skipped the encoder
+        # finishes, then starts again for it from zero.
+        if progress.fraction >= 1.0:
+            return
         done = self._ended_mb + progress.fraction * _encoder_mb(model)
-        return replace(progress, fraction=done / self._total_mb)
+        self._fraction = max(self._fraction, done / self._total_mb)
+        self._on_progress(model, replace(progress, fraction=self._fraction))
 
     def _ended(self) -> None:
         # A failed encoder does not fail its request; the downloader logs it.

@@ -455,6 +455,7 @@ class TestEncoderFetch:
             fake.calls[0].on_progress(progress(job, 0, 0, 0.0))
         fake.calls[0].on_done()
         fake.calls[1].on_progress(progress(0.0, 0, 0, 0.0))
+        fake.calls[1].on_progress(progress(1.0, 0, 0, 0.0))  # the job's own end
         fake.calls[1].on_done()
 
         # Base's 41 MB encoder is under a fifth of the 218 MB both encoders weigh.
@@ -462,11 +463,21 @@ class TestEncoderFetch:
         assert shown == [
             ("base", 0.0),
             ("base", 0.09),
-            ("base", 0.19),
             ("small", 0.19),
             ("small", 1.0),
         ]
         assert events[-1] == ("done", None)
+
+    def test_a_joined_transfer_without_the_encoder_neither_ends_nor_runs_back(self):
+        # A transfer already fetching the model for the CPU, which the coordinator
+        # starts again for the encoder once it lands.
+        fake, events = FakeDownload(), []
+        self._fetch(fake, events)
+        progress = downloader.DownloadProgress
+        for job in (0.6, 1.0, 0.0, 0.3):
+            fake.calls[0].on_progress(progress(job, 0, 0, 0.0))
+        fractions = [p.fraction for _model, p in events]
+        assert fractions == sorted(fractions) and max(fractions) < 1.0
 
     @pytest.mark.parametrize(
         "end",
