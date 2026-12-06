@@ -148,6 +148,12 @@ The Flatpak starts at login through the desktop's Background portal, which COSMI
 Sway and Hyprland lack; there, add `flatpak run dev.quoth.Quoth --background` to
 your session's startup programs.
 
+Native packages start at login through an autostart entry, which Sway and
+Hyprland run only under a session manager such as uwsm. Without one, start Quoth
+from your config: `exec quoth --background` in Sway, or
+`hl.exec_cmd("quoth --background")` in Hyprland's `hyprland.start` handler
+(`exec-once = quoth --background` in `hyprland.conf` before 0.57).
+
 ## Scripting
 
 Scripts and AI agents can drive a running Quoth. These commands never start it.
