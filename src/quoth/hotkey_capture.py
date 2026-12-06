@@ -78,21 +78,31 @@ def _parse_binding(hotkey: str) -> tuple[tuple[str, ...], str] | None:
 
 
 def hotkey_label(token: str) -> str:
-    """Return the user's keycap label for a hotkey `token`.
+    """Return the user's label for a hotkey `token`, its keycaps joined by "+"."""
+    return "+".join(_key_labels(token))
 
-    That is the glyph the first configured layout prints (`KEY_Y` -> "Z" on a German
-    layout), else the friendly evdev name ("F13", "Space"). The key token is physical;
-    only the label follows the layout.
+
+def _key_labels(hotkey: str) -> list[str]:
+    """Return the keycap label of each key in `hotkey`, modifiers first."""
+    parsed = _parse_binding(hotkey)
+    modifiers, key = parsed if parsed is not None else ((), hotkey)
+    return [*map(keynames.modifier_label, modifiers), _key_glyph(key)]
+
+
+def _key_glyph(key: str) -> str:
+    """Return the glyph the first configured layout prints for `key`.
+
+    `KEY_Y` reads "Z" on a German layout; a key that prints nothing reads as its
+    friendly evdev name ("F13", "Space"). The key token is physical; only the label
+    follows the layout.
     """
-    parsed = _parse_binding(token)
-    key = parsed[1] if parsed is not None else token
     code = scancode_for_key_name(key)
     display = Gdk.Display.get_default()
     if code is None or display is None:
-        return keynames.format_hotkey(token)
+        return keynames.format_key(key)
     ok, keyval, *_ = display.translate_key(code + _XKB_OFFSET, Gdk.ModifierType(0), 0)
     codepoint = Gdk.keyval_to_unicode(keyval) if ok else 0
-    return keynames.format_hotkey(token, keynames.printable_label(codepoint, key))
+    return keynames.printable_label(codepoint, key)
 
 
 def hotkey_matches_event(hotkey: str, keycode: int, state: Gdk.ModifierType) -> bool:
@@ -390,8 +400,8 @@ def _fit_row(row: Gtk.FlowBox, keys: int, per_line: int) -> None:
 class Keycaps(Gtk.FlowBox):
     """A hotkey shown as one keycap per key, joined by plus signs.
 
-    It wraps between keys where the window is too narrow for them all, and the labels
-    follow the user's keymap, which a Gtk.ShortcutLabel's US-QWERTY ones do not.
+    It wraps between keys where the window is too narrow for them all, which a
+    Gtk.ShortcutLabel can't.
     """
 
     def __init__(self, hotkey: str):
@@ -419,15 +429,6 @@ class Keycaps(Gtk.FlowBox):
                 cap.add_css_class("pressed")
             else:
                 cap.remove_css_class("pressed")
-
-
-def _key_labels(hotkey: str) -> list[str]:
-    """Return the keycap label of each key in `hotkey`, modifiers first."""
-    parsed = _parse_binding(hotkey)
-    if parsed is None:
-        return [hotkey_label(hotkey)]
-    modifiers, key = parsed
-    return [*map(keynames.modifier_label, modifiers), hotkey_label(key)]
 
 
 def _key_row() -> Gtk.FlowBox:

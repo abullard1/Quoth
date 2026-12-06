@@ -105,17 +105,6 @@ def split_hotkey(hotkey: str) -> tuple[tuple[str, ...], str]:
     return tuple(m for m in HOTKEY_MODIFIERS if m in raw_mods), key
 
 
-def format_hotkey(hotkey: str, key_label: str | None = None) -> str:
-    """Format a stored evdev key or modifier chord for display."""
-    try:
-        modifiers, key = split_hotkey(hotkey)
-    except ValueError:
-        return key_label if key_label is not None else format_key(hotkey)
-    parts = [_MODIFIER_LABELS[modifier] for modifier in modifiers]
-    parts.append(key_label if key_label is not None else format_key(key))
-    return "+".join(parts)
-
-
 # Keys pressed during ordinary input: a global hotkey on one would fire on every
 # keystroke (typing keys) or every shortcut (bare modifiers). The listener reads keys
 # without taking them, so a key that acts in the focused app still does so on every

@@ -136,6 +136,7 @@ def test_a_shortcut_shows_one_keycap_per_key(display):
     keycaps = Keycaps("CTRL+ALT+KEY_F13")
     f13 = hotkey_label("KEY_F13")
     assert shown_texts(keycaps) == ["Ctrl", "+", "Alt", "+", f13]
+    assert hotkey_label("CTRL+ALT+KEY_F13") == f"Ctrl+Alt+{f13}"
     keycaps.set_hotkey("KEY_F13")
     assert shown_texts(keycaps) == [f13]
 
