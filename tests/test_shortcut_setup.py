@@ -21,6 +21,17 @@ from tests.support import wait_until
 _SERVICE_TEMPLATE = Path(__file__).parents[1] / "data" / "dev.quoth.Quoth.service.in"
 
 
+def test_the_setup_copy():
+    assert shortcut_setup.OPEN_SETTINGS_LABEL == "Copy command and open settings"
+    assert shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG == (
+        "Couldn't open settings. The command is copied: add it as a custom shortcut "
+        "by hand."
+    )
+    assert shortcut_setup.COMMAND_NOTE == (
+        "If Quoth isn't running, the command only starts it"
+    )
+
+
 @pytest.mark.skipif(shutil.which("gapplication") is None, reason="needs gapplication")
 class TestServiceFile:
     @pytest.fixture
