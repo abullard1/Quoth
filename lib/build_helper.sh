@@ -22,6 +22,7 @@ gcc ${CPPFLAGS:-} ${CFLAGS:-} -shared -fPIC \
     ${LDFLAGS:-} \
     -L "$WHISPER_BUILD_DIR/bin" \
     -lwhisper \
+    -lggml-base \
     -Wl,-rpath,'$ORIGIN'
 
 echo "Built: $SCRIPT_DIR/libwhisper_helper.so"

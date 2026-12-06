@@ -195,7 +195,7 @@ them there: each `flatpak run` sets up a new sandbox.
 
 Quoth does not check who calls it: any program running as you can start, stop or
 cancel a dictation, read its state, quit Quoth or use the tray menu, including
-**Copy last dictation**. A Flatpak app reaches Quoth only with the whole session
+**Recent dictations**. A Flatpak app reaches Quoth only with the whole session
 bus or permission to talk to `dev.quoth.Quoth`; grant that only to an app you
 would let use your microphone and type into the focused window. A dictation
 started by a script shows the same overlay, tray icon and cues as any other.
@@ -252,8 +252,8 @@ paste fails, Quoth says why and where the text is:
     authentication agent in your desktop session to show the password prompt;
     `polkitd` alone is not enough. On sessions such as Sway,
     [start your distribution's normal agent](https://github.com/swaywm/sway/wiki#wayland-wont-let-me-run-apps-as-root).
-    Until setup is complete, use **Copy last dictation** from the tray and paste
-    it yourself.
+    Until setup is complete, copy the dictation from **Recent dictations** in the
+    tray and paste it yourself.
   - A native install pastes with `ydotool` through the package's `/dev/uinput`
     rule, falling back to `wtype`: check that you haven't masked the rule.
 - **Try dictating again.** The clipboard couldn't be written, so the text was
