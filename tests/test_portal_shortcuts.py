@@ -163,7 +163,7 @@ def test_the_bind_request_names_the_shortcut_on_the_created_session(fake_portal)
     assert shortcuts == [
         (
             SHORTCUT_ID,
-            {"description": "Start or stop dictation", "preferred_trigger": ""},
+            {"description": "Start or stop dictation"},
         )
     ]
     assert parent == ""
@@ -189,7 +189,7 @@ def test_only_the_owned_shortcut_dispatches_press_and_release(fake_portal):
         ("org.freedesktop.DBus.Error.UnknownInterface", "absent", "unavailable"),
         (
             "org.freedesktop.DBus.Error.InvalidArgs",
-            "No such interface “org.freedesktop.portal.GlobalShortcuts”",
+            "Keine derartige Schnittstelle »org.freedesktop.portal.GlobalShortcuts«",
             "unavailable",
         ),
         ("org.freedesktop.DBus.Error.NoReply", "timed out", "error"),
@@ -303,6 +303,7 @@ def test_a_shortcut_accepted_without_a_key_is_configured_through_the_desktop(
     harness.bind(assignments)
     assert harness.owner.status == "needs-key"
     assert harness.owner.binding == ""
+    assert harness.owner.restore  # the desktop keeps it, so launch binds it again
 
     assert harness.owner.configure() is True
     harness.configured()
@@ -344,6 +345,7 @@ def test_losing_the_binding_while_pressed_delivers_lost_once(fake_portal, caplog
 
     assert harness.owner.status == "unbound"
     assert harness.owner.binding == ""
+    assert not harness.owner.restore  # the user removed it
     assert harness.events == ["pressed", "lost:unbound"]
     # The desktop dropping the shortcut is in the log, once.
     assert sum("no longer ready" in message for message in caplog.messages) == 1
@@ -438,6 +440,7 @@ def test_a_portal_that_appears_later_gets_a_session(fake_portal):
     harness.start(restore=True)
     harness.settled()
     assert harness.owner.status == "unavailable"
+    assert harness.owner.restore  # a missing portal is no reason to forget it
 
     fake_portal.version_error = None
     fake_portal.restart()
@@ -460,6 +463,7 @@ def test_a_portal_restart_leaves_a_shortcut_that_was_turned_off_unbound(
         harness.bind([assignment()])
         harness.emit_closed()
     assert harness.owner.status == ended
+    assert not harness.owner.restore
 
     fake_portal.restart()
     harness.create(count=2)

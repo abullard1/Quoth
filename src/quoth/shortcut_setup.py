@@ -226,15 +226,13 @@ class PortalPresentation:
     """What a setup view shows for the GlobalShortcuts session's current state.
 
     `action` labels the button that calls `PortalShortcuts.configure`, None for no
-    button, and `can_configure` says whether it is enabled. `lines` are the lines to
-    show, `manual` means the user binds the toggle command by hand, and `ready` means
-    a key is bound.
+    button. `lines` are the lines to show, `manual` means the user binds the toggle
+    command by hand, and `ready` means a key is bound.
     """
 
     title: str
     description: str
     action: str | None = None
-    can_configure: bool = False
     lines: tuple[ConfigLine, ...] = ()
     manual: bool = False
     ready: bool = False
@@ -249,7 +247,6 @@ def portal_presentation(owner) -> PortalPresentation:
                 owner.binding or "Your dictation shortcut",
                 "Your desktop manages this shortcut.",
                 action="Change shortcut",
-                can_configure=True,
                 ready=True,
             )
         return PortalPresentation(
@@ -265,7 +262,6 @@ def portal_presentation(owner) -> PortalPresentation:
                 "Your desktop added the shortcut without a key. "
                 f"You can also assign one {where}.",
                 action="Choose a key",
-                can_configure=True,
                 lines=lines,
             )
         return PortalPresentation(
@@ -308,6 +304,4 @@ def portal_presentation(owner) -> PortalPresentation:
             "Try again",
         ),
     }[owner.status]
-    return PortalPresentation(
-        title, description, action, can_configure=action is not None
-    )
+    return PortalPresentation(title, description, action)

@@ -115,7 +115,7 @@ def _request_background(
         if isinstance(outcome, GLib.Error):
             # The portal lacks the interface when no backend implements it, as on
             # COSMIC, Sway and Hyprland.
-            if outcome.matches(Gio.DBusError.quark(), Gio.DBusError.UNKNOWN_METHOD):
+            if portal.lacks(outcome, "org.freedesktop.portal.Background"):
                 logger.warning(
                     "Autostart portal: this desktop has no Background portal"
                 )
