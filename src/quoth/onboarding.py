@@ -1203,7 +1203,7 @@ class OnboardingAssistant:
         progress_text.add_css_class("dim-label")
         progress_text.add_css_class("caption")
         self._ready_progress = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12
+            orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12
         )
         self._ready_progress.append(bar)
         self._ready_progress.append(progress_text)
