@@ -144,7 +144,7 @@ def manual_setup() -> ManualSetup:
 
 
 def _portal_key_setup() -> tuple[str, tuple[ConfigLine, ...]]:
-    """Return where this desktop sets the portal shortcut's key, as a closing phrase.
+    """Return where this desktop sets the portal shortcut's key, and lines to add.
 
     Only Hyprland's portal leaves the key to its config file, so only it has lines.
     """
