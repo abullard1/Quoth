@@ -59,7 +59,7 @@ jobs:
       # warning and above: the info level objects to the literal '$ORIGIN' in the RPATH
       # flags, which must not expand, and prefers find over ls for filenames we control.
       - name: Shellcheck
-        run: uv run shellcheck -x --severity=warning scripts/*.sh lib/*.sh lab/*.sh packaging/pins.sh packaging/debian/.dockervalidate/*.sh packaging/aur/.dockervalidate/run.sh packaging/flatpak/.flatpakvalidate/*.sh
+        run: uv run shellcheck -x --severity=warning scripts/*.sh lib/*.sh lab/*.sh packaging/pins.sh packaging/debian/.dockervalidate/*.sh packaging/aur/.dockervalidate/run.sh packaging/flatpak/.flatpakvalidate/*.sh tests/container/*.sh
 
   test:
     name: Tests (pytest)
@@ -69,55 +69,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The GTK4/Adw/GStreamer typelibs for the GI modules, Xvfb for the widget tests,
-      # python3-gi-cairo, without which GTK cannot hand a draw function its cairo
-      # context, and fonts-inter, whose proportional digits the tabular tests need.
-      # libcairo/pkg-config let pycairo build.
+      # The list make test's container installs too; its Dockerfile says what each is for.
       - name: Install GI + GStreamer stack and build prerequisites
         if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            python3-gi python3-gi-cairo gir1.2-glib-2.0 gir1.2-gtk-4.0 gir1.2-adw-1 \
-            gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            libcairo2-dev pkg-config xvfb xauth fonts-inter
+          xargs -a tests/container/packages.txt sudo apt-get install -y --no-install-recommends
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: true
           version: "0.13.1"
-      # Build on the system Python (whatever python3-gi targets on this image) but
-      # keep the venv hermetic: uv manages the locked deps, and only the system `gi`
-      # package is linked in. --system-site-packages would expose every system
-      # package, whose pytest plugins then load against the venv's own dependencies.
-      - name: Create venv
-        run: uv venv --python /usr/bin/python3
-      # The icons group lets the tray tests render the shipped icons.
-      - name: Sync dependencies
-        run: uv sync --locked --group icons
-      - name: Link the system GI bindings into the venv
-        run: |
-          gi_dir=$(/usr/bin/python3 -c 'import gi, os; print(os.path.dirname(gi.__file__))')
-          site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-          ln -s "$gi_dir" "$site/gi"
-      # The whole suite on one virtual display, so no widget test needs listing here and
-      # coverage sees every module; GTK recommends its `test` accessibility backend for
-      # CI. Coverage is enforced here, not in addopts, to keep single-file runs quick.
       - name: Run tests
-        env:
-          GDK_BACKEND: x11
-          GSK_RENDERER: cairo
-          GTK_A11Y: test
-        run: |
-          dbus-run-session -- xvfb-run -a bash -e <<'SH'
-          uv run --locked python - <<'PY'
-          import gi
-          gi.require_version("Gtk", "4.0")
-          from gi.repository import Gtk, Gdk
-          if Gdk.Display.get_default() is None:
-              raise SystemExit("GTK display unavailable; widget tests must run")
-          PY
-          uv run --locked pytest -ra --cov=quoth --cov-report=term-missing
-          SH
+        run: tests/container/run.sh
       - name: Desktop lifecycle unit tests
         run: uv run --locked --project lab pytest lab/test_lifecycle.py
 

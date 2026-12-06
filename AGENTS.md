@@ -61,7 +61,7 @@ These guard against crashes, memory corruption and lost dictations.
 
 ## Development Commands
 
-Run `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run lint-imports` after code changes (plus `uv run zizmor .` when a workflow changes, and `uv run quoth --help` when CLI flags change):
+Run `make test`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run lint-imports` after code changes (plus `uv run zizmor .` when a workflow changes, and `uv run quoth --help` when CLI flags change):
 
 ```bash
 uv run quoth                       # Run the app
@@ -69,9 +69,8 @@ uv run quoth -s                    # Open the Settings window
 uv run quoth -q                    # Quit running instance
 uv run quoth -t                    # Toggle dictation, starting Quoth if needed
 uv run quoth --status              # Print the running instance's state (also --start/--stop/--cancel)
-uv run pytest                      # Run the test suite (skips widget tests without a display)
-dbus-run-session -- xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=test \
-  uv run --locked --group icons pytest -ra --cov=quoth  # The headless suite as CI runs it
+make test                          # The whole suite as CI runs it, in a container, so no window opens
+uv run pytest tests/test_x.py      # A quick run of one module; on a desktop its widget tests open windows
 uv run ruff check .                # Lint (matches CI)
 uv run ruff format --check .       # Check formatting (matches CI)
 uv run lint-imports                # Enforce the layered import contract
