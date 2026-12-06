@@ -57,8 +57,6 @@ GIT_SOURCES = {
 # Manifest modules the Flatpak bundles whose pins live only in the manifest.
 FLATPAK_ONLY = (
     "wtype",
-    "pygobject",
-    "libportal",
     "python3-loguru",
     "python3-numpy",
     "python3-certifi",

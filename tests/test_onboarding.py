@@ -11,14 +11,18 @@ from unittest.mock import Mock
 import pytest
 
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import (
     FakeBenchmark,
     FakePortalShortcuts,
     appearance,
     button,
+    clipboard_text,
     descendants,
     fake_engine,
     legibility,
+    shown_texts,
     wait_until,
 )
 
@@ -63,6 +67,7 @@ def assistant_factory(display, app):
         downloaded=True,
     ):
         devices = devices or ["CPU"]
+        engine = engine or fake_engine()
         model_mgr = ModelManager()
         model_mgr.is_downloaded = lambda _model: downloaded
         assistant = OnboardingAssistant(
@@ -74,8 +79,9 @@ def assistant_factory(display, app):
             on_complete=on_complete,
             on_open_settings=lambda: None,
             motion_enabled=motion_enabled,
-            engine=engine or fake_engine(),
+            engine=engine,
             start_benchmark=start_benchmark or FakeBenchmark(),
+            cancel_benchmark=engine.cancel_calibration,
             portal_shortcuts=portal_shortcuts,
         )
         assistants.append(assistant)
@@ -110,18 +116,40 @@ def ready_download(assistant):
     from quoth.downloads import DownloadCoordinator
     from tests.support import FakeScheduler
 
+    assistant._config.hotkey = "KEY_F13"
+
     download = Mock(return_value=None)
     assistant._downloads = DownloadCoordinator(
         "/models", FakeScheduler(), download=download
     )
     background = assistant._downloads.start_or_join(assistant._config.model, "CPU")
     page = assistant._build_ready()
-    note = _label(
-        page,
-        "Your speech model is still downloading in the background. "
-        "Dictation will be ready when it finishes.",
+    return assistant, page, download, background
+
+
+_DOWNLOADING = (
+    "Almost ready",
+    "The speech model is still downloading. You can close this window. "
+    "Quoth will tell you when dictation is ready.",
+    "Close",
+    True,
+)
+_READY = (
+    "You're all set!",
+    "Quoth is ready. Press F13 any time to dictate.",
+    "Start dictating",
+    False,
+)
+
+
+def _ready_copy(assistant) -> tuple[str, str, str, bool]:
+    """The page's title, description, main button and whether progress shows."""
+    return (
+        assistant._ready_title.get_label(),
+        assistant._ready_description.get_label(),
+        assistant._ready_start.get_label(),
+        assistant._ready_progress.get_visible(),
     )
-    return assistant, page, note, download, background
 
 
 def _coordinator():
@@ -265,7 +293,6 @@ def test_ready_says_so_when_the_model_did_not_download(assistant_factory):
     assistant = assistant_factory(downloads=downloads, downloaded=False)
     page = assistant._build_ready()
     page.emit("shown")
-    assert assistant._ready_title.get_label() == "You're all set!"
 
     download.call_args.kwargs["on_error"]("connection reset")
 
@@ -277,25 +304,26 @@ def test_ready_says_so_when_the_model_did_not_download(assistant_factory):
 
 
 @pytest.mark.parametrize("outcome", ["on_done", "on_error"])
-def test_ready_download_note_tracks_existing_transfer(ready_download, outcome):
-    assistant, page, note, download, _background = ready_download
+def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
+    assistant, page, download, _background = ready_download
     page.emit("shown")
 
-    assert note.get_visible()
-    assert note.has_css_class("dim-label")
-    assert note.get_prev_sibling().get_label() == "You're all set!"
+    assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 1
+    progress = DownloadProgress(0.5, 40_000_000, 80_000_000, 1_000_000.0)
+    download.call_args.kwargs["on_progress"](progress)
+    assert _label(assistant._ready_progress, format_download_progress(progress))
 
     download.call_args.kwargs[outcome](*([] if outcome == "on_done" else ["failed"]))
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     page.emit("hidden")
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     assert download.call_count == 1
 
     assistant._downloads.start_or_join(assistant._config.model, "CPU")
     page.emit("shown")
-    assert note.get_visible()
+    assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 2
 
 
@@ -304,28 +332,58 @@ def test_ready_actions_stay_in_view_in_the_smallest_window(ready_download):
 
     from quoth.onboarding import _MIN_HEIGHT, _MIN_WIDTH
 
-    assistant, page, note, _download, _background = ready_download
+    assistant, page, _download, _background = ready_download
     window = assistant._win
     window.set_default_size(_MIN_WIDTH, _MIN_HEIGHT)
     assistant._nav.replace([page])
     window.present()
-    wait_until(note.get_mapped)  # the download note makes the page its longest
+    assert _ready_copy(assistant) == _DOWNLOADING  # the download copy is the longest
+    wait_until(assistant._ready_description.get_mapped)
     Gtk.test_widget_wait_for_draw(window)
 
-    for label in ("Customize in Settings", "Start dictating"):
+    for label in ("Customize in Settings", "Close"):
         visible, bounds = button(page, label).compute_bounds(window)
         assert visible
         assert bounds.get_y() + bounds.get_height() <= window.get_height(), label
 
 
+def test_close_during_the_download_does_not_claim_to_start(ready_download):
+    from unittest.mock import patch
+
+    assistant, page, _download, _background = ready_download
+    page.emit("shown")
+    with patch.object(assistant, "_finish") as finish:
+        button(page, "Close").emit("clicked")
+    finish.assert_called_once_with()
+    assert "Starting…" not in shown_texts(page)
+
+
+def test_the_downloading_ready_page_fits_the_default_window(ready_download):
+    from gi.repository import Gtk
+
+    assistant, page, download, _background = ready_download
+    window = assistant._win
+    assistant._nav.replace([page])
+    window.present()
+    wait_until(page.get_mapped)
+    download.call_args.kwargs["on_progress"](
+        DownloadProgress(0.5, 61_500_000, 81_800_000, 438_800.0)
+    )
+    Gtk.test_widget_wait_for_draw(window)
+
+    [scroller] = [w for w in descendants(page) if isinstance(w, Gtk.ScrolledWindow)]
+    scroll = scroller.get_vadjustment()
+    assert scroll.get_upper() <= scroll.get_page_size()
+
+
 def test_ready_does_not_restart_cancelled_download(ready_download):
-    _assistant, page, note, download, background = ready_download
+    assistant, page, download, background = ready_download
     background.cancel()
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     download.call_args.kwargs["on_cancelled"]()
     page.emit("shown")
-    assert not note.get_visible()
+    assert _ready_copy(assistant) == _READY
     assert download.call_count == 1
 
 
@@ -333,17 +391,16 @@ def test_ready_does_not_restart_cancelled_download(ready_download):
 def test_ready_retires_observer_without_stopping_prefetch(ready_download, leave):
     from unittest.mock import patch
 
-    assistant, page, note, download, _background = ready_download
+    assistant, page, download, _background = ready_download
     page.emit("shown")
     page.emit("shown")  # A cancelled back gesture shows the same page again.
     if leave == "close":
         assistant._win.emit("close-request")
     else:
         page.emit("hidden")
-    assert not note.get_visible()
     assert not download.call_args.kwargs["cancel"].is_set()
 
-    with patch.object(note, "set_visible") as update:
+    with patch.object(assistant, "_refresh_ready") as update:
         download.call_args.kwargs["on_done"]()
         update.assert_not_called()
 
@@ -380,11 +437,8 @@ def test_continue_after_going_back_opens_the_next_page(assistant):
     ids=["cpu-only", "with-npu"],
 )
 def test_each_page_forward_button_opens_the_next_step(
-    assistant_factory, monkeypatch, devices, clicks, titles
+    assistant_factory, devices, clicks, titles
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     for label in clicks:
         button(assistant._nav.get_visible_page(), label).emit("clicked")
@@ -393,11 +447,8 @@ def test_each_page_forward_button_opens_the_next_step(
 
 @pytest.mark.parametrize("devices", [["CPU"], ["CPU", "NPU"]])
 def test_every_page_is_built_once_across_repeated_back_and_forward(
-    assistant_factory, monkeypatch, devices
+    assistant_factory, devices
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     built = [0] * len(assistant._builders)
     original = assistant._builders
@@ -426,14 +477,11 @@ def test_every_page_is_built_once_across_repeated_back_and_forward(
     assert [assistant._nav.find_page(f"step-{i}") for i in range(len(built))] == pages
 
 
-def test_reused_pages_keep_choices_and_refresh_ready_copy(
-    assistant, find_widget, monkeypatch
-):
+def test_reused_pages_keep_choices_and_refresh_ready_copy(assistant, find_widget):
     from gi.repository import Adw
 
-    from quoth import crash_reports, onboarding
+    from quoth import crash_reports
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant._advance()  # Try it
     assistant._advance()  # Shortcut
     shortcut = assistant._nav.get_visible_page()
@@ -462,10 +510,10 @@ def test_reused_pages_keep_choices_and_refresh_ready_copy(
     assert _label(ready, "Quoth is ready. Press Pause any time to dictate.")
 
 
-def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monkeypatch):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+def test_manual_shortcut_confirmation_survives_back_navigation(assistant_factory):
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     shortcut = assistant._nav.get_visible_page()
@@ -479,12 +527,12 @@ def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monke
     assert assistant._shortcut_status.get_label().startswith("Shortcut detected.")
 
 
-def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
+def test_a_detected_shortcut_is_read_out(assistant_factory):
     from gi.repository import Gtk
 
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     assistant._shortcut_status.announce = Mock()
@@ -496,37 +544,58 @@ def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
     )
 
 
-def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch):
+def test_copy_and_keyboard_settings_feedback_is_read_out(
+    assistant_factory, monkeypatch
+):
     from gi.repository import Gtk
 
-    from quoth import onboarding, shortcut_setup
+    from quoth import shortcut_setup
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
-    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", lambda: False)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
+    failures = []
+    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
     assistant._advance()
     assistant._advance()
     status = assistant._shortcut_status
+    assert status.get_visible() and status.get_label().startswith("Waiting:")
     status.announce = Mock()
     medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
-    assistant._copy_command("quoth --toggle")
-    copied = "Copied. Now bind it in your keyboard settings."
+    assistant._copy("quoth --toggle")
+    copied = "Copied. Follow the steps above to bind it."
     assert status.get_label() == copied
     status.announce.assert_called_once_with(copied, medium)
 
+    # The one button copies the command before the settings open.
     status.announce.reset_mock()
+    assistant._win.get_clipboard().set("something else")
     assistant._on_open_keyboard_settings(None)
+    assert clipboard_text(assistant._win) == shortcut_setup.TOGGLE_COMMAND
+    opened = (
+        "Command copied. Paste it into the new shortcut, then press your key to "
+        "test it."
+    )
+    assert status.get_label() == opened
+    status.announce.assert_called_once_with(opened, medium)
+
+    status.announce.reset_mock()
+    failures[0]()
     failed = shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
     assert status.get_label() == failed
     status.announce.assert_called_once_with(failed, medium)
 
+    # A launcher that fails once the key works leaves the confirmation standing.
+    assistant.notify_toggle_detected()
+    failures[0]()
+    assert status.get_label() == "Shortcut detected. You're ready to dictate."
+
 
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
-    assistant_factory, monkeypatch
+    assistant_factory,
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     portal = FakePortalShortcuts()
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
@@ -534,8 +603,8 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     shortcut = assistant._nav.get_visible_page()
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
-    assert not assistant._portal_manual_command.get_visible()
-    assert not hasattr(assistant, "_keycap")
+    assert not any(row.get_visible() for row in assistant._portal_line_rows.values())
+    assert not hasattr(assistant, "_keycaps")
     assert portal.configure_calls == 0
 
     portal.change("unbound")
@@ -562,13 +631,15 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     assert assistant._shortcut_status.get_label().startswith("Waiting:")
 
 
-def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
+def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory, monkeypatch):
+    # A desktop without a settings app, so the command shows as a line.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
     portal = FakePortalShortcuts(status="unavailable")
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
     assistant._advance()
 
-    assert assistant._portal_manual_command.get_visible()
+    assert all(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not assistant._portal_shortcut_modes.get_visible()
     assistant.notify_toggle_detected()
     assert assistant._shortcut_next.get_sensitive()
@@ -581,11 +652,17 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
 
 
 def test_portal_ready_copy_tracks_binding_and_skipped_setup(assistant_factory):
-    portal = FakePortalShortcuts(status="ready", binding="Press F8")
+    portal = FakePortalShortcuts(status="ready", binding="Ctrl+Alt+D")
     assistant = assistant_factory(portal_shortcuts=portal)
     ready = assistant._build_ready()
     assert _label(
-        ready, "Quoth is ready. Shortcut: Press F8. Use it any time to dictate."
+        ready, "Quoth is ready. Shortcut: Ctrl+Alt+D. Use it any time to dictate."
+    )
+
+    # Hyprland's portal confirms the key without naming it.
+    portal.change("ready")
+    assert _label(
+        ready, "Quoth is ready. Press the shortcut you bound to start dictating."
     )
 
     portal.change("unbound")
@@ -725,6 +802,19 @@ def test_closing_before_finish_does_not_activate(assistant, caplog):
     )
 
 
+def test_closing_the_ready_page_finishes_setup(assistant):
+    # The page says the window can close while the model downloads, so its X must
+    # not quit Quoth and stop the download.
+    activated = []
+    assistant._on_complete = activated.append
+    for _ in range(1, len(assistant._builders)):
+        assistant._advance()
+
+    assert assistant._on_close_request(None) is False
+    assert len(activated) == 1
+    assert assistant._config.onboarding_complete
+
+
 def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assistant = assistant_factory(devices=["CPU", "NPU"])
     assistant.set_motion_enabled(True)
@@ -742,6 +832,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert assistant._privacy._motion
     assert assistant._ready_mark._motion
     assert assistant._ready_ripple._motion
+    assert assistant._ready_bar._motion_enabled
 
     assistant.set_motion_enabled(False)
     assert not assistant._try_it._motion_enabled
@@ -750,6 +841,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert not assistant._privacy._motion
     assert not assistant._ready_mark._motion
     assert not assistant._ready_ripple._motion
+    assert not assistant._ready_bar._motion_enabled
 
 
 @pytest.mark.parametrize("motion_enabled", [True, False])
@@ -884,6 +976,26 @@ def test_the_shortcut_page_names_the_modes_as_settings_does(assistant):
     ]
 
 
+def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_WIDTH
+
+    # Five keys: every modifier and the key.
+    assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
+    assistant._build_shortcut_native()
+    assert assistant._keycaps.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
+
+
+def _caps_pressed(assistant) -> set[bool]:
+    caps = descendants(assistant._keycaps)
+    return {
+        "pressed" in cap.get_css_classes()
+        for cap in caps
+        if "quoth-keycap" in cap.get_css_classes()
+    }
+
+
 class TestShortcutDemo:
     @pytest.fixture
     def press(self, assistant):
@@ -932,17 +1044,12 @@ class TestShortcutDemo:
     def test_hold_listens_until_the_key_is_let_go(self, assistant, press):
         assistant._config.mode = "push-to-hold"
         assert press(True).startswith("Listening")
-        assert "pressed" in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {True}
         assert press(False).startswith("That's it")
-        assert "pressed" not in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {False}
 
 
-def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
+def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_factory):
     benchmark = FakeBenchmark()
     activated = []
     assistant = assistant_factory(
@@ -970,12 +1077,7 @@ def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
     assert optimize_page.get_can_pop()
 
 
-def test_a_run_that_lands_after_close_touches_no_widgets(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
+def test_a_run_that_lands_after_close_touches_no_widgets(assistant_factory):
     benchmark = FakeBenchmark()
     engine = fake_engine()
     assistant = assistant_factory(
@@ -991,3 +1093,27 @@ def test_a_run_that_lands_after_close_touches_no_widgets(
     optimize._optimize = None
     optimize._stack = None
     benchmark.finish(object())
+
+
+def test_copying_a_portal_line_says_so_while_the_shortcut_needs_its_key(
+    assistant_factory, monkeypatch
+):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts(status="needs-key")
+    portal.version = 1
+    assistant = assistant_factory(portal_shortcuts=portal)
+    assistant._advance()
+    assistant._advance()
+    clipboard = Mock()
+    monkeypatch.setattr(assistant._win, "get_clipboard", lambda: clipboard)
+
+    rows = [r for r in assistant._portal_line_rows.values() if r.get_visible()]
+    assert len(rows) == 2
+    # Nothing to say yet, so the status leaves no gap below the lines.
+    assert not assistant._shortcut_status.get_visible()
+    from gi.repository import Gtk
+
+    next(w for w in descendants(rows[0]) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once()
+    assert assistant._shortcut_status.get_visible()
+    assert assistant._shortcut_status.get_label().startswith("Copied")

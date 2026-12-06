@@ -188,45 +188,28 @@ class TestState:
 
 
 class TestCurrentChannel:
-    @staticmethod
-    def _clear(monkeypatch):
+    # Runtime markers beat the build stamp, and QUOTH_CHANNEL beats everything.
+    @pytest.mark.parametrize(
+        ("env", "flatpak", "stamp", "channel"),
+        [
+            ({"QUOTH_CHANNEL": "deb"}, True, "aur", "deb"),
+            ({}, True, "aur", "flatpak"),
+            ({"SNAP": "/snap/quoth/42"}, False, "aur", "snap"),
+            ({"APPIMAGE": "/tmp/Quoth.AppImage"}, False, "aur", "appimage"),
+            ({}, False, "aur", "aur"),
+            ({}, False, None, "unknown"),
+        ],
+    )
+    def test_names_how_this_build_is_installed(
+        self, monkeypatch, env, flatpak, stamp, channel
+    ):
         for var in ("QUOTH_CHANNEL", "SNAP", "APPIMAGE"):
             monkeypatch.delenv(var, raising=False)
-
-    def test_env_override_beats_everything(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setenv("QUOTH_CHANNEL", "deb")
-        monkeypatch.setattr(updates, "in_flatpak", lambda: True)
-        assert updates.current_channel() == "deb"
-
-    def test_flatpak_runtime_marker(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setattr(updates, "in_flatpak", lambda: True)
-        assert updates.current_channel() == "flatpak"
-
-    def test_snap_runtime_marker(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setattr(updates, "in_flatpak", lambda: False)
-        monkeypatch.setenv("SNAP", "/snap/quoth/42")
-        assert updates.current_channel() == "snap"
-
-    def test_appimage_runtime_marker(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setattr(updates, "in_flatpak", lambda: False)
-        monkeypatch.setenv("APPIMAGE", "/tmp/Quoth.AppImage")
-        assert updates.current_channel() == "appimage"
-
-    def test_build_stamp_when_no_runtime_marker(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setattr(updates, "in_flatpak", lambda: False)
-        monkeypatch.setattr(updates, "_read_stamp", lambda: "aur")
-        assert updates.current_channel() == "aur"
-
-    def test_unknown_when_nothing_detected(self, monkeypatch):
-        self._clear(monkeypatch)
-        monkeypatch.setattr(updates, "in_flatpak", lambda: False)
-        monkeypatch.setattr(updates, "_read_stamp", lambda: None)
-        assert updates.current_channel() == "unknown"
+        for var, value in env.items():
+            monkeypatch.setenv(var, value)
+        monkeypatch.setattr(updates, "in_flatpak", lambda: flatpak)
+        monkeypatch.setattr(updates, "_read_stamp", lambda: stamp)
+        assert updates.current_channel() == channel
 
 
 class TestUpdateHint:

@@ -5,7 +5,10 @@
 
 from unittest.mock import Mock
 
+from quoth.calibration import Report
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import FakeBenchmark, accessible_mismatch, shown_texts
 
 
@@ -168,3 +171,76 @@ def test_optimize_failed_cells_are_distinct_from_a_whole_run_failure(display):
     )
     assert page._field.state == "idle"
     settle_progress.assert_called_once_with(1.0)
+
+
+def test_npu_encoders_download_first_and_a_failure_says_what_to_do(display):
+    from quoth import calibration
+
+    benchmark = FakeBenchmark()
+    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
+    page._start()
+    progress = DownloadProgress(0.5, 5, 10, 0.0, encoder=True)
+    benchmark.on_fetch("small", progress)
+    assert page._current.get_label() == format_download_progress(progress)
+    benchmark.on_fetch("small", DownloadProgress(1.0, 0, 0, 0.0))
+    assert page._current.get_label() == calibration.measuring_label("small", "NPU")
+
+    failed = calibration.CellResult(False, skipped=True)
+    benchmark.on_progress(1, 2, "small", "NPU", failed)
+    benchmark.on_progress(2, 2, "small", "CPU", calibration.CellResult(True, 900.0))
+    benchmark.finish(
+        calibration.Report("fp", {"small|CPU": calibration.CellResult(True, 900.0)})
+    )
+
+    assert calibration.MISSING_NOTE in shown_texts(page.content)
+
+
+def test_a_download_before_the_run_owns_the_bar_and_caption(display):
+    benchmark = FakeBenchmark()
+    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
+    page._start()
+    benchmark.on_fetch("small", DownloadProgress(0.25, 5, 20, 0.0))
+    assert page._bar.get_fraction() == 0.25
+    assert "Measuring how fast each device runs." not in shown_texts(page.content)
+
+    benchmark.on_fetch("small", DownloadProgress(1.0, 0, 0, 0.0))
+    assert "Measuring how fast each device runs." in shown_texts(page.content)
+    assert page._bar.get_fraction() < 0.5  # creeping toward the first device anew
+
+
+def test_a_skip_during_the_download_leaves_optimize_available(display):
+    # Cancelling a download ends the run at once, inside the skip.
+    benchmark = FakeBenchmark()
+    page = _optimize_page(
+        devices=["NPU", "CPU"],
+        start=benchmark,
+        cancel=lambda: benchmark.finish(Report("fp", {})),
+    )
+    page._start()
+    benchmark.on_fetch("small", DownloadProgress(0.5, 5, 10, 0.0))
+    page._skip()
+    assert page._optimize.get_sensitive()
+
+
+def test_closing_without_a_run_leaves_other_runs_alone(display):
+    cancelled = []
+    page = _optimize_page(cancel=lambda: cancelled.append(True))
+    page.close()
+    assert cancelled == []
+
+
+def test_a_download_already_running_shows_at_once_after_a_skip(display):
+    benchmark = FakeBenchmark()
+    progress = DownloadProgress(0.5, 5, 10, 0.0, encoder=True)
+
+    def joined(models, devices, on_fetch, on_progress, on_done):
+        benchmark(models, devices, on_fetch, on_progress, on_done)
+        on_fetch("small", progress)  # catching up with a transfer already running
+        return True
+
+    page = _optimize_page(devices=["NPU", "CPU"], start=joined)
+    page._start()
+    page._skip()
+    benchmark.finish(None)
+    page._start()
+    assert page._current.get_label() == format_download_progress(progress)

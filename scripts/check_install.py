@@ -27,7 +27,7 @@ from pathlib import Path
 
 _DYNAMIC_ENTRY = re.compile(r"\((NEEDED|RPATH|RUNPATH)\)[^[]*\[(.*)\]\s*$")
 _APP_ID = "dev.quoth.Quoth"
-_SENTRY_VERSION = "2.72.0"
+_SENTRY_VERSION = "3.0.2"
 _URLLIB3_FLOOR = "1.26.11"
 _PROBE_TIMEOUT_S = 5
 _CPU_MODULES = (
@@ -111,16 +111,15 @@ _FLATPAK_NOTICES = (
     "openvino/LICENSE",
     "wl-clipboard/COPYING",
     "wl-clipboard/PROTOCOL-NOTICES",
-    "libportal/COPYING",
     "wtype/LICENSE",
     "wtype/PROTOCOL-NOTICES",
     "ydotool/LICENSE",
-    "pygobject/COPYING",
     "intel-npu-driver/LICENSE.md",
     "intel-npu-driver/third-party-programs.txt",
     "intel-npu-compiler/LICENSE",
     "intel-npu-compiler/LICENSE.llvm",
     "level-zero/LICENSE",
+    "libquadmath/COPYING.LIB",
 )
 # A bundled library's notice must carry the terms of what it compiles in; a row
 # applies where its library is bundled.
@@ -794,6 +793,26 @@ def _installed_smoke(
             not missing_data,
             ", ".join(missing_data),
         )
+        # The bus runs its Exec line when the shortcut command finds no instance, so
+        # it must name this package's own `quoth`.
+        service = share / "dbus-1" / "services" / f"{_APP_ID}.service"
+        try:
+            lines = dict(
+                line.split("=", 1)
+                for line in service.read_text().splitlines()
+                if "=" in line
+            )
+        except OSError as error:
+            _check("D-Bus service file", False, str(error))
+        else:
+            argv = shlex.split(lines.get("Exec", ""))
+            _check(
+                "D-Bus service file",
+                lines.get("Name") == _APP_ID
+                and argv == [str(prefix / "bin" / "quoth"), "--gapplication-service"]
+                and os.access(argv[0], os.X_OK),
+                repr(lines),
+            )
         license_root = prefix / "share" / "licenses"
         lucide_notice = license_root / "quoth" / "LICENSE.lucide-icons"
         _check(
@@ -1046,18 +1065,6 @@ def _installed_smoke(
     try:
         import gi
 
-        if package_channel == "flatpak":
-            from gi import _gi
-
-            _check(
-                "PyGObject uses bundled ownership fix",
-                all(
-                    Path(path).resolve().is_relative_to("/app")
-                    for path in (gi.__file__, _gi.__file__)
-                ),
-                f"{gi.__file__}; {_gi.__file__}",
-            )
-
         gi.require_foreign("cairo")
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
@@ -1083,49 +1090,6 @@ def _installed_smoke(
                 _check("packaged VP9 WebM prepares", False, str(error))
             else:
                 _check("packaged VP9 WebM prepares", media_ok, media_detail)
-
-        if package_channel == "flatpak":
-            try:
-                gi.require_version("Xdp", "1.0")
-                from gi.repository import Xdp
-            except (ImportError, ValueError) as error:
-                _check("Xdp portal API imports", False, str(error))
-            else:
-                xdp_methods = {
-                    "Portal": (
-                        "initable_new",
-                        "create_global_shortcuts_session",
-                        "create_global_shortcuts_session_finish",
-                        "request_background",
-                        "request_background_finish",
-                    ),
-                    "GlobalShortcut": ("new",),
-                    "GlobalShortcutAssigned": (
-                        "get_shortcut_id",
-                        "get_trigger_description",
-                    ),
-                    "GlobalShortcutsSession": (
-                        "get_session",
-                        "bind_shortcuts",
-                        "bind_shortcuts_finish",
-                        "configure_shortcuts",
-                        "configure_shortcuts_finish",
-                        "close",
-                    ),
-                    "Session": ("close",),
-                }
-                missing_xdp = [
-                    f"{class_name}.{method}"
-                    for class_name, methods in xdp_methods.items()
-                    for method in methods
-                    if not hasattr(getattr(Xdp, class_name, None), method)
-                ]
-                _check(
-                    "Xdp portal API imports",
-                    not missing_xdp,
-                    ", ".join(missing_xdp)
-                    or "GI symbols present; portal access not tested",
-                )
 
     # The capture stack: the Gst typelib and every element of the real pipeline (source,
     # convert, resample, tee, level, appsink). Built and torn down, never started, so it

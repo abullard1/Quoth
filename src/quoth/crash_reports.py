@@ -55,6 +55,7 @@ _enabled = False
 _reported: set[tuple] = set()
 _device: str | None = None
 _openvino_active: bool | None = None
+_context_warned = False
 
 
 def set_enabled(enabled: bool) -> None:
@@ -119,7 +120,8 @@ def report_native_crash() -> None:
         "mechanism": {"type": "faulthandler", "handled": False},
     }
     context = _crashed_context()
-    if frames := _native_frames(stack, Path(_scrub(context.pop("package")))):
+    package = Path(paths.escaped(_scrub(context.pop("package"))))
+    if frames := _native_frames(stack, package):
         exception["stacktrace"] = {"frames": frames}
     # The cause joins the grouping, since a crash on a thread Python doesn't run (a
     # ggml or driver worker) has no frames of its own: the check ggml failed, from the
@@ -158,9 +160,12 @@ def _options() -> dict:
         "dsn": DSN,
         "release": release,
         "environment": environment,
-        "send_default_pii": False,
-        "include_local_variables": False,
-        "include_source_context": False,
+        # The other categories have no source among the integrations allowed below.
+        "data_collection": {
+            "user_info": False,
+            "stack_frame_variables": False,
+            "frame_context_lines": 0,
+        },
         "server_name": "",
         "max_breadcrumbs": 0,
         "auto_session_tracking": False,
@@ -181,9 +186,8 @@ def _options() -> dict:
             AtexitIntegration(),
             LoguruIntegration(
                 level=None,
+                breadcrumb_level=None,
                 event_level=40,
-                sentry_logs_level=None,
-                capture_sentry_logs=False,
                 # A callable keeps loguru from appending the traceback, values and all.
                 event_format=lambda _record: "{message}",
             ),
@@ -244,10 +248,15 @@ def _run_tags() -> dict[str, str]:
 
 def save_context() -> None:
     """Keep this run's release and tags beside crash.log, for a native crash."""
+    global _context_warned
     try:
         log.crash_context.write_text(json.dumps(_context()))
     except OSError as e:
-        logger.debug("Crash context not saved ({})", e)
+        # Every device or context change saves again, so a full disk warns once.
+        (logger.debug if _context_warned else logger.warning)(
+            "Crash context not saved ({})", e
+        )
+        _context_warned = True
 
 
 def _context() -> dict:
@@ -368,7 +377,10 @@ def _user_directory() -> re.Pattern | None:
         user = getpass.getuser()
     except (OSError, KeyError):
         return None
-    return re.compile(rf"(?<!\w){re.escape(user)}(?!\w)") if user else None
+    if not user:
+        return None
+    names = "|".join(re.escape(name) for name in {user, paths.escaped(user)})
+    return re.compile(rf"(?<!\w)(?:{names})(?!\w)")
 
 
 def _scrub(value):
