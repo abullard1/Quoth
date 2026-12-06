@@ -11,6 +11,8 @@ from unittest.mock import Mock
 import pytest
 
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import (
     FakeBenchmark,
     FakePortalShortcuts,
@@ -20,6 +22,7 @@ from tests.support import (
     descendants,
     fake_engine,
     legibility,
+    shown_texts,
     wait_until,
 )
 
@@ -128,16 +131,26 @@ def ready_download(assistant, monkeypatch):
 
 _DOWNLOADING = (
     "Almost ready",
-    "Your speech model is still downloading in the background. "
-    "Dictation will be ready when it finishes.",
+    "The speech model is still downloading. You can close this window. "
+    "Quoth will tell you when dictation is ready.",
+    "Close",
+    True,
 )
-_READY = ("You're all set!", "Quoth is ready. Press F13 any time to dictate.")
+_READY = (
+    "You're all set!",
+    "Quoth is ready. Press F13 any time to dictate.",
+    "Start dictating",
+    False,
+)
 
 
-def _ready_copy(assistant) -> tuple[str, str]:
+def _ready_copy(assistant) -> tuple[str, str, str, bool]:
+    """The page's title, description, main button and whether progress shows."""
     return (
         assistant._ready_title.get_label(),
         assistant._ready_description.get_label(),
+        assistant._ready_start.get_label(),
+        assistant._ready_progress.get_visible(),
     )
 
 
@@ -299,6 +312,9 @@ def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
 
     assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 1
+    progress = DownloadProgress(0.5, 40_000_000, 80_000_000, 1_000_000.0)
+    download.call_args.kwargs["on_progress"](progress)
+    assert _label(assistant._ready_progress, format_download_progress(progress))
 
     download.call_args.kwargs[outcome](*([] if outcome == "on_done" else ["failed"]))
     assert _ready_copy(assistant) == _READY
@@ -311,6 +327,35 @@ def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
     page.emit("shown")
     assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 2
+
+
+def test_close_during_the_download_does_not_claim_to_start(ready_download):
+    from unittest.mock import patch
+
+    assistant, page, _download, _background = ready_download
+    page.emit("shown")
+    with patch.object(assistant, "_finish") as finish:
+        button(page, "Close").emit("clicked")
+    finish.assert_called_once_with()
+    assert "Starting…" not in shown_texts(page)
+
+
+def test_the_downloading_ready_page_fits_the_default_window(ready_download):
+    from gi.repository import Gtk
+
+    assistant, page, download, _background = ready_download
+    window = assistant._win
+    assistant._nav.replace([page])
+    window.present()
+    wait_until(page.get_mapped)
+    download.call_args.kwargs["on_progress"](
+        DownloadProgress(0.5, 61_500_000, 81_800_000, 438_800.0)
+    )
+    Gtk.test_widget_wait_for_draw(window)
+
+    [scroller] = [w for w in descendants(page) if isinstance(w, Gtk.ScrolledWindow)]
+    scroll = scroller.get_vadjustment()
+    assert scroll.get_upper() <= scroll.get_page_size()
 
 
 def test_ready_does_not_restart_cancelled_download(ready_download):
@@ -745,6 +790,19 @@ def test_closing_before_finish_does_not_activate(assistant, caplog):
     )
 
 
+def test_closing_the_ready_page_finishes_setup(assistant):
+    # The page says the window can close while the model downloads, so its X must
+    # not quit Quoth and stop the download.
+    activated = []
+    assistant._on_complete = activated.append
+    for _ in range(1, len(assistant._builders)):
+        assistant._advance()
+
+    assert assistant._on_close_request(None) is False
+    assert len(activated) == 1
+    assert assistant._config.onboarding_complete
+
+
 def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assistant = assistant_factory(devices=["CPU", "NPU"])
     assistant.set_motion_enabled(True)
@@ -762,6 +820,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert assistant._privacy._motion
     assert assistant._ready_mark._motion
     assert assistant._ready_ripple._motion
+    assert assistant._ready_bar._motion_enabled
 
     assistant.set_motion_enabled(False)
     assert not assistant._try_it._motion_enabled
@@ -770,6 +829,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert not assistant._privacy._motion
     assert not assistant._ready_mark._motion
     assert not assistant._ready_ripple._motion
+    assert not assistant._ready_bar._motion_enabled
 
 
 @pytest.mark.parametrize("motion_enabled", [True, False])

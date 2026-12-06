@@ -55,9 +55,11 @@ from quoth.backdrop import Backdrop
 from quoth.calibration import StartFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from quoth.downloads import DownloadCoordinator, Subscription
 from quoth.models import MODELS_BY_NAME, ModelManager
 from quoth.optimize import OptimizePage
+from quoth.progress import SmoothProgressBar
 from quoth.recording import RecordingController
 from quoth.resolution import provision_for
 from quoth.scheduler import guarded
@@ -85,7 +87,9 @@ _SHORTCUT_WIDTH = 840
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
-_READY_MARK_PX = 128
+# The About dialog's size, small enough that the page fits the default window with
+# the download's progress and the support note.
+_READY_MARK_PX = 96
 _PRIVACY_RING_PX = 220
 _PRIVACY_ROOMY = "min-width: 700sp and min-height: 500sp"
 # The copy arriving after the mark lands: each line rises a little as it fades
@@ -207,6 +211,7 @@ class OnboardingAssistant:
         self._privacy: Breakwater | None = None
         self._ready_mark: AnimationView | None = None
         self._ready_ripple: Ripple | None = None
+        self._ready_bar: SmoothProgressBar | None = None
 
         # The native shortcut page's demo: the key held, and dictation listening.
         self._key_down = False
@@ -223,6 +228,8 @@ class OnboardingAssistant:
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
+        self._ready_progress: Gtk.Box | None = None
+        self._ready_start: Gtk.Button | None = None
 
         # The Optimize step, built when its page is first constructed.
         self._optimize: OptimizePage | None = None
@@ -294,6 +301,11 @@ class OnboardingAssistant:
         """
         if self._closed:
             return False
+        # The ready page's X is its Close: the page says the window can go while the
+        # model downloads, so finishing keeps Quoth up to complete it.
+        last = f"step-{len(self._builders) - 1}"
+        if self._nav.get_visible_page().get_tag() == last:
+            self._finish()
         self._closed = True
         if not self._finished:
             # Without the hold activation takes, the app quits once this window goes.
@@ -346,6 +358,8 @@ class OnboardingAssistant:
             self._ready_ripple.set_motion_enabled(enabled)
         if self._ready_mark is not None:
             self._ready_mark.set_motion_enabled(enabled)
+        if self._ready_bar is not None:
+            self._ready_bar.set_motion_enabled(enabled)
         if self._intro is not None:
             self._intro.set_motion_enabled(enabled)
         if not enabled:
@@ -1187,10 +1201,32 @@ class OnboardingAssistant:
         emblem = Gtk.Overlay(child=ripple)
         emblem.add_overlay(mark)
         column = brand.status_column(emblem, "You're all set!", "")
+        # The longest status page: centred, it keeps its air when the window has
+        # room, and its own margins stay small so the support note fits by default.
+        column.set_margin_top(12)
+        column.set_margin_bottom(12)
         description = column.get_last_child()
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
+        # The download's progress, shown while the speech model is still on its way.
+        bar = self._ready_bar = SmoothProgressBar(motion_enabled=self._motion_enabled)
+        bar.update_property([Gtk.AccessibleProperty.LABEL], ["Download progress"])
+        progress_text = Gtk.Label(label="Downloading…", wrap=True)
+        progress_text.add_css_class("dim-label")
+        progress_text.add_css_class("caption")
+        self._ready_progress = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12
+        )
+        self._ready_progress.append(bar)
+        self._ready_progress.append(progress_text)
+        column.append(self._ready_progress)
         download_subscription = None
+
+        def show_progress(progress: DownloadProgress) -> None:
+            bar.glide_to(progress.fraction)
+            text = format_download_progress(progress)
+            progress_text.set_label(text)
+            bar.update_property([Gtk.AccessibleProperty.DESCRIPTION], [text])
 
         def stop_watching(*_args) -> bool:
             nonlocal download_subscription
@@ -1208,7 +1244,7 @@ class OnboardingAssistant:
         content = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER
         )
-        content.set_margin_top(24)
+        content.set_margin_top(12)
         if presentation.suggests_native_overlay():
             content.append(self._native_overlay_hint())
         content.append(self._support_hint())
@@ -1222,10 +1258,15 @@ class OnboardingAssistant:
         settings_btn.add_css_class("flat")
         start_btn, _set_busy = _busy_button("Start dictating")
         start_btn.add_css_class("suggested-action")
+        self._ready_start = start_btn
 
-        def _on_start(_btn: Gtk.Button) -> None:
+        def _on_start(btn: Gtk.Button) -> None:
             settings_btn.set_sensitive(False)
-            _set_busy()
+            # Closing while the model downloads starts nothing to wait for.
+            if self._downloads.is_downloading(self._config.model):
+                btn.set_sensitive(False)
+            else:
+                _set_busy()
             self._finish()
 
         def _on_settings(_btn: Gtk.Button) -> None:
@@ -1259,6 +1300,7 @@ class OnboardingAssistant:
                 download_subscription = self._downloads.start_or_join(
                     model,
                     provision_for(model, self._config.device, self._model_mgr),
+                    on_progress=show_progress,
                     on_done=download_ended,
                     on_error=download_ended,
                 )
@@ -1282,12 +1324,17 @@ class OnboardingAssistant:
             return
         model = self._config.model
         # An NPU download can still be fetching the encoder after the model file lands.
-        if self._downloads.is_downloading(model):
+        downloading = self._downloads.is_downloading(model)
+        self._ready_progress.set_visible(downloading)
+        # Both finish setup; while the model downloads there is nothing to start yet.
+        if not self._finished:
+            self._ready_start.set_label("Close" if downloading else "Start dictating")
+        if downloading:
             # The shortcut waits for the finished page: pressing it now is refused.
             self._ready_title.set_label("Almost ready")
             self._ready_description.set_label(
-                "Your speech model is still downloading in the background. "
-                "Dictation will be ready when it finishes."
+                "The speech model is still downloading. You can close this window. "
+                "Quoth will tell you when dictation is ready."
             )
             return
         if not self._model_mgr.is_downloaded(model):
