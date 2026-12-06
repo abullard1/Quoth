@@ -36,6 +36,7 @@ from quoth.recording import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow
+from quoth.shortcut_setup import TOGGLE_COMMAND
 from quoth.skin_runtime import SkinRuntime
 from quoth.sound import SoundPlayer
 from quoth.tray import QuothTray
@@ -66,12 +67,14 @@ def _make_app():
     app._controller.context_status = None
     app._listener = create_autospec(KeyListener, instance=True)
     app._shutting_down = False
+    app._last_toggle_at = float("-inf")
     app._noted_fallbacks = set()
     app._paste_failures_explained = set()
     app._typing_setup_shown = False
     app._device = "CPU"
     app._portal_shortcuts = None
     app._onboarding = None
+    app._benchmark_fetch = None
     app._input_live = True
     app._sound = create_autospec(SoundPlayer, instance=True)
     app._config = Config()
@@ -128,7 +131,6 @@ class TestListenerLifecycle:
         app = _make_app()
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -156,7 +158,6 @@ class TestListenerLifecycle:
         # The listener's report, as the main loop runs it.
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -326,7 +327,6 @@ class TestListenerLifecycle:
         app._settings_window = _spec(SettingsWindow) if window else None
         message = "Keyboard capture couldn't start. Restart Quoth to try again."
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.side_effect = RuntimeError("no new thread")
@@ -415,7 +415,6 @@ class TestListenerLifecycle:
             return _spec(KeyListener, **{"start.return_value": True})
 
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", side_effect=listener),
         ):
             app._start_listener()
@@ -427,7 +426,6 @@ class TestListenerLifecycle:
         app._listener = None
         app._settings_window = _spec(SettingsWindow)
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.return_value = False
@@ -1411,6 +1409,7 @@ def _stub_start(monkeypatch, app):
     monkeypatch.setattr("quoth.app.brand.install", MagicMock())
     monkeypatch.setattr("quoth.app.WaveformPill", create_autospec(WaveformPill))
     monkeypatch.setattr("quoth.app.environment.in_flatpak", lambda: False)
+    monkeypatch.setattr("quoth.app.keyboard_available", lambda: True)
     monkeypatch.setattr(
         "quoth.app.RecordingController", create_autospec(RecordingController)
     )
@@ -1461,6 +1460,22 @@ class TestActivation:
         # The reset happens before changes are logged, so it says so itself.
         reset = "Launch at login set to False: the autostart entry is missing, hidden "
         assert any(m.startswith(reset) for m in caplog.messages) is reads
+
+    @pytest.mark.parametrize("readable", [True, False])
+    def test_the_portal_is_the_hotkey_only_where_quoth_cannot_read_keys(
+        self, monkeypatch, readable
+    ):
+        portal = not readable
+        app = _make_app()
+        _stub_start(monkeypatch, app)
+        app._config.portal_shortcut_enabled = True
+        monkeypatch.setattr("quoth.app.keyboard_available", lambda: readable)
+        session = create_autospec(PortalShortcuts)
+        monkeypatch.setattr("quoth.app.PortalShortcuts", session)
+        app._start()
+        assert (app._portal_shortcuts is not None) is portal
+        if portal:
+            session.return_value.start.assert_called_once_with(restore=True)
 
     @pytest.mark.parametrize(
         ("onboarded", "models", "onboards"),
@@ -1697,6 +1712,16 @@ class TestActivation:
         app._onboarding.present.assert_called_once_with()
         app._open_benchmark.assert_not_called()
 
+    def test_the_optimize_offer_starts_quoth_first(self):
+        # A notification left from an earlier session can start Quoth through the bus.
+        app = _make_app()
+        calls = []
+        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
+        app._settings_window = None
+        app._on_run_benchmark(None, None)
+        assert calls == ["start", "settings"]
+
     def test_settings_waits_for_onboarding(self):
         # It would change the model, device or hotkey that setup is choosing.
         app = _make_app()
@@ -1719,10 +1744,19 @@ class TestActivation:
                 _spec(KeyListener, state=ListenerState.AVAILABLE),
                 ("KEY_F13", "tap-to-toggle", "CPU"),
             ),
-            (None, None, ("quoth --toggle",)),
-            (None, _spec(KeyListener, state=ListenerState.FAILED), ("quoth --toggle",)),
+            (None, None, (TOGGLE_COMMAND,)),
+            (
+                None,
+                _spec(KeyListener, state=ListenerState.FAILED),
+                (TOGGLE_COMMAND,),
+            ),
+            (
+                _spec(PortalShortcuts, status="unavailable", binding=""),
+                None,
+                (TOGGLE_COMMAND,),
+            ),
         ],
-        ids=["portal", "listener", "toggle", "failed-listener"],
+        ids=["portal", "listener", "toggle", "failed-listener", "no-portal"],
     )
     def test_the_ready_line_says_how_to_dictate(
         self, caplog, shortcuts, listener, shown
@@ -1765,6 +1799,42 @@ class TestRequestToggle:
         app._request_toggle()
         app._start.assert_called_once()
         app.activate.assert_not_called()
+
+    @staticmethod
+    def _toggle_at(app, monkeypatch, at):
+        monkeypatch.setattr("quoth.app.time.monotonic", lambda: at)
+        app._request_toggle()
+
+    def test_a_held_key_is_one_press(self, monkeypatch):
+        # The first repeat after the repeat delay, two close behind, one 0.84 s later;
+        # then the key is released and pressed again over a second on.
+        app = _make_app()
+        app._controller.state = RecordingState.IDLE
+        for at in (100.0, 100.6, 100.63, 100.66, 101.5):
+            self._toggle_at(app, monkeypatch, at)
+        app._controller.state = RecordingState.RECORDING
+        self._toggle_at(app, monkeypatch, 102.6)
+        app._controller.start.assert_called_once()
+        app._controller.stop.assert_called_once()
+
+    def test_repeats_queued_behind_a_slow_start_are_one_press(self, monkeypatch):
+        app = _make_app()
+        app._controller = None
+        app.activate = MagicMock()
+        clock = [100.0]
+        monkeypatch.setattr("quoth.app.time.monotonic", lambda: clock[0])
+
+        def start():
+            clock[0] = 103.0
+            app._controller = create_autospec(RecordingController, instance=True)
+            app._controller.state = RecordingState.IDLE
+
+        app._start = MagicMock(side_effect=start)
+        app._request_toggle()
+        clock[0] = 103.01
+        app._request_toggle()
+        app._start.assert_called_once()
+        app._controller.start.assert_not_called()
 
 
 class TestScriptCommands:
@@ -2085,6 +2155,59 @@ class TestCalibrationNotices:
         )
 
 
+class TestBenchmarkFetchesNpuEncoders:
+    """A benchmark whose model lacks its NPU encoder fetches it before it measures."""
+
+    @pytest.fixture(autouse=True)
+    def _npu(self, detected_devices):
+        detected_devices.append("NPU")
+
+    def _app(self):
+        app = _prep_app(device="NPU")
+        app._model_mgr.has_openvino.return_value = False
+        app._controller.calibrate.return_value = True
+        self.waiters = []  # what waits for the engine, as a dictation holds it
+        app._controller.when_idle.side_effect = self.waiters.append
+        return app
+
+    def test_it_measures_once_the_download_ends(self):
+        app = self._app()
+        on_done = MagicMock()
+        assert app._start_benchmark(
+            ["small"], ["NPU", "CPU"], MagicMock(), MagicMock(), on_done
+        )
+        assert app._downloads.start_or_join.call_args.args == ("small", "NPU")
+        app._controller.calibrate.assert_not_called()
+        # Busy until the run itself starts: no second benchmark joins the download.
+        assert not app._start_benchmark(["small"], ["NPU"], *[MagicMock()] * 3)
+
+        app._downloads.start_or_join.call_args.kwargs["on_done"]()  # files still absent
+        app._controller.calibrate.assert_not_called()  # a dictation holds the engine
+        self.waiters.pop()()
+        app._controller.calibrate.assert_called_once()
+        on_done.assert_not_called()
+
+    @pytest.mark.parametrize("download_ended", [False, True])
+    def test_cancel_before_the_run_starts_measures_nothing(self, download_ended):
+        app = self._app()
+        on_done = MagicMock()
+        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
+        app._apply_effective_device = MagicMock()
+        download = app._downloads.start_or_join
+        if download_ended:
+            download.call_args.kwargs["on_done"]()
+
+        app._cancel_benchmark()
+        for waiter in self.waiters:
+            waiter()
+
+        if not download_ended:
+            download.return_value.cancel.assert_called_once_with()
+        app._controller.calibrate.assert_not_called()
+        on_done.assert_called_once()
+        assert on_done.call_args.args[0].cells == {}
+
+
 class TestPrepareGateWiring:
     """How the app drives the gate; `test_prepare.py` tests the gate's own rules."""
 
@@ -2110,13 +2233,18 @@ class TestPrepareGateWiring:
         app = self._app_with_gate("NPU")
         app._gate.raise_for("small", "NPU")
         assert (
-            app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock()) is False
+            app._start_benchmark(
+                ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+            )
+            is False
         )
         assert "Benchmark refused: NPU preparation in progress" in caplog.messages
         app._controller.calibrate.assert_not_called()
         app._gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
         app._controller.calibrate.return_value = True
-        assert app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock())
+        assert app._start_benchmark(
+            ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+        )
         app._controller.calibrate.assert_called_once()
 
     def test_switch_to_slow_device_prepares_it(self):
@@ -2608,13 +2736,10 @@ class TestPortalRecordingBridges:
         app._notice = MagicMock()
         return app
 
-    def test_flatpak_does_not_start_native_listener(self):
+    def test_a_portal_hotkey_starts_no_native_listener(self):
         app = self._app()
         app._listener = None
-        with (
-            patch("quoth.app.evdev_available", return_value=True),
-            patch("quoth.app.KeyListener") as listener,
-        ):
+        with patch("quoth.app.KeyListener") as listener:
             app._start_listener()
         listener.assert_not_called()
 
@@ -2709,30 +2834,13 @@ class TestRecentDictations:
 
 
 class TestPortalIntent:
-    def test_binding_approval_survives_restart(self, tmp_path):
+    @pytest.mark.parametrize("restore", [True, False])
+    def test_the_next_launch_binds_what_the_session_would_rebind(self, restore):
         app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
+        app._config.portal_shortcut_enabled = not restore
+        app._portal_shortcuts = _spec(PortalShortcuts, status="ready", restore=restore)
         app._on_portal_status()
-        assert Config().portal_shortcut_enabled is True
-        app._portal_shortcuts.status = "denied"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
-
-    def test_a_shortcut_without_a_key_is_rebound_at_login(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = False
-        app._portal_shortcuts = _spec(PortalShortcuts, status="needs-key")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
-
-    def test_transient_error_does_not_erase_previous_intent(self):
-        app = _make_app()
-        app._notice = MagicMock()
-        app._config.portal_shortcut_enabled = True
-        for status in ("checking", "requesting", "unavailable", "error"):
-            app._portal_shortcuts = _spec(PortalShortcuts, status=status)
-            app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
+        assert Config().portal_shortcut_enabled is restore
 
     def test_a_shortcut_that_fails_to_restore_asks_for_setup(self):
         app = _make_app()
@@ -2759,21 +2867,6 @@ class TestPortalIntent:
         app._on_portal_status()
         app._notice.assert_not_called()
 
-    def test_unexpected_close_requires_explicit_setup_after_restart(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = True
-        app._portal_shortcuts = _spec(PortalShortcuts, status="closed")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is False
-
-    def test_removed_binding_is_not_restored_on_restart(self, tmp_path):
-        app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
-        app._on_portal_status()
-        app._portal_shortcuts.status = "unbound"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
-
     def test_shutdown_stops_every_input_before_recording(self):
         app = _make_app()
         app._portal_shortcuts = _spec(PortalShortcuts)
@@ -2792,7 +2885,6 @@ class TestPortalIntent:
         # Natively no shortcut session owns the hotkey, so only shutdown keeps it off.
         app._portal_shortcuts = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener") as listener,
         ):
             app._start_listener()

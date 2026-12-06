@@ -47,9 +47,9 @@ This adds Quoth's signed update remote, and Flathub for the GNOME runtime if it 
 same app, but gets no updates and needs Flathub added first for the GNOME runtime;
 [Check a download](#check-a-download) shows how to check it.
 
-The Flatpak can run commands on the host, for text insertion, and has broad
-device access for GPU and NPU support, so it is not a strong sandbox. It is not
-on Flathub yet.
+The Flatpak can run commands on the host, for text insertion and to open the
+desktop's shortcut settings, and has broad device access for GPU and NPU
+support, so it is not a strong sandbox. It is not on Flathub yet.
 
 ### Arch Linux
 
@@ -105,7 +105,7 @@ install the file: download it again, and if it still fails, report it as
 
 ## First launch
 
-First launch downloads the Base speech model (82 MB, plus its 40 MB NPU encoder
+First launch downloads the Base speech model (82 MB, plus its 41 MB NPU encoder
 where Quoth can use an Intel NPU) and guides you through an optional trial, shortcut
 setup and privacy choices. When Quoth finds a GPU or NPU it can use, setup adds
 a hardware optimisation step. The download continues in the background if setup
@@ -113,24 +113,34 @@ finishes first. Once the model is downloaded, transcription works offline.
 
 ## Shortcuts and commands
 
-Use the guided shortcut setup first. **Hold while you talk** works with native
-keyboard capture and with portals that report key releases. A key that cannot
-report its release, such as Pause on most built-in laptop keyboards, toggles
-instead of holding with native keyboard capture. Through the shortcuts portal,
-as in the Flatpak, such a key's release arrives with its press, so holding it
-records nothing: choose **Tap to start and stop** for it. If a portal is
-unavailable, bind the toggle command in your desktop's keyboard settings; that
-shortcut toggles and cannot hold. Native keyboard capture accepts a single key or
-a modifier chord (such as `Ctrl+F13`).
+Use the guided shortcut setup first. Where Quoth can read the keyboard, it
+captures your key itself. Elsewhere, as always in the Flatpak, it asks the
+desktop's shortcuts portal, and the desktop keeps the binding. **Hold while you
+talk** works with native keyboard capture and with portals that report key
+releases. A key that cannot report its release, such as Pause on most built-in
+laptop keyboards, toggles instead of holding with native keyboard capture.
+Through the shortcuts portal, such a key's release arrives with its press, so
+holding it records nothing: choose **Tap to start and stop** for it. If a portal
+is unavailable, bind the toggle command in your desktop's keyboard settings;
+that shortcut toggles and cannot hold. On COSMIC, GNOME, Cinnamon and KDE,
+**Copy command and open settings** copies the command and opens those settings.
+Some desktops repeat a held shortcut, so toggles less than a second apart count
+as one press. Native keyboard capture accepts a single key or a modifier chord
+(such as `Ctrl+F13`).
 
 | Action | Command |
 |---|---|
 | Open Settings | `quoth --settings` |
-| Desktop shortcut command | `quoth --toggle` |
+| Desktop shortcut command | `gapplication action dev.quoth.Quoth toggle` |
+| Toggle dictation from a terminal or script | `quoth --toggle` |
 | Quit | `quoth --quit` |
 | Start at login without a window | `quoth --background` |
 
 In the Flatpak, replace `quoth` with `flatpak run dev.quoth.Quoth`.
+
+The shortcut command is the same in the Flatpak. It reaches a running Quoth
+directly, so a press isn't slowed by starting a new process, and it starts
+Quoth when it isn't running.
 
 Press the shortcut while transcription is running to cancel it.
 
@@ -187,15 +197,19 @@ gdbus call --session --dest dev.quoth.Quoth --object-path /dev/quoth/Quoth \
   --method org.freedesktop.DBus.Properties.Get dev.quoth.Dictation1 State
 ```
 
-These never start Quoth, and `gdbus` exits with 1 when it isn't running. They
-reach the Flatpak from the host too, so a script that polls the state should use
-them there: each `flatpak run` sets up a new sandbox.
+They reach the Flatpak from the host too. When Quoth isn't running, a call
+starts only its D-Bus service, which reads `idle`, refuses `Start` and exits
+within 10 seconds. A script that polls the state should use `quoth --status`,
+which starts nothing. From the host, where `flatpak run` would set up a new
+sandbox for each poll, use `busctl --user --auto-start=no get-property
+dev.quoth.Quoth /dev/quoth/Quoth dev.quoth.Dictation1 State`, which exits with 1
+when Quoth isn't running.
 
 ### Access from other programs
 
-Quoth does not check who calls it: any program running as you can start, stop or
-cancel a dictation, read its state, quit Quoth or use the tray menu, including
-**Recent dictations**. A Flatpak app reaches Quoth only with the whole session
+Quoth does not check who calls it: any program running as you can start Quoth,
+start, stop or cancel a dictation, read its state, quit Quoth or use the tray
+menu, including **Recent dictations**. A Flatpak app reaches Quoth only with the whole session
 bus or permission to talk to `dev.quoth.Quoth`; grant that only to an app you
 would let use your microphone and type into the focused window. A dictation
 started by a script shows the same overlay, tray icon and cues as any other.
@@ -226,12 +240,14 @@ come as `Dictation2` beside it:
 - the options `--toggle`, `--settings`, `--quit`, `--background`, `--start`,
   `--stop`, `--cancel` and `--status`, the short forms `-t`, `-s` and `-q`, and
   the exit codes above;
+- the `toggle` and `quit` GApplication actions, which the shortcut command and
+  desktop menus call;
 - `dev.quoth.Dictation1`: its methods, `State` and the three state names;
 - the GSettings keys, their types and accepted values (new ones may be added);
 - theme and skin files with `schema = 1` and the file locations in this guide.
 
 Not stable: `style.css` selectors and widget structure, log and message text,
-environment variables other than `QUOTH_LOG_LEVEL`, GApplication action names,
+environment variables other than `QUOTH_LOG_LEVEL`, other GApplication actions,
 and the bookkeeping keys `onboarding-complete` and `calibration-offered`.
 
 ## Troubleshooting
@@ -310,7 +326,9 @@ Automated desktop tests have covered:
 Native shortcut capture needs read access to `/dev/input`, a separate permission
 from paste through `/dev/uinput`. That access can expose every input device, so
 Quoth does not assume you are in the `input` group. If no keyboard can be
-opened, bind `quoth --toggle` in your desktop's keyboard settings instead.
+opened, Quoth asks the desktop's shortcuts portal instead, and where the desktop
+has none, shows how to bind `gapplication action dev.quoth.Quoth toggle` in its
+keyboard settings.
 
 > [!CAUTION]
 > The `/dev/uinput` access from the `.deb` or Arch package, or from the
@@ -324,11 +342,10 @@ opened, bind `quoth --toggle` in your desktop's keyboard settings instead.
 
 The Flatpak's sandbox limits are under [Flatpak](#flatpak).
 
-In the Flatpak on KDE Plasma 6.0 to 6.3, as on Debian 13, System Settings
-opens its Shortcuts page each time Quoth starts; Plasma 6.4 fixed this. Close
-it, or use the `.deb`, whose native shortcut needs no portal. Plasma 5 can't
-register the Flatpak's shortcut, so Quoth shows steps to bind
-`flatpak run dev.quoth.Quoth --toggle` instead.
+When Quoth's shortcut comes through the portal on KDE Plasma 6.0 to 6.3, as on
+Debian 13, System Settings opens its Shortcuts page each time Quoth starts;
+Plasma 6.4 fixed this. Close it. Plasma 5 can't register Quoth's portal
+shortcut, so Quoth shows steps to bind the toggle command instead.
 
 `wtype` can report success without pasting: under Sway with wtype 0.4, a GTK
 keymap bug stops <kbd>Shift</kbd>+<kbd>Insert</kbd> reaching GTK 3 applications
@@ -362,10 +379,10 @@ language, microphone, background noise and accent.
 
 | Model | Download | Optional NPU encoder | English translation |
 |---|---:|---:|---|
-| Tiny | 44 MB | 16 MB | Yes |
-| Base (default) | 82 MB | 40 MB | Yes |
-| Small | 264 MB | 169 MB | Yes |
-| Turbo | 874 MB | 1.2 GB | No |
+| Tiny | 44 MB | 17 MB | Yes |
+| Base (default) | 82 MB | 41 MB | Yes |
+| Small | 264 MB | 177 MB | Yes |
+| Turbo | 874 MB | 1.3 GB | No |
 
 Translation always outputs English. It can miss or change meaning even when the
 transcription is correct, so check the result.
@@ -380,10 +397,11 @@ use even where Intel's packages are installed. On Arch, install
 the account signed in at the computer access to the NPU. If your account still
 can't open `/dev/accel/accel0`, as in the Flatpak on Debian 13 or Ubuntu 24.04,
 run `sudo usermod -aG render "$USER"` and log in again.
-Settings shows the acceleration available on your system. When OpenVINO fails
-to start, Quoth uses the GPU, else the CPU. When the GPU can't run the model,
-as on Intel Gen7 graphics (Ivy Bridge, Haswell, Bay Trail), it uses the CPU.
-Either way, it tells you.
+Settings shows the acceleration available on your system. Its hardware benchmark
+measures your downloaded models on each device, and first downloads a model's NPU
+encoder when it is missing. When OpenVINO fails to start, Quoth uses the GPU, else the
+CPU. When the GPU can't run the model, as on Intel Gen7 graphics (Ivy Bridge, Haswell,
+Bay Trail), it uses the CPU. Either way, it tells you.
 
 ## Customise Quoth
 
@@ -491,7 +509,7 @@ Quoth's widget structure and `quoth-*` style classes may change in any release.
 
 Quit Quoth first (`quoth --quit`, or `flatpak run dev.quoth.Quoth --quit`).
 Removing a package keeps what Quoth stored for you: settings, downloaded models
-(up to 2.7 GB with all four and their NPU encoders), themes, skins, logs,
+(up to 2.8 GB with all four and their NPU encoders), themes, skins, logs,
 calibration and your dictation count. A shortcut you bound in your desktop's
 keyboard settings stays there.
 

@@ -7,6 +7,7 @@ Quoth's own rather than `Adw.AboutDialog`, which offers neither the mark over th
 smoke nor links that carry their icons. Its licence and issue link are kept as rows.
 """
 
+from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 
@@ -36,21 +37,32 @@ def _link_row(icon: str, title: str, url: str, subtitle: str = "") -> Adw.Action
     row = Adw.ActionRow(title=title, subtitle=subtitle, activatable=True)
     row.add_prefix(Gtk.Image.new_from_icon_name(icon))
     row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
-    row.connect("activated", lambda _r: open_uri(url))
+    row.connect("activated", lambda r: open_uri(url, r))
     return row
 
 
-def open_uri(url: str) -> bool:
-    """Open an outward link in the user's browser; return False when it cannot.
+def open_uri(
+    url: str,
+    parent: Gtk.Widget | None = None,
+    on_failure: Callable[[], None] | None = None,
+) -> None:
+    """Open an outward link in the user's browser and bring it to the front.
 
-    A desktop with no handler for the link is logged, never raised.
+    The launcher hands the browser an activation token, without which a running
+    browser opens the tab behind Quoth. `parent` is the widget the link sits in, and
+    `on_failure` runs when no handler opens the link, which is logged, never raised.
     """
-    try:
-        Gio.AppInfo.launch_default_for_uri(url, None)
-    except GLib.Error as e:
-        logger.warning("Could not open {}: {}", url, e.message)
-        return False
-    return True
+
+    def done(launcher: Gtk.UriLauncher, result: Gio.AsyncResult) -> None:
+        try:
+            launcher.launch_finish(result)
+        except GLib.Error as e:
+            logger.warning("Could not open {}: {}", url, e.message)
+            if on_failure:
+                on_failure()
+
+    window = parent.get_root() if parent else None
+    Gtk.UriLauncher.new(url).launch(window, None, done)
 
 
 def _hero() -> Gtk.Overlay:

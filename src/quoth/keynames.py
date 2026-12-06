@@ -72,6 +72,11 @@ _MODIFIER_FOR_TOKEN = {
 }
 
 
+def modifier_label(modifier: str) -> str:
+    """Return the display name of a canonical modifier (`CTRL` -> "Ctrl")."""
+    return _MODIFIER_LABELS[modifier]
+
+
 def modifier_for_token(token: str) -> str | None:
     """Return the canonical modifier group name for an evdev token, if any."""
     return _MODIFIER_FOR_TOKEN.get(token)
@@ -98,17 +103,6 @@ def split_hotkey(hotkey: str) -> tuple[tuple[str, ...], str]:
     if raw_mods and modifier_for_token(key) is not None:
         raise ValueError(f"Invalid hotkey: {hotkey}")
     return tuple(m for m in HOTKEY_MODIFIERS if m in raw_mods), key
-
-
-def format_hotkey(hotkey: str, key_label: str | None = None) -> str:
-    """Format a stored evdev key or modifier chord for display."""
-    try:
-        modifiers, key = split_hotkey(hotkey)
-    except ValueError:
-        return key_label if key_label is not None else format_key(hotkey)
-    parts = [_MODIFIER_LABELS[modifier] for modifier in modifiers]
-    parts.append(key_label if key_label is not None else format_key(key))
-    return "+".join(parts)
 
 
 # Keys pressed during ordinary input: a global hotkey on one would fire on every

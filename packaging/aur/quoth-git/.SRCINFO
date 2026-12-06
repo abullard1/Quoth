@@ -42,7 +42,7 @@ pkgbase = quoth-git
 	depends = python-evdev
 	depends = python-loguru
 	depends = python-cairo
-	depends = python-sentry_sdk>=2.72.0
+	depends = python-sentry_sdk>=3.0.2
 	depends = intel-npu-driver
 	depends = intel-npu-compiler
 	optdepends = vulkan-radeon: GPU acceleration on AMD graphics
