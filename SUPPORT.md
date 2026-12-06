@@ -192,15 +192,15 @@ gdbus call --session --dest dev.quoth.Quoth --object-path /dev/quoth/Quoth \
   --method org.freedesktop.DBus.Properties.Get dev.quoth.Dictation1 State
 ```
 
-These never start Quoth, and `gdbus` exits with 1 when it isn't running. They
-reach the Flatpak from the host too, so a script that polls the state should use
-them there: each `flatpak run` sets up a new sandbox.
+Like the shortcut command, these start Quoth when it isn't running, and they
+reach the Flatpak from the host too. A script that polls the state should use
+`quoth --status`, which never starts Quoth.
 
 ### Access from other programs
 
-Quoth does not check who calls it: any program running as you can start, stop or
-cancel a dictation, read its state, quit Quoth or use the tray menu, including
-**Copy last dictation**. A Flatpak app reaches Quoth only with the whole session
+Quoth does not check who calls it: any program running as you can start Quoth,
+start, stop or cancel a dictation, read its state, quit Quoth or use the tray
+menu, including **Copy last dictation**. A Flatpak app reaches Quoth only with the whole session
 bus or permission to talk to `dev.quoth.Quoth`; grant that only to an app you
 would let use your microphone and type into the focused window. A dictation
 started by a script shows the same overlay, tray icon and cues as any other.
