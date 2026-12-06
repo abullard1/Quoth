@@ -136,12 +136,7 @@ def test_a_shortcut_shows_one_keycap_per_key(display):
     assert hotkey_label("CTRL+ALT+KEY_F13") == f"Ctrl+Alt+{f13}"
     keycaps.set_hotkey("KEY_F13")
     assert shown_texts(keycaps) == [f13]
-
-
-def test_keycaps_read_as_one_named_shortcut(display):
-    from quoth.hotkey_capture import Keycaps
-
-    keycaps = Keycaps("CTRL+KEY_F13")
+    # A screen reader reads them as one named shortcut.
     assert Gtk.test_accessible_has_role(keycaps, Gtk.AccessibleRole.GROUP)
     assert Gtk.test_accessible_has_property(keycaps, Gtk.AccessibleProperty.LABEL)
 
@@ -167,15 +162,28 @@ def test_keycaps_are_only_as_wide_as_their_keys(display):
 
 
 def test_held_modifiers_show_as_keycaps_as_the_chord_builds(capture):
-    capture, _ = capture
+    # All four at once is what a Hyper key sends.
+    capture, chosen = capture
     assert _held(capture) == []  # the keyboard, until a key goes down
 
-    capture._on_key_pressed(None, Gdk.KEY_Shift_L, 50, 0)  # evdev 42
-    capture._on_key_pressed(None, Gdk.KEY_Control_L, 37, Gdk.ModifierType.SHIFT_MASK)
-    assert _held(capture) == ["Ctrl", "Shift"]  # the order they are saved in
+    state = Gdk.ModifierType(0)
+    for keyval, keycode, mask in (
+        (Gdk.KEY_Shift_L, 50, Gdk.ModifierType.SHIFT_MASK),
+        (Gdk.KEY_Super_L, 133, Gdk.ModifierType.SUPER_MASK),
+        (Gdk.KEY_Control_L, 37, Gdk.ModifierType.CONTROL_MASK),
+        (Gdk.KEY_Alt_L, 64, Gdk.ModifierType.ALT_MASK),
+    ):
+        capture._on_key_pressed(None, keyval, keycode, state)
+        state |= mask
+    assert _held(capture) == ["Ctrl", "Alt", "Shift", "Super"]  # the saved order
 
-    capture._on_key_released(None, Gdk.KEY_Shift_L, 50, 0)
-    assert _held(capture) == ["Ctrl"]
+    capture._on_key_released(None, Gdk.KEY_Shift_L, 50, state)
+    assert _held(capture) == ["Ctrl", "Alt", "Super"]
+    capture._on_key_pressed(
+        None, Gdk.KEY_Shift_L, 50, state & ~Gdk.ModifierType.SHIFT_MASK
+    )
+    capture._on_key_pressed(None, Gdk.KEY_F13, 191, state)
+    assert chosen == ["CTRL+ALT+SHIFT+SUPER+KEY_F13"]
 
 
 def test_held_keys_are_forgotten_when_the_dialog_loses_focus(capture):
@@ -187,21 +195,3 @@ def test_held_keys_are_forgotten_when_the_dialog_loses_focus(capture):
     assert _held(capture) == []
     capture._on_key_pressed(None, Gdk.KEY_F13, 191, 0)
     assert chosen == ["KEY_F13"]
-
-
-def test_all_four_modifiers_and_a_key_make_one_binding(capture):
-    # A Hyper key sends all four modifiers at once.
-    capture, chosen = capture
-    state = Gdk.ModifierType(0)
-    for keyval, keycode, mask in (
-        (Gdk.KEY_Control_L, 37, Gdk.ModifierType.CONTROL_MASK),
-        (Gdk.KEY_Alt_L, 64, Gdk.ModifierType.ALT_MASK),
-        (Gdk.KEY_Shift_L, 50, Gdk.ModifierType.SHIFT_MASK),
-        (Gdk.KEY_Super_L, 133, Gdk.ModifierType.SUPER_MASK),
-    ):
-        capture._on_key_pressed(None, keyval, keycode, state)
-        state |= mask
-    assert _held(capture) == ["Ctrl", "Alt", "Shift", "Super"]
-
-    capture._on_key_pressed(None, Gdk.KEY_F13, 191, state)
-    assert chosen == ["CTRL+ALT+SHIFT+SUPER+KEY_F13"]
