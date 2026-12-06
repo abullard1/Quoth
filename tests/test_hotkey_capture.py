@@ -3,8 +3,6 @@
 
 """Tests for `quoth.hotkey_capture`, whose widgets need a display."""
 
-import os
-
 import pytest
 from gi.repository import Gdk, Gtk
 
@@ -120,7 +118,6 @@ def test_the_warning_shows_the_key_label_verbatim(display, monkeypatch):
     )
 
 
-@pytest.mark.skipif(os.environ.get("GTK_A11Y") != "test", reason="needs GTK_A11Y=test")
 def test_each_stage_is_a_named_group(capture):
     # The focus lands on this box, and a screen reader speaks a named group.
     capture, _ = capture
@@ -141,7 +138,6 @@ def test_a_shortcut_shows_one_keycap_per_key(display):
     assert shown_texts(keycaps) == [f13]
 
 
-@pytest.mark.skipif(os.environ.get("GTK_A11Y") != "test", reason="needs GTK_A11Y=test")
 def test_keycaps_read_as_one_named_shortcut(display):
     from quoth.hotkey_capture import Keycaps
 
