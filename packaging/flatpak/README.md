@@ -22,7 +22,7 @@ full-transfer pointer arrays; with the runtime's own PyGObject, Quoth crashes
 when libportal returns assigned shortcuts.
 
 Without the portal, the user binds the toggle command in the desktop's keyboard
-settings; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
+settings. It runs on the host, so the host needs GLib's `gapplication`; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
 
 ## Build & validate locally
 
