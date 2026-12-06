@@ -56,7 +56,7 @@ support, so it is not a strong sandbox. It is not on Flathub yet.
 Build the package from Quoth's repository at the release tag, with `base-devel` and `git` installed:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/abullard1/Quoth.git
+git clone --branch v0.2.0 https://github.com/abullard1/Quoth.git
 cd Quoth/packaging/aur && makepkg -si
 ```
 
@@ -65,7 +65,7 @@ downloads the release's source tarball from GitHub rather than using the cloned 
 whisper.cpp, OpenVINO and ThorVG sources, which it checks against pinned checksums; it does not
 check the release tarball's checksum. To check it before you build, run `makepkg --verifysource`
 first, in place of `makepkg -si`: it downloads the sources and checks the pinned ones without
-extracting them or running anything from them. Then check `quoth-0.1.0.tar.gz`, which it saves
+extracting them or running anything from them. Then check `quoth-0.2.0.tar.gz`, which it saves
 beside the PKGBUILD (or in `SRCDEST`, if you set one), as [Check a download](#check-a-download)
 shows, and run `makepkg -si`. To update, run `git fetch --tags`, check out the new release's tag
 and build again.
@@ -93,13 +93,13 @@ show that Quoth's package workflow built them from the release tag. Checking one
 [GitHub CLI](https://cli.github.com/) 2.93 or later, signed in with `gh auth login`:
 
 ```sh
-gh attestation verify quoth_0.1.0_amd64.deb --repo abullard1/Quoth \
+gh attestation verify quoth_0.2.0_amd64.deb --repo abullard1/Quoth \
   --signer-workflow abullard1/Quoth/.github/workflows/package.yml \
-  --source-ref refs/tags/v0.1.0
+  --source-ref refs/tags/v0.2.0
 ```
 
-`gh release verify-asset v0.1.0 FILE --repo abullard1/Quoth` checks any uploaded file,
-`quoth-0.1.0.tar.gz` included, against the release's signed record. If a check fails, do not
+`gh release verify-asset v0.2.0 FILE --repo abullard1/Quoth` checks any uploaded file,
+`quoth-0.2.0.tar.gz` included, against the release's signed record. If a check fails, do not
 install the file: download it again, and if it still fails, report it as
 [SECURITY.md](SECURITY.md) describes.
 

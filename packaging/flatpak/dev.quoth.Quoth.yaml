@@ -173,7 +173,7 @@ modules:
     buildsystem: simple
     build-options:
       env:
-        QUOTH_RELEASE: quoth@0.1.0
+        QUOTH_RELEASE: quoth@0.2.0
         QUOTH_ENVIRONMENT: production
     build-commands:
       # Vulkan + OpenVINO libwhisper, C shim and bundled gtk4-layer-shell.
@@ -201,7 +201,7 @@ modules:
       # published manifest, generated from the released bytes; the .flatpakvalidate
       # harness swaps this for a git archive of HEAD.
       - type: archive
-        url: https://github.com/abullard1/Quoth/releases/download/v0.1.0/quoth-0.1.0.tar.gz
+        url: https://github.com/abullard1/Quoth/releases/download/v0.2.0/quoth-0.2.0.tar.gz
         sha256: "0000000000000000000000000000000000000000000000000000000000000000"
       # whisper.cpp, pin: packaging/pins.sh (synced by scripts/sync_pins.sh).
       - type: archive

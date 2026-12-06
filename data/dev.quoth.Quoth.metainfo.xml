@@ -79,6 +79,20 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.0" date="2026-12-06" type="stable">
+      <url type="details">https://github.com/abullard1/Quoth/releases/tag/v0.2.0</url>
+      <description>
+        <p>Shortcuts are easier to set up, the tray keeps your recent dictations, and the hardware benchmark measures every model.</p>
+        <ul>
+          <li>Shortcut capture shows each key as you hold it, and a shortcut can combine Ctrl, Alt, Shift and Super with a key</li>
+          <li>Where Quoth can't read the keyboard, it asks the desktop for the shortcut; where you bind it yourself, Quoth copies the command and opens the shortcut settings</li>
+          <li>The tray offers your recent dictations to copy again, kept in memory only</li>
+          <li>The hardware benchmark downloads a missing Intel NPU encoder before measuring</li>
+          <li>Model downloads show correct progress, also on the last setup page, and resume after dropped connections</li>
+          <li>Fixes for a grey box on some desktop themes, wrong NPU transcriptions under decimal-comma locales, and GNOME tray submenus that closed</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-24" type="stable">
       <description>
         <p>First release of offline voice dictation for Linux on Wayland.</p>
