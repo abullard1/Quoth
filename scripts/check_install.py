@@ -27,7 +27,7 @@ from pathlib import Path
 
 _DYNAMIC_ENTRY = re.compile(r"\((NEEDED|RPATH|RUNPATH)\)[^[]*\[(.*)\]\s*$")
 _APP_ID = "dev.quoth.Quoth"
-_SENTRY_VERSION = "2.72.0"
+_SENTRY_VERSION = "3.0.2"
 _URLLIB3_FLOOR = "1.26.11"
 _PROBE_TIMEOUT_S = 5
 _CPU_MODULES = (

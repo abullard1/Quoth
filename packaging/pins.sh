@@ -15,10 +15,10 @@
 
 # Sentry SDK: bundled privately in the Debian package, installed from this exact
 # wheel in Flatpak, and used as the minimum supported version elsewhere.
-QUOTH_SENTRY_SDK_VERSION="2.72.0"
-QUOTH_SENTRY_SDK_WHEEL="sentry_sdk-2.72.0-py3-none-any.whl"
-QUOTH_SENTRY_SDK_URL="https://files.pythonhosted.org/packages/d0/0b/0dd9686842d9dc49c3ee84cced31c54bceb0fb52a826be7d3d4fe30d882a/sentry_sdk-2.72.0-py3-none-any.whl"
-QUOTH_SENTRY_SDK_SHA256="3e13ace4ffd0b3cc78288236edfc4e4bd90eb12a396cc5845fa10a58ff289f50"
+QUOTH_SENTRY_SDK_VERSION="3.0.2"
+QUOTH_SENTRY_SDK_WHEEL="sentry_sdk-3.0.2-py3-none-any.whl"
+QUOTH_SENTRY_SDK_URL="https://files.pythonhosted.org/packages/d1/4e/05c3d8e8df0d0b272ad6ee8ce2465ec7f4cae3bc6124151ff5771d353d6f/sentry_sdk-3.0.2-py3-none-any.whl"
+QUOTH_SENTRY_SDK_SHA256="28d9a54cfd3a278618ebb883c1eb93957505f0688d4c15c8ffc9c56ec3bc7c19"
 
 # whisper.cpp: includes Vulkan Flash Attention memory-correctness fixes.
 QUOTH_WHISPER_TAG="v1.9.5"

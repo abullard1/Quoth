@@ -160,8 +160,12 @@ def _options() -> dict:
         "dsn": DSN,
         "release": release,
         "environment": environment,
-        "include_local_variables": False,
-        "include_source_context": False,
+        # The other categories have no source among the integrations allowed below.
+        "data_collection": {
+            "user_info": False,
+            "stack_frame_variables": False,
+            "frame_context_lines": 0,
+        },
         "server_name": "",
         "max_breadcrumbs": 0,
         "auto_session_tracking": False,
@@ -182,9 +186,8 @@ def _options() -> dict:
             AtexitIntegration(),
             LoguruIntegration(
                 level=None,
+                breadcrumb_level=None,
                 event_level=40,
-                sentry_logs_level=None,
-                capture_sentry_logs=False,
                 # A callable keeps loguru from appending the traceback, values and all.
                 event_format=lambda _record: "{message}",
             ),
