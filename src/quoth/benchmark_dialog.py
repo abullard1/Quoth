@@ -7,8 +7,8 @@ Clicking "Run" in the Hardware acceleration settings opens this modal, which wal
 Prepare -> Measure -> Result. It is a view only: the engine is
 `RecordingController.calibrate`, reached through the injected `start` and `cancel`
 callbacks; the composition root owns the run and pushes progress and the result back
-through `advance()` and `finish()`. The result copy comes from
-`calibration.speed_label`, `verdict` and `model_result`.
+through `advance()` and `finish()`. The speeds, the verdict and each model's result
+line come from `calibration`.
 """
 
 from __future__ import annotations

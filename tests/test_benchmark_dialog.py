@@ -457,28 +457,35 @@ def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(displa
 def test_result_rows_name_each_models_fastest_device_and_speed(display):
     dialog = _dialog(models=["base", "small"], devices=["NPU", "GPU", "CPU"])
 
-    dialog.finish(
-        Report(
-            "fp",
-            {
-                "base|NPU": CellResult(True, 20.0),
-                "base|GPU": CellResult(True, 25.0),
-                "small|NPU": CellResult(True, 50.0),
-                "small|GPU": CellResult(True, 40.0),
-            },
-        )
+    report = Report(
+        "fp",
+        {
+            "base|NPU": CellResult(True, 20.0),
+            "base|GPU": CellResult(True, 25.0),
+            "small|NPU": CellResult(True, 50.0),
+            "small|GPU": CellResult(True, 40.0),
+        },
     )
+    dialog.finish(report)
 
     speeds = [
         widget.get_label()
         for widget in descendants(dialog._result_list)
         if isinstance(widget, Gtk.Label) and widget.get_label().endswith("realtime")
     ]
-    assert [(title, dimmed) for title, _subtitle, dimmed in _result_rows(dialog)] == [
-        ("Tiny", True),
-        ("Base", False),
-        ("Small", False),
-        ("Turbo", True),
+    won = calibration.winners(report)
+    assert _result_rows(dialog) == [
+        (
+            title,
+            calibration.model_result(m, won, ["base", "small"], dialog._devices, 6),
+            dim,
+        )
+        for m, title, dim in [
+            ("tiny", "Tiny", True),
+            ("base", "Base", False),
+            ("small", "Small", False),
+            ("turbo", "Turbo", True),
+        ]
     ]
     assert speeds == ["250× realtime", "125× realtime"]
 
