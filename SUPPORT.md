@@ -124,8 +124,9 @@ holding it records nothing: choose **Tap to start and stop** for it. If a portal
 is unavailable, bind the toggle command in your desktop's keyboard settings;
 that shortcut toggles and cannot hold. On COSMIC, GNOME, Cinnamon and KDE,
 **Copy command and open settings** copies the command and opens those settings.
-Native keyboard capture accepts a single key or a modifier chord (such as
-`Ctrl+F13`).
+Some desktops repeat a held shortcut, so toggles less than a second apart count
+as one press. Native keyboard capture accepts a single key or a modifier chord
+(such as `Ctrl+F13`).
 
 | Action | Command |
 |---|---|

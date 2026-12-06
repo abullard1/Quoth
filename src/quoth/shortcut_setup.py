@@ -137,6 +137,8 @@ _MANUAL_SETUP: dict[str, ManualSetup] = {
         launchers=(("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
     ),
 }
+# Some sessions name Plasma itself rather than KDE.
+_MANUAL_SETUP["plasma"] = _MANUAL_SETUP["kde"]
 
 _ANY_DESKTOP = ManualSetup(
     "In your desktop's keyboard-shortcut settings, add a custom shortcut that runs the "

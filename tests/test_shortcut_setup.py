@@ -127,6 +127,7 @@ class TestManualSetup:
             ("ubuntu:GNOME", True),
             ("X-Cinnamon", True),
             ("KDE", True),
+            ("plasma", True),
             ("", False),
             ("mygnome", False),
         ],
