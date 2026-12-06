@@ -96,7 +96,7 @@ from quoth.resolution import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow, UpdateBridge, UsageInfo
-from quoth.shortcut_setup import toggle_command_str
+from quoth.shortcut_setup import TOGGLE_COMMAND
 from quoth.skin_runtime import SkinRuntime
 from quoth.skin_section import SkinBridge
 from quoth.sound import SoundPlayer
@@ -185,7 +185,7 @@ class QuothApp(Adw.Application):
             "25 seconds, or the command line is wrong; and with 2 when it is not "
             "running or there is no session bus.\n\n"
             "Examples:\n"
-            "  quoth --toggle      Bind this to a desktop shortcut\n"
+            "  quoth --toggle      Toggle dictation, starting Quoth if needed\n"
             "  quoth --background  Add this to your startup programs\n"
             "  quoth --status      Print idle, recording or transcribing\n\n"
             f"Scripting and settings: {SCRIPTING_URL}\n"
@@ -358,8 +358,8 @@ class QuothApp(Adw.Application):
         self._config.seed("language", default_from_locale())
         _log_native_discovery()
         for name, activate in (
-            # The hotkey's action. `quoth --toggle` reaches it over D-Bus (see ipc.py)
-            # or, failing that, through do_command_line; both route the same way.
+            # The hotkey's action. The shortcut command and `quoth --toggle` reach it
+            # over D-Bus, the latter falling back to do_command_line; both route alike.
             ("toggle", lambda *_: self._request_toggle()),
             # Exported parameterless over D-Bus, as GNOME's app menu and Background Apps
             # require to quit through it; otherwise they close windows or kill Quoth.
@@ -598,8 +598,9 @@ class QuothApp(Adw.Application):
                 on_quit=self.quit,
                 update_available=lambda: self._updates.available,
                 view_release=self._open_release_page,
-                last_dictation_available=lambda: self._controller.last_text is not None,
-                copy_last_dictation=self._copy_last_dictation,
+                recent_dictations=lambda: self._controller.recent,
+                copy_dictation=self._copy_dictation,
+                clear_dictations=self._clear_dictations,
             ),
             icon_theme_path=str(icon_dir) if icon_dir else "",
         )
@@ -700,7 +701,7 @@ class QuothApp(Adw.Application):
             logger.success(
                 "Quoth ready ({}): dictate with `{}` (bind it to a key)",
                 self._device,
-                toggle_command_str(),
+                TOGGLE_COMMAND,
             )
 
     def _start_listener(self):
@@ -836,10 +837,11 @@ class QuothApp(Adw.Application):
         )
 
     def _on_hotkey(self, pressed: bool, mode: str | None = None) -> None:
-        """Act on a press or release from a hotkey, `--toggle` or a script command.
+        """Act on a press or release from a hotkey, the toggle action or a script.
 
-        `--toggle` and scripts tap in any mode. While onboarding a press confirms the
-        shortcut, and while transcribing it cancels; otherwise `hotkey_action` decides.
+        The toggle action and scripts tap in any mode. While onboarding a press confirms
+        the shortcut, and while transcribing it cancels; otherwise `hotkey_action`
+        decides.
         """
         if self._shutting_down:
             return
@@ -993,6 +995,9 @@ class QuothApp(Adw.Application):
             self.withdraw_notification("quoth-status")
         if self._tray:
             self._tray.set_state(state.value)
+            if state is RecordingState.IDLE:
+                # A finished dictation joins Recent dictations; nudge hosts that cache.
+                self._tray.refresh_menu()
         if self._dictation_service is not None:
             self._dictation_service.publish(state.value)
 
@@ -1060,18 +1065,20 @@ class QuothApp(Adw.Application):
             button=("View release", "app.view-release"),
         )
 
-    def _copy_last_dictation(self) -> None:
-        text = self._controller.last_text
-
+    def _copy_dictation(self, text: str) -> None:
         def copy() -> None:
             # A silent failure would leave the previous clipboard for the next paste.
             if not copy_text(text):
                 GLib.idle_add(
-                    self._show_error, "Copy failed", "Couldn't copy the last dictation."
+                    self._show_error, "Copy failed", "Couldn't copy the dictation."
                 )
 
         # wl-copy may host-spawn under Flatpak; keep it off the main thread.
-        threading.Thread(target=copy, name="copy-last", daemon=True).start()
+        threading.Thread(target=copy, name="copy-dictation", daemon=True).start()
+
+    def _clear_dictations(self) -> None:
+        self._controller.forget_recent()
+        self._tray.refresh_menu()
 
     def _open_release_page(self) -> None:
         """Open the GitHub releases page, the one update path every install has."""
@@ -1506,6 +1513,8 @@ class QuothApp(Adw.Application):
         Settings is the dialog's parent and where the benchmarked status then shows.
         """
         self.withdraw_notification("quoth-calibrate")
+        # The notification can outlive Quoth, and its button then bus-starts one.
+        self._start()
         self._show_settings()
         # Running onboarding comes forward instead; it has its own Optimize step.
         if self._settings_window is not None:
@@ -1619,6 +1628,10 @@ class QuothApp(Adw.Application):
             self._controller.apply_keep_warm()
         elif name == "keep_warm_timeout":
             self._controller.reschedule_warm_timeout()
+        elif name == "recent_dictations":
+            self._controller.limit_recent()
+            if self._tray:
+                self._tray.refresh_menu()
         elif name == "notify_updates":
             # Enabling it checks now (instant feedback), bypassing the throttle.
             if value:

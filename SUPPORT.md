@@ -128,11 +128,16 @@ key or a modifier chord (such as `Ctrl+F13`).
 | Action | Command |
 |---|---|
 | Open Settings | `quoth --settings` |
-| Desktop shortcut command | `quoth --toggle` |
+| Desktop shortcut command | `gapplication action dev.quoth.Quoth toggle` |
+| Toggle dictation from a terminal or script | `quoth --toggle` |
 | Quit | `quoth --quit` |
 | Start at login without a window | `quoth --background` |
 
 In the Flatpak, replace `quoth` with `flatpak run dev.quoth.Quoth`.
+
+The shortcut command is the same in the Flatpak. It reaches a running Quoth
+directly, so a press isn't slowed by starting a new process, and it starts
+Quoth when it isn't running.
 
 Press the shortcut while transcription is running to cancel it.
 
@@ -189,15 +194,19 @@ gdbus call --session --dest dev.quoth.Quoth --object-path /dev/quoth/Quoth \
   --method org.freedesktop.DBus.Properties.Get dev.quoth.Dictation1 State
 ```
 
-These never start Quoth, and `gdbus` exits with 1 when it isn't running. They
-reach the Flatpak from the host too, so a script that polls the state should use
-them there: each `flatpak run` sets up a new sandbox.
+They reach the Flatpak from the host too. When Quoth isn't running, a call
+starts only its D-Bus service, which reads `idle`, refuses `Start` and exits
+within 10 seconds. A script that polls the state should use `quoth --status`,
+which starts nothing. From the host, where `flatpak run` would set up a new
+sandbox for each poll, use `busctl --user --auto-start=no get-property
+dev.quoth.Quoth /dev/quoth/Quoth dev.quoth.Dictation1 State`, which exits with 1
+when Quoth isn't running.
 
 ### Access from other programs
 
-Quoth does not check who calls it: any program running as you can start, stop or
-cancel a dictation, read its state, quit Quoth or use the tray menu, including
-**Copy last dictation**. A Flatpak app reaches Quoth only with the whole session
+Quoth does not check who calls it: any program running as you can start Quoth,
+start, stop or cancel a dictation, read its state, quit Quoth or use the tray
+menu, including **Recent dictations**. A Flatpak app reaches Quoth only with the whole session
 bus or permission to talk to `dev.quoth.Quoth`; grant that only to an app you
 would let use your microphone and type into the focused window. A dictation
 started by a script shows the same overlay, tray icon and cues as any other.
@@ -228,12 +237,14 @@ come as `Dictation2` beside it:
 - the options `--toggle`, `--settings`, `--quit`, `--background`, `--start`,
   `--stop`, `--cancel` and `--status`, the short forms `-t`, `-s` and `-q`, and
   the exit codes above;
+- the `toggle` and `quit` GApplication actions, which the shortcut command and
+  desktop menus call;
 - `dev.quoth.Dictation1`: its methods, `State` and the three state names;
 - the GSettings keys, their types and accepted values (new ones may be added);
 - theme and skin files with `schema = 1` and the file locations in this guide.
 
 Not stable: `style.css` selectors and widget structure, log and message text,
-environment variables other than `QUOTH_LOG_LEVEL`, GApplication action names,
+environment variables other than `QUOTH_LOG_LEVEL`, other GApplication actions,
 and the bookkeeping keys `onboarding-complete` and `calibration-offered`.
 
 ## Troubleshooting
@@ -254,8 +265,8 @@ paste fails, Quoth says why and where the text is:
     authentication agent in your desktop session to show the password prompt;
     `polkitd` alone is not enough. On sessions such as Sway,
     [start your distribution's normal agent](https://github.com/swaywm/sway/wiki#wayland-wont-let-me-run-apps-as-root).
-    Until setup is complete, use **Copy last dictation** from the tray and paste
-    it yourself.
+    Until setup is complete, copy the dictation from **Recent dictations** in the
+    tray and paste it yourself.
   - A native install pastes with `ydotool` through the package's `/dev/uinput`
     rule, falling back to `wtype`: check that you haven't masked the rule.
 - **Try dictating again.** The clipboard couldn't be written, so the text was
@@ -313,7 +324,8 @@ Native shortcut capture needs read access to `/dev/input`, a separate permission
 from paste through `/dev/uinput`. That access can expose every input device, so
 Quoth does not assume you are in the `input` group. If no keyboard can be
 opened, Quoth asks the desktop's shortcuts portal instead, and where the desktop
-has none, shows how to bind `quoth --toggle` in its keyboard settings.
+has none, shows how to bind `gapplication action dev.quoth.Quoth toggle` in its
+keyboard settings.
 
 > [!CAUTION]
 > The `/dev/uinput` access from the `.deb` or Arch package, or from the

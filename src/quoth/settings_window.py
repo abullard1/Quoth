@@ -294,6 +294,13 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._config.bind("launch_at_login", login_row, "active")
         group.add(login_row)
 
+        recent_row = Adw.SpinRow.new_with_range(0, 20, 1)
+        recent_row.set_title("Recent dictations")
+        recent_row.set_subtitle("Kept in the tray menu until Quoth quits")
+        recent_row.set_tooltip_text("Set to 0 to keep none")
+        self._config.bind("recent_dictations", recent_row, "value")
+        group.add(recent_row)
+
         if self._update_bridge is not None:
             self._build_update_row(group)
 
@@ -466,7 +473,7 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _add_command_row(self, group: Adw.PreferencesGroup) -> Adw.ActionRow:
         """Add the toggle command with a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
+        command = shortcut_setup.TOGGLE_COMMAND
         cmd_row = Adw.ActionRow(
             title=command,
             subtitle="Bind this command to a key",

@@ -76,6 +76,10 @@ if _npu_driver_dir:
         "ZE_ENABLE_ALT_DRIVERS", _os.path.join(_npu_driver_dir, "libze_intel_npu.so.1")
     )
 
+# ggml reads this as it loads and as it aborts: it then never attaches a debugger to
+# Quoth to print a backtrace nobody would read. Set here, before any thread starts.
+_os.environ.setdefault("GGML_NO_BACKTRACE", "1")
+
 # Make libgcc's unwinder global before GStreamer loads libunwind, which on Debian and
 # Ubuntu exports the same _Unwind_* functions: a C++ exception inside whisper.cpp then
 # unwinds through one of them instead of both, which crashes.
@@ -83,7 +87,7 @@ _ctypes.CDLL("libgcc_s.so.1", mode=_ctypes.RTLD_GLOBAL)
 
 # What discovery found, for app startup to log once the sinks exist. Nothing
 # is logged here: log.py's sinks and filters do not exist yet. Importing the package
-# must stay cheap, as the keybinding's `quoth --toggle` pays for it on every press.
+# must stay cheap, as `quoth --toggle` pays for it on every call.
 TYPELIB_DIR = _typelib_dir
 LAYER_SHELL_LIB = _loaded_layer_shell
 OPENVINO_LIB = _loaded_openvino

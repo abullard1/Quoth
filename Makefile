@@ -4,7 +4,7 @@
 # targets; a recipe differs only in PREFIX/DESTDIR and how dependencies arrive.
 #
 #   make build                                  # libwhisper.so (+ggml) + C shim → lib/
-#   make install-data DESTDIR=… PREFIX=/usr     # desktop/icons/metainfo/settings schema + bundle libs
+#   make install-data DESTDIR=… PREFIX=/usr     # desktop/icons/metainfo/settings schema/D-Bus service + bundle libs
 #   make schemas                                # compile the settings schema in data/ (source runs)
 #   make vendor-openvino                        # trim the OpenVINO runtime into lib/openvino/ (NPU)
 #   make vendor-npu-driver                      # Intel's NPU driver stack → lib/npu/ (.deb)
@@ -109,8 +109,8 @@ vendor-ydotool:
 schemas:
 	glib-compile-schemas --strict "$(DATADIR)"
 
-# Desktop entry, icons, metainfo, settings schema, udev rules, licence texts, the
-# channel stamp and build identity, and the bundled native libs.
+# Desktop entry, icons, metainfo, settings schema, D-Bus service file, udev rules,
+# licence texts, the channel stamp and build identity, and the bundled native libs.
 install-data:
 	install -Dm644 "$(DATADIR)/$(APPID).desktop" \
 	  "$(DESTDIR)$(PREFIX)/share/applications/$(APPID).desktop"
@@ -118,6 +118,12 @@ install-data:
 	  "$(DESTDIR)$(PREFIX)/share/metainfo/$(APPID).metainfo.xml"
 	install -Dm644 "$(DATADIR)/$(APPID).gschema.xml" \
 	  "$(DESTDIR)$(PREFIX)/share/glib-2.0/schemas/$(APPID).gschema.xml"
+# Lets the session bus start Quoth for a shortcut's `gapplication action`; the Flatpak
+# rewrites the Exec line when it exports the file.
+	install -d "$(DESTDIR)$(PREFIX)/share/dbus-1/services"
+	sed 's|@BINDIR@|$(PREFIX)/bin|' "$(DATADIR)/$(APPID).service.in" \
+	  > "$(DESTDIR)$(PREFIX)/share/dbus-1/services/$(APPID).service"
+	chmod 644 "$(DESTDIR)$(PREFIX)/share/dbus-1/services/$(APPID).service"
 	install -Dm644 "$(DATADIR)/licenses/LICENSE.lucide-icons" \
 	  "$(DESTDIR)$(PREFIX)/share/licenses/quoth/LICENSE.lucide-icons"
 	install -Dm644 "$(DATADIR)/licenses/LICENSE.catppuccin" \

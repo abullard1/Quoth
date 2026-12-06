@@ -226,6 +226,13 @@ def _fake_install(
         environment / "share/applications/dev.quoth.Quoth.desktop", "[Desktop Entry]\n"
     )
     _write(environment / "share/metainfo/dev.quoth.Quoth.metainfo.xml", "<component/>")
+    # The service file as `make install-data` renders it for this prefix.
+    _command(environment / "bin" / "quoth", "")
+    template = (_ROOT / "data" / "dev.quoth.Quoth.service.in").read_text()
+    _write(
+        environment / "share/dbus-1/services/dev.quoth.Quoth.service",
+        template.replace("@BINDIR@", str(environment / "bin")),
+    )
     _write(
         environment / "share/icons/hicolor/scalable/apps/dev.quoth.Quoth.svg", "<svg/>"
     )
@@ -1475,6 +1482,12 @@ _SITE_PACKAGES = (
             for notice in _FLATPAK_NPU_NOTICES
         ),
         ("flatpak", "share/licenses/quoth/LICENSE.loguru", "Loguru notice"),
+        (
+            "debian",
+            "share/dbus-1/services/dev.quoth.Quoth.service",
+            "D-Bus service file",
+        ),
+        ("arch", "bin/quoth", "D-Bus service file"),
     ],
 )
 def test_package_contract_rejects_missing_installed_resource(
@@ -1542,6 +1555,20 @@ def test_package_contract_rejects_a_defective_package_file(
 
     assert result.returncode == 1
     assert f"FAIL {label}" in result.stdout
+
+
+def test_package_contract_rejects_a_service_file_for_another_prefix(tmp_path):
+    # A file rendered for /usr would make the bus run a `quoth` this package lacks.
+    python, _package = _fake_install(tmp_path, "flatpak")
+    service = python.parents[1] / "share/dbus-1/services/dev.quoth.Quoth.service"
+    service.write_text(
+        service.read_text().replace(str(python.parent), "/nonexistent/bin")
+    )
+
+    result = _run_contract(python, "flatpak")
+
+    assert result.returncode == 1
+    assert "FAIL D-Bus service file" in result.stdout
 
 
 def test_package_contract_rejects_an_uncompiled_settings_schema(tmp_path):
