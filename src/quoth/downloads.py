@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from quoth import downloader
-from quoth.models import model_label
+from quoth.models import model_label, needs_openvino_encoder
 from quoth.scheduler import guarded
 
 
@@ -119,6 +119,7 @@ class _Transfer:
     """
 
     model: str
+    device: str
     cancel: threading.Event = field(default_factory=threading.Event)
     subscribers: list[_Subscriber] = field(default_factory=list)
     progress: downloader.DownloadProgress | None = None
@@ -148,7 +149,7 @@ class DownloadCoordinator:
     the disk rather than replaying an old result. A request that arrives while a
     cancelled worker unwinds starts afresh after it, so the dying worker's cleanup
     never deletes a live partial file. The first requester's device decides whether
-    the NPU encoder is fetched.
+    the NPU encoder is fetched; a joiner that needs it skipped downloads it after.
     """
 
     def __init__(self, models_dir, scheduler, *, download=download_async):
@@ -188,13 +189,13 @@ class DownloadCoordinator:
     def _start(self, model: str, subscribers: list[_Subscriber]) -> None:
         # Subscribers are in place before the worker starts: its first callback may
         # arrive at once.
-        transfer = _Transfer(model, subscribers=subscribers)
+        transfer = _Transfer(model, subscribers[0].device, subscribers=subscribers)
         self._transfers[model] = transfer
         try:
             transfer.thread = self._download(
                 self._models_dir,
                 model,
-                subscribers[0].device,
+                transfer.device,
                 self._scheduler,
                 on_progress=lambda p: self._on_progress(transfer, p),
                 on_done=lambda: self._end(transfer, "on_done"),
@@ -232,15 +233,25 @@ class DownloadCoordinator:
         """Forget the transfer whose worker ended and tell whoever is still waiting.
 
         After a cancel (`callback` None) the waiting are only requests that arrived
-        while it unwound, and they get a fresh transfer.
+        while it unwound, and they get a fresh transfer. So does a joiner whose device
+        needs the NPU encoder a finished transfer skipped; it skips what is on disk.
         """
         if self._transfers.get(transfer.model) is transfer:
             del self._transfers[transfer.model]
         waiting, transfer.subscribers = transfer.subscribers, []
         if callback is None:
-            if waiting:
-                self._start(transfer.model, waiting)
-            return
+            again, waiting = waiting, []
+        elif callback == "on_done" and not needs_openvino_encoder(
+            transfer.device, transfer.model
+        ):
+            again = [
+                s for s in waiting if needs_openvino_encoder(s.device, transfer.model)
+            ]
+            waiting = [s for s in waiting if s not in again]
+        else:
+            again = []
+        if again:
+            self._start(transfer.model, again)
         for s in waiting:
             fn = getattr(s, callback)
             if fn:

@@ -150,6 +150,18 @@ class TestFanOut:
         # is also reached by the walk in progress and sees "p1" twice.
         assert seen == ["p1", "p1"]
 
+    def test_an_npu_request_joining_a_cpu_download_still_gets_its_encoder(self):
+        fake = FakeDownload()
+        c = _coord(fake)
+        done = []
+        c.start_or_join("base", "CPU", on_done=lambda: done.append("cpu"))
+        c.start_or_join("base", "NPU", on_done=lambda: done.append("npu"))
+        fake.calls[0].on_done()
+        assert done == ["cpu"]
+        assert (fake.calls[1].model, fake.calls[1].device) == ("base", "NPU")
+        fake.calls[1].on_done()
+        assert done == ["cpu", "npu"]
+
 
 class TestAfterItEnds:
     def test_a_later_request_downloads_again(self):
