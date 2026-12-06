@@ -294,6 +294,11 @@ class OnboardingAssistant:
         """
         if self._closed:
             return False
+        # The ready page's X is its Close: the page says the window can go while the
+        # model downloads, so finishing keeps Quoth up to complete it.
+        last = f"step-{len(self._builders) - 1}"
+        if self._nav.get_visible_page().get_tag() == last:
+            self._finish()
         self._closed = True
         if not self._finished:
             # Without the hold activation takes, the app quits once this window goes.

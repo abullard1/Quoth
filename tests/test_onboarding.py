@@ -749,6 +749,19 @@ def test_closing_before_finish_does_not_activate(assistant, caplog):
     )
 
 
+def test_closing_the_ready_page_finishes_setup(assistant):
+    # The page says the window can close while the model downloads, so its X must
+    # not quit Quoth and stop the download.
+    activated = []
+    assistant._on_complete = activated.append
+    for _ in range(1, len(assistant._builders)):
+        assistant._advance()
+
+    assert assistant._on_close_request(None) is False
+    assert len(activated) == 1
+    assert assistant._config.onboarding_complete
+
+
 def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assistant = assistant_factory(devices=["CPU", "NPU"])
     assistant.set_motion_enabled(True)
