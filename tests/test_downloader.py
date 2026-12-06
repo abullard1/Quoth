@@ -98,7 +98,9 @@ class _Origin:
 def _fetch(url: str, dest, cancel) -> None:
     """Fetch one asset as `download_model` does: retried, resumable and verified."""
     sha256 = hashlib.sha256(_GGML).hexdigest()
-    dl._fetch_one(url, dest, sha256, dest.name, dl._ProgressSpan(None, 1), True, cancel)
+    dl._fetch_one(
+        url, dest, sha256, dest.name, dl._ProgressSpan(None, [(1, False)]), True, cancel
+    )
 
 
 @pytest.fixture
@@ -627,27 +629,45 @@ class TestDownloadFile:
 
 
 class TestProgressSpan:
-    def test_maps_file_bytes_onto_overall_fraction(self):
+    # A model of 80 bytes, then its encoder: the tiny xml and a 40-byte bin.
+    _FILES = ((80, False), (0, True), (40, True))
+
+    def test_weighs_each_file_by_its_size(self):
         emitted = []
-        span = dl._ProgressSpan(emitted.append, 2)
-        # First file half done: overall (0 + 0.5) / 2 = 0.25, bytes passed through.
-        span.step(50, 100, 4_000_000.0)
-        assert emitted[-1] == dl.DownloadProgress(0.25, 50, 100, 4_000_000.0)
-        # First file complete: overall 1/2, byte counters reset for the next file.
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.step(50, 100, 4_000_000.0)  # the model half in: 40 of 120 bytes
+        assert emitted[-1] == dl.DownloadProgress(1 / 3, 50, 100, 4_000_000.0, 80)
         span.advance()
-        assert emitted[-1] == dl.DownloadProgress(0.5, 0, 0, 0.0)
-        # Second file half done: overall (1 + 0.5) / 2 = 0.75.
+        span.skip()  # the xml is on disk
+        span.step(50, 100, 0.0)  # the bin half in: 100 of 120 bytes
+        assert emitted[-1] == dl.DownloadProgress(100 / 120, 50, 100, 0.0, 20, True)
+        span.advance()
+        assert emitted[-1].fraction == 1.0
+
+    def test_a_file_on_disk_is_no_part_of_the_job(self):
+        emitted = []
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.skip()  # the model is already downloaded
+        span.skip()
         span.step(50, 100, 0.0)
-        assert emitted[-1].fraction == 0.75
+        assert emitted[-1].fraction == 0.5
+
+    def test_never_runs_back(self):
+        emitted = []
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.step(60, 100, 0.0)
+        span.step(10, 100, 0.0)  # the server ignored the resume and restarted
+        assert emitted[-1].fraction == emitted[-2].fraction
+        assert emitted[-1].remaining == 112  # 8 of 120 bytes are in
 
     def test_an_unknown_size_holds_the_fraction(self):
         emitted = []
-        span = dl._ProgressSpan(emitted.append, 2)
+        span = dl._ProgressSpan(emitted.append, self._FILES)
         span.step(50, 0, 0.0)  # no Content-Length
-        assert emitted == [dl.DownloadProgress(0.0, 50, 0, 0.0)]
+        assert emitted[-1].fraction == 0.0
 
     def test_no_callback_is_safe(self):
-        span = dl._ProgressSpan(None, 1)
+        span = dl._ProgressSpan(None, self._FILES)
         span.step(1, 2, 0.0)
         span.advance()  # no error either way
 
