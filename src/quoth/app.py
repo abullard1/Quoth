@@ -83,7 +83,6 @@ from quoth.models import (
     AVAILABLE_MODELS,
     ModelManager,
     model_label,
-    needs_openvino_encoder,
 )
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
@@ -103,6 +102,7 @@ from quoth.resolution import (
     current_ranking,
     evict_warmth,
     expects_slow_compile,
+    missing_encoders,
     provision_for,
     resolve_for,
     worth_offering,
@@ -325,7 +325,7 @@ class QuothApp(Adw.Application):
         self._pill: WaveformPill | None = None
         self._settings_window: SettingsWindow | None = None
         self._benchmark_dialog: BenchmarkDialog | None = None
-        # While a benchmark downloads its NPU files: that fetch and the run's on_done.
+        # While a benchmark fetches NPU encoders: that fetch and the run's on_done.
         self._benchmark_fetch: tuple[EncoderFetch, DoneFn] | None = None
         self._typing_setup_shown = False
         # Paste failures already explained in full; later ones get the short notice.
@@ -1472,7 +1472,7 @@ class QuothApp(Adw.Application):
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Drive the engine over the view's cells, fetching missing NPU files first.
+        """Drive the engine over the view's cells, fetching missing NPU encoders first.
 
         Offline or on a failed fetch, those cells are skipped with the reason. False
         if the engine is busy; the effective device is re-resolved before the verdict.
@@ -1483,11 +1483,11 @@ class QuothApp(Adw.Application):
             return False
         if self._benchmark_fetch is not None or not self._controller.is_idle:
             return False
-        missing = self._encoders_missing(models, devices)
+        device, missing = missing_encoders(models, devices, self._model_mgr)
         if not missing:
             return self._calibrate(models, devices, measure, on_progress, on_done)
         if not Gio.NetworkMonitor.get_default().get_network_available():
-            logger.warning("Benchmark without NPU files for {}: offline", missing)
+            logger.warning("Benchmark without NPU encoders for {}: offline", missing)
             unfetched = measure_unfetched(missing, offline=True)
             return self._calibrate(models, devices, unfetched, on_progress, on_done)
 
@@ -1502,13 +1502,12 @@ class QuothApp(Adw.Application):
             unfetched = measure_unfetched(failed, offline=False)
             self._calibrate(models, devices, unfetched, on_progress, on_done)
 
-        npu = next(d for d in devices if needs_openvino_encoder(d, missing[0]))
-        logger.info("Benchmark fetching NPU files for {} first", missing)
+        logger.info("Benchmark fetching NPU encoders for {} first", missing)
         fetch = EncoderFetch(
             self._downloads,
             self._model_mgr,
             missing,
-            provision_for(missing[0], npu, self._model_mgr),
+            device,
             on_progress=on_fetch,
             on_done=fetched,
         )
@@ -1532,15 +1531,6 @@ class QuothApp(Adw.Application):
             on_done=lambda report: self._benchmark_done(report, on_done),
             measure_fn=measure_fn,
         )
-
-    def _encoders_missing(self, models: list[str], devices: list[str]) -> list[str]:
-        """Return the models that lack the NPU files some of `devices` need."""
-        return [
-            m
-            for m in models
-            if not self._model_mgr.has_openvino(m)
-            and any(needs_openvino_encoder(d, m) for d in devices)
-        ]
 
     def _cancel_benchmark(self) -> None:
         """Stop the benchmark: its download, or its run at the next cell."""

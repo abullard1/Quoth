@@ -278,7 +278,7 @@ class OptimizePage:
             self._field.set_hardware(won[self._model][0])
         else:
             self._field.set_idle()
-        note = calibration.missing_note(self._skipped).strip()
+        note = calibration.missing_note(self._skipped)
         self._show_result(
             calibration.optimized_line(won, self._model),
             note or "You can re-run this any time in Settings.",

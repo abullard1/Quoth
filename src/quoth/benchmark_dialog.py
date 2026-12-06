@@ -291,7 +291,7 @@ class BenchmarkDialog(Adw.Dialog):
         self._cancel()
 
     def fetching(self, model: str, fraction: float) -> None:
-        """Show `model`'s NPU files downloading; 1.0 ends every download."""
+        """Show `model`'s NPU encoder downloading; 1.0 ends every download."""
         if self._closed or self._cancelled:
             return
         # Nothing is measured while files download.
@@ -362,9 +362,15 @@ class BenchmarkDialog(Adw.Dialog):
             )
         else:
             heading = "Benchmark results"
-            verdict = calibration.verdict(
-                won, measured=measured, total=total
-            ) + calibration.missing_note(self._skipped)
+            verdict = " ".join(
+                filter(
+                    None,
+                    (
+                        calibration.verdict(won, measured=measured, total=total),
+                        calibration.missing_note(self._skipped),
+                    ),
+                )
+            )
         self._result_heading.set_label(heading)
         self._verdict.set_label(verdict)
         self._result_list.remove_all()

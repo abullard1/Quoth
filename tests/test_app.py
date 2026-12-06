@@ -2087,7 +2087,7 @@ class TestCalibrationNotices:
 
 
 class TestBenchmarkFetchesNpuFiles:
-    """A benchmark whose model lacks its NPU files fetches them before it measures."""
+    """A benchmark whose model lacks its NPU encoder fetches it before it measures."""
 
     @pytest.fixture(autouse=True)
     def _npu_online(self, monkeypatch, detected_devices):

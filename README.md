@@ -74,7 +74,7 @@ Focus any input field. **Tap your shortcut to start and stop recording**, or cho
 Quoth connects to the internet only for:
 
 - **Model downloads** when you choose a speech model, or when the hardware benchmark
-  needs a model's NPU files.
+  needs a model's NPU encoder.
 - **Update checks** (off by default).
 - **Crash reports** (off by default, never containing audio or dictated text; see the [privacy notice](PRIVACY.md)).
 

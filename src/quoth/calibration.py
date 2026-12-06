@@ -447,13 +447,13 @@ def measuring_label(model: str, device: str) -> str:
 
 
 def fetching_label(model: str) -> str:
-    """Return the live line while a model's NPU files download."""
+    """Return the live line while a model's NPU encoder downloads."""
     info = MODELS_BY_NAME[model]
-    return f"Downloading NPU files for {info.label} ({info.encoder_size_mb} MB)…"
+    return f"Downloading the NPU encoder for {info.label} ({info.encoder_size_mb} MB)…"
 
 
 def missing_note(reasons: set[str]) -> str:
-    """Return, with its leading space, why the NPU went unmeasured and what to do.
+    """Return why the NPU went unmeasured and what to do.
 
     `reasons` are the run's `skipped` values. Empty unless they hold OFFLINE or
     DOWNLOAD_FAILED.
@@ -461,10 +461,10 @@ def missing_note(reasons: set[str]) -> str:
     if OFFLINE in reasons:
         why, then = "you're offline", "once you're connected"
     elif DOWNLOAD_FAILED in reasons:
-        why, then = "its files couldn't be downloaded", "to download them"
+        why, then = "its encoder couldn't be downloaded", "to download it"
     else:
         return ""
-    return f" The NPU wasn't measured because {why}. Run the benchmark again {then}."
+    return f"The NPU wasn't measured because {why}. Run the benchmark again {then}."
 
 
 def device_phrase(devices: list[str]) -> str:

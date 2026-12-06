@@ -492,13 +492,13 @@ class TestMeasuringLabel:
     [
         (
             cal.OFFLINE,
-            " The NPU wasn't measured because you're offline. Run the benchmark again"
+            "The NPU wasn't measured because you're offline. Run the benchmark again"
             " once you're connected.",
         ),
         (
             cal.DOWNLOAD_FAILED,
-            " The NPU wasn't measured because its files couldn't be downloaded. Run the"
-            " benchmark again to download them.",
+            "The NPU wasn't measured because its encoder couldn't be downloaded. Run"
+            " the benchmark again to download it.",
         ),
         (cal.NOT_DOWNLOADED, ""),
     ],
