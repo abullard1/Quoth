@@ -444,7 +444,7 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
     monkeypatch.setattr(ModelManager, "is_downloaded", lambda _self, m: m == "base")
     themes = ThemeBridge(
         presets=theme.list_presets(),
-        user_themes=lambda: [],
+        shelf=lambda: [],
         current=lambda: "default",
         theme_of=lambda theme_id: theme.theme_from_id(theme_id, tmp_path),
         live=lambda: theme.DEFAULT_THEME,
@@ -454,7 +454,7 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
     )
     skins = SkinBridge(
         presets=skin.list_presets(),
-        user_skins=lambda: [],
+        shelf=lambda: [],
         current=lambda: "default",
         skin_of=lambda skin_id: skin.skin_from_id(skin_id, tmp_path),
         load_error=lambda: None,
