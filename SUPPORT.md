@@ -192,9 +192,13 @@ gdbus call --session --dest dev.quoth.Quoth --object-path /dev/quoth/Quoth \
   --method org.freedesktop.DBus.Properties.Get dev.quoth.Dictation1 State
 ```
 
-Like the shortcut command, these start Quoth when it isn't running, and they
-reach the Flatpak from the host too. A script that polls the state should use
-`quoth --status`, which never starts Quoth.
+They reach the Flatpak from the host too. When Quoth isn't running, a call
+starts only its D-Bus service, which reads `idle`, refuses `Start` and exits
+within 10 seconds. A script that polls the state should use `quoth --status`,
+which starts nothing, or on the host, where each `flatpak run` sets up a new
+sandbox, `busctl --user --auto-start=no get-property dev.quoth.Quoth
+/dev/quoth/Quoth dev.quoth.Dictation1 State`, which exits with 1 when Quoth
+isn't running.
 
 ### Access from other programs
 
