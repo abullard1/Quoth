@@ -141,6 +141,22 @@ def test_a_shortcut_shows_one_keycap_per_key(display):
     assert shown_texts(keycaps) == [f13]
 
 
+@pytest.mark.skipif(os.environ.get("GTK_A11Y") != "test", reason="needs GTK_A11Y=test")
+def test_keycaps_read_as_one_named_shortcut(display):
+    from quoth.hotkey_capture import Keycaps
+
+    keycaps = Keycaps("CTRL+KEY_F13")
+    assert Gtk.test_accessible_has_role(keycaps, Gtk.AccessibleRole.GROUP)
+    assert Gtk.test_accessible_has_property(keycaps, Gtk.AccessibleProperty.LABEL)
+
+
+def test_held_keys_slide_in_only_with_motion(display, monkeypatch):
+    from quoth import brand, hotkey_capture
+
+    monkeypatch.setattr(brand, "_MOTION_ENABLED", False)
+    assert hotkey_capture._keycap("Ctrl").get_transition_duration() == 0
+
+
 def test_keycaps_are_only_as_wide_as_their_keys(display):
     # Width beyond the keys would sit on one side and push them off centre.
     from quoth.hotkey_capture import Keycaps

@@ -285,6 +285,11 @@ def apply_skin(skin: Skin) -> None:
     _reload()
 
 
+def motion_enabled() -> bool:
+    """Whether decorative motion runs; off when the system asks for reduced motion."""
+    return _MOTION_ENABLED
+
+
 def set_motion_enabled(enabled: bool) -> None:
     """Update the brand's decorative CSS when the system preference changes."""
     global _MOTION_ENABLED

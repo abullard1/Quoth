@@ -405,7 +405,8 @@ class Keycaps(Gtk.FlowBox):
     """
 
     def __init__(self, hotkey: str):
-        super().__init__(**_ROW)
+        # One named group, so a screen reader speaks the shortcut, not a grid of caps.
+        super().__init__(**_ROW, accessible_role=Gtk.AccessibleRole.GROUP)
         self.add_css_class("quoth-keycaps")
         self._caps: list[Gtk.Widget] = []
         self.set_hotkey(hotkey)
@@ -418,6 +419,7 @@ class Keycaps(Gtk.FlowBox):
             self.append(_joined(cap))
         self.append(self._caps[-1])
         _fit_row(self, len(labels), 2)
+        self.update_property([Gtk.AccessibleProperty.LABEL], ["+".join(labels)])
         if len(labels) > 3:
             self.add_css_class("long")
         else:
@@ -455,9 +457,13 @@ def _keycap(label: str) -> Gtk.Revealer:
     cap.add_css_class("pressed")
     item = _joined(cap)
     item.add_css_class("quoth-key-in")
-    return Gtk.Revealer(
+    revealer = Gtk.Revealer(
         child=item, transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT
     )
+    # The Revealer reads only gtk-enable-animations, not the portal's reduced motion.
+    if not brand.motion_enabled():
+        revealer.set_transition_duration(0)
+    return revealer
 
 
 def _cap(label: str, *label_classes: str) -> Gtk.Box:
