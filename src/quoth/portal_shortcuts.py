@@ -184,19 +184,10 @@ class PortalShortcuts:
         return True
 
     def _restart(self, *, bind: bool, status: str, close: bool) -> None:
-        """Drop the session and its pending requests, then make a new one.
-
-        `close` asks the portal to end the old session, which a portal that went away
-        has ended already.
-        """
-        self._generation += 1
-        self._cancellable.cancel()
-        self._cancellable = Gio.Cancellable()
+        """Drop the session and its pending requests, then make a new one."""
+        self._end_session(close=close)
         self._requesting = status == "requesting"
         self._bind_after_create = bind
-        self._bind_attempted = False
-        self._release_session(close=close)
-        self._has_binding = False
         self._set_state(status=status, binding="")
         self._begin_probe()
 
@@ -205,17 +196,11 @@ class PortalShortcuts:
         if self._closed:
             return
         self._closed = True
-        self._generation += 1
-        self._requesting = False
-        self._bind_after_create = False
-        self._bind_attempted = False
         self._pressed = False
-        self._cancellable.cancel()
-        self._release_session(close=True)
+        self._end_session(close=True)
         if self._portal_watch:
             Gio.bus_unwatch_name(self._portal_watch)
             self._portal_watch = 0
-        self._has_binding = False
         self._subscribers.clear()
         self._set_state(status="closed", binding="")
 
@@ -431,13 +416,7 @@ class PortalShortcuts:
     def _session_closed(self, session: str) -> None:
         if session != self._session:
             return
-        self._generation += 1
-        self._requesting = False
-        self._bind_after_create = False
-        self._bind_attempted = False
-        self._cancellable.cancel()
-        self._release_session(close=False)
-        self._has_binding = False
+        self._end_session(close=False)
         logger.warning("GlobalShortcuts session closed unexpectedly")
         self._set_state(status="closed", binding="")
         self._report_lost()
@@ -492,7 +471,19 @@ class PortalShortcuts:
             None,
         )
 
-    def _release_session(self, *, close: bool) -> None:
+    def _end_session(self, *, close: bool) -> None:
+        """Drop the session, its signals and its pending requests.
+
+        `close` asks the portal to end the session, which a portal that went away
+        has ended already.
+        """
+        self._generation += 1
+        self._cancellable.cancel()
+        self._cancellable = Gio.Cancellable()
+        self._requesting = False
+        self._bind_after_create = False
+        self._bind_attempted = False
+        self._has_binding = False
         for subscription in self._subscriptions:
             self._bus.signal_unsubscribe(subscription)
         self._subscriptions.clear()
