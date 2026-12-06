@@ -111,7 +111,6 @@ class FakePortal:
         self.failures: dict[str, tuple[str, str]] = {}
         self.calls: list[Call] = []
         self.closed: list[str] = []
-        self.sessions: list[str] = []
         self._clients: list[Gio.DBusConnection] = []
         self._objects: dict[str, list[int]] = {}
         self._register(
@@ -205,7 +204,6 @@ class FakePortal:
         token = call.options["session_handle_token"]
         session = f"{PATH}/session/{sender}/{token}"
         self._register(session, _SESSION)
-        self.sessions.append(session)
         self.answer(call, results={"session_handle": GLib.Variant("s", session)})
         return session
 
@@ -265,7 +263,8 @@ class FakePortal:
                 GLib.Variant("(v)", (GLib.Variant("u", self.version),))
             )
         else:
+            # As GDBus answers on a German desktop.
             invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.InvalidArgs",
-                f"No such interface “{interface}”",
+                f"Keine derartige Schnittstelle »{interface}«",
             )

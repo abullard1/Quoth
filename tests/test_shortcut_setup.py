@@ -21,6 +21,17 @@ from tests.support import wait_until
 _SERVICE_TEMPLATE = Path(__file__).parents[1] / "data" / "dev.quoth.Quoth.service.in"
 
 
+def test_the_setup_copy():
+    assert shortcut_setup.OPEN_SETTINGS_LABEL == "Copy command and open settings"
+    assert shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG == (
+        "Couldn't open settings. The command is copied: add it as a custom shortcut "
+        "by hand."
+    )
+    assert shortcut_setup.COMMAND_NOTE == (
+        "If Quoth isn't running, the command only starts it"
+    )
+
+
 @pytest.mark.skipif(shutil.which("gapplication") is None, reason="needs gapplication")
 class TestServiceFile:
     @pytest.fixture
@@ -219,8 +230,7 @@ def test_portal_binding_is_desktop_authority(version):
         SimpleNamespace(status="ready", binding="", version=version)
     )
     assert unnamed.title and unnamed.ready and not unnamed.key
-    assert view.can_configure == (version >= 2)
-    assert bool(view.action) == view.can_configure
+    assert bool(view.action) == (version >= 2)
 
 
 @pytest.mark.parametrize(
@@ -261,8 +271,7 @@ def test_portal_shortcut_without_a_key_points_to_the_desktop(monkeypatch, versio
     assert view.title
     assert "your desktop's keyboard settings" in view.description
     assert not view.ready and not view.manual
-    assert view.can_configure == (version >= 2)
-    assert bool(view.action) == view.can_configure
+    assert bool(view.action) == (version >= 2)
 
 
 @pytest.mark.parametrize(
@@ -317,4 +326,4 @@ def test_portal_setup_actions_follow_status(monkeypatch, status):
     assert view.manual == (status == "unavailable")
     # Where no settings app copies the command, only binding by hand leaves a line.
     assert bool(view.lines) == view.manual
-    assert view.can_configure == (status in {"unbound", "denied", "closed", "error"})
+    assert bool(view.action) == (status in {"unbound", "denied", "closed", "error"})

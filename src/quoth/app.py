@@ -814,13 +814,10 @@ class QuothApp(Adw.Application):
             ):
                 self._notify_shortcut_setup()
             return
-        if status not in {"ready", "needs-key", "denied", "closed", "unbound"}:
-            return
-        # The desktop keeps a shortcut it accepted without a key, and binding a known
-        # shortcut again opens no dialog, so launch re-binds it too.
-        enabled = status in {"ready", "needs-key"}
-        if self._config.portal_shortcut_enabled != enabled:
-            self._config.portal_shortcut_enabled = enabled
+        # The next launch binds again what this session would bind on a restart.
+        restore = self._portal_shortcuts.restore
+        if self._config.portal_shortcut_enabled != restore:
+            self._config.portal_shortcut_enabled = restore
 
     def _on_portal_lost(self):
         # Onboarding shows the session's state itself.

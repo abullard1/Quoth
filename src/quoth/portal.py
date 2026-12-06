@@ -45,10 +45,9 @@ def failure(message: str, code: Gio.IOErrorEnum = Gio.IOErrorEnum.FAILED) -> GLi
 def lacks(error: GLib.Error, interface: str) -> bool:
     """Whether `error` says the portal has no `interface`, or no method on it."""
     remote = Gio.DBusError.get_remote_error(error)
+    # GDBus translates the message around the interface name, not the name.
     return remote in {_UNKNOWN_INTERFACE, _UNKNOWN_METHOD} or (
-        remote == _INVALID_ARGS
-        and "No such interface" in error.message
-        and interface in error.message
+        remote == _INVALID_ARGS and interface in error.message
     )
 
 
