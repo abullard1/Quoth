@@ -200,7 +200,7 @@ def test_settings_always_offers_reporting_and_applies_changes(
     assert row.get_tooltip_text() == crash_reports.SWITCH_HELP
     opened = []
     monkeypatch.setattr(
-        "quoth.settings_window.open_uri", lambda url: opened.append(url) or True
+        "quoth.settings_window.open_uri", lambda url, *_: opened.append(url)
     )
     notice = find_widget(dialog, Adw.ActionRow, crash_reports.NOTICE_TITLE)
     assert notice.get_tooltip_text() == crash_reports.NOTICE_HELP

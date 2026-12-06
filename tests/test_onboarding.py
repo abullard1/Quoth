@@ -713,7 +713,7 @@ def test_privacy_always_offers_reporting_and_persists_consent(
     assert row.get_tooltip_text() == crash_reports.SWITCH_HELP
     assert not row.get_active()
     opened = []
-    monkeypatch.setattr("quoth.onboarding.open_uri", opened.append)
+    monkeypatch.setattr("quoth.onboarding.open_uri", lambda url, _: opened.append(url))
     notice = find_widget(page, Adw.ActionRow, crash_reports.NOTICE_TITLE)
     assert notice.get_tooltip_text() == crash_reports.NOTICE_HELP
     assert notice.get_activatable()

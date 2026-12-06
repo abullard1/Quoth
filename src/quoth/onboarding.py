@@ -533,7 +533,7 @@ class OnboardingAssistant:
         site.add_css_class("pill")
         site.add_css_class("quoth-cta")
         site.add_css_class("quoth-ghost")
-        site.connect("clicked", lambda _b: open_uri(WEBSITE_URL))
+        site.connect("clicked", lambda b: open_uri(WEBSITE_URL, b))
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         actions.set_halign(Gtk.Align.CENTER)
         actions.append(start)
@@ -1153,7 +1153,7 @@ class OnboardingAssistant:
             activatable=True,
         )
         notice.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
-        notice.connect("activated", lambda _r: open_uri(PRIVACY_URL))
+        notice.connect("activated", lambda r: open_uri(PRIVACY_URL, r))
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         rows.add_css_class("boxed-list")
         rows.append(row)
@@ -1403,7 +1403,7 @@ class OnboardingAssistant:
         support.add_css_class("pill")
         support.add_css_class("quoth-ghost")
         support.add_css_class("quoth-support")  # the heart beats on hover
-        support.connect("clicked", lambda _b: open_uri(SUPPORT_URL))
+        support.connect("clicked", lambda b: open_uri(SUPPORT_URL, b))
         box.append(label)
         box.append(support)
         return box
