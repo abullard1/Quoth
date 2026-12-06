@@ -105,6 +105,13 @@
       <description>Start Quoth in the background when you log in.</description>
     </key>
 
+    <key name="recent-dictations" type="u">
+      <range min="0" max="20"/>
+      <default>5</default>
+      <summary>Recent dictations</summary>
+      <description>How many dictations the tray menu offers to copy again. They are kept in memory until Quoth quits; 0 keeps none.</description>
+    </key>
+
     <key name="keep-warm" type="b">
       <default>true</default>
       <summary>Keep the model loaded</summary>

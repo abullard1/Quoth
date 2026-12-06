@@ -10,7 +10,8 @@ and freeing the context.
 libwhisper_helper.so loads the model and transcribes. Both wrap struct-by-value calls
 (whisper_context_default_params for init, whisper_full_default_params and whisper_full
 for transcription), so those structs are built in C against whisper.h: a ctypes copy of
-their layout would go stale when a whisper.cpp release changes it.
+their layout would go stale when a whisper.cpp release changes it. The shim also
+writes the check ggml failed to the crash log when ggml aborts.
 
 C API reference: whisper.cpp/include/whisper.h
 """
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import numpy as np
 from loguru import logger
 
-from quoth import _native
+from quoth import _native, log
 from quoth.accel import backend_for
 from quoth.environment import usable_cpus
 
@@ -229,8 +230,11 @@ class WhisperContext:
             )
 
         self._lib = ctypes.CDLL(lib_path)
-        _ensure_cpu_backend(self._lib, lib_path)
         self._helper = ctypes.CDLL(helper_path)
+        # Before the backends load, since enumerating a GPU runs ggml's checks too.
+        if (crash_fd := log.crash_fd()) is not None:
+            self._helper.whisper_helper_log_aborts_to(crash_fd)
+        _ensure_cpu_backend(self._lib, lib_path)
         # Read by the shim's abort callback after each encoder pass and each decoded
         # token; cancel() sets it.
         self._abort = ctypes.c_int(0)
