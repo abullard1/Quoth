@@ -163,7 +163,7 @@ def test_the_bind_request_names_the_shortcut_on_the_created_session(fake_portal)
     assert shortcuts == [
         (
             SHORTCUT_ID,
-            {"description": "Start or stop dictation", "preferred_trigger": ""},
+            {"description": "Start or stop dictation"},
         )
     ]
     assert parent == ""
@@ -189,7 +189,7 @@ def test_only_the_owned_shortcut_dispatches_press_and_release(fake_portal):
         ("org.freedesktop.DBus.Error.UnknownInterface", "absent", "unavailable"),
         (
             "org.freedesktop.DBus.Error.InvalidArgs",
-            "No such interface “org.freedesktop.portal.GlobalShortcuts”",
+            "Keine derartige Schnittstelle »org.freedesktop.portal.GlobalShortcuts«",
             "unavailable",
         ),
         ("org.freedesktop.DBus.Error.NoReply", "timed out", "error"),

@@ -347,7 +347,6 @@ class PortalShortcuts:
             SHORTCUT_ID,
             {
                 "description": GLib.Variant("s", SHORTCUT_DESCRIPTION),
-                "preferred_trigger": GLib.Variant("s", ""),
             },
         )
         portal.request(
