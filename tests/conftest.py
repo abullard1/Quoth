@@ -180,18 +180,26 @@ def layer_shell(display):
 
 
 @pytest.fixture
-def private_bus(tmp_path):
+def bus_services():
+    """The one service directory `private_bus` starts services from; none by default."""
+    return None
+
+
+@pytest.fixture
+def private_bus(tmp_path, bus_services):
     """Start a session bus of the test's own and yield its address.
 
-    Quoth's name can be owned there without reaching an instance on the real bus. With
-    no service directories the bus starts no services, so none of the host's portals
-    runs outside the desktop session and stalls the app's startup.
+    Quoth's name can be owned there without reaching an instance on the real bus. None
+    of the host's service directories is used, so none of the host's portals runs
+    outside the desktop session and stalls the app's startup.
     """
     if shutil.which("dbus-daemon") is None:
         pytest.skip("needs dbus-daemon")
+    services = f"<servicedir>{bus_services}</servicedir>" if bus_services else ""
     config = tmp_path / "bus.conf"
     config.write_text(
         "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>"
+        f"{services}"
         '<policy context="default"><allow send_destination="*"/>'
         '<allow receive_sender="*"/><allow own="*"/></policy></busconfig>'
     )
@@ -204,6 +212,16 @@ def private_bus(tmp_path):
     daemon.terminate()
     daemon.wait()
     daemon.stdout.close()
+
+
+@pytest.fixture
+def fake_portal(private_bus):
+    """A desktop portal on the test's private bus, answered by the test."""
+    from tests.support import FakePortal
+
+    portal = FakePortal(private_bus)
+    yield portal
+    portal.close()
 
 
 @pytest.fixture

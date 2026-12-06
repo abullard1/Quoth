@@ -53,9 +53,6 @@ namcap_accepted=(
   '^quoth W: dependency-not-needed (gst-plugins-base-libs|gst-plugins-good|gst-plugin-pipewire|wl-clipboard|wtype|ydotool)$'
   # OpenVINO loads the Intel NPU user-mode driver and compiler dynamically by soname.
   '^quoth W: dependency-not-needed (intel-npu-driver|intel-npu-compiler)$'
-  # Only the Flatpak asks the shortcuts and Background portals; native installs use evdev
-  # and an autostart file. namcap lists the importing files in set order.
-  "^quoth W: python-module-no-package-associated gi\.repository\.Xdp \[('$site/(autostart|portal_shortcuts)\.py'(, )?)+\]$"
   # quoth preloads the bundled OpenVINO core, which satisfies libwhisper's NEEDED.
   "^quoth W: library-no-package-associated libopenvino\.so\.[0-9]+ \['$site/lib/libwhisper\.so\.[0-9.]+'\]$"
   # Intel's prebuilt OpenVINO runtime, shipped as the pinned wheel's bytes.

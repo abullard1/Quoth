@@ -18,6 +18,7 @@ from quoth.settings_window import UpdateBridge, _feedback_value
 from tests.support import (
     FakePortalShortcuts,
     accessible_mismatch,
+    clipboard_text,
     descendants,
     shown_texts,
 )
@@ -226,13 +227,17 @@ def test_settings_always_offers_reporting_and_applies_changes(
     assert Config().crash_reports is False
 
 
-def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
+def test_portal_shortcut_updates_in_place_and_unsubscribes(
+    settings_window, monkeypatch
+):
+    # A desktop without a settings app, so the command shows as a line.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
     portal = FakePortalShortcuts()
     config = Config()
     dialog = settings_window(config, portal_shortcuts=portal)
 
     assert dialog._portal_shortcut_row.get_title() == "Checking shortcut support"
-    assert not dialog._manual_shortcut_row.get_visible()
+    assert not any(row.get_visible() for row in dialog._line_rows.values())
     assert dialog._hotkey_row is None
     assert portal.configure_calls == 0
 
@@ -260,7 +265,7 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
     )
 
     portal.change("unavailable")
-    assert dialog._manual_shortcut_row.get_visible()
+    assert all(row.get_visible() for row in dialog._line_rows.values())
     assert not dialog._mode_row.get_visible()
 
     dialog._on_settings_close()
@@ -269,17 +274,17 @@ def test_portal_shortcut_updates_in_place_and_unsubscribes(settings_window):
 
 
 def test_shortcut_text_is_shown_verbatim(settings_window, monkeypatch):
-    # GNOME describes a binding as "Press <Super>d", and a keycap can read "<" or "&".
+    # A desktop's key text and a keycap can both read "<" or "&".
     monkeypatch.setattr(
         "quoth.settings_window.hotkey_capture.hotkey_label", lambda _t: "&"
     )
     native = settings_window(listener_state=ListenerState.AVAILABLE)
     portal = FakePortalShortcuts()
-    sandboxed = settings_window(portal_shortcuts=portal)
+    desktop = settings_window(portal_shortcuts=portal)
 
     assert "&" in shown_texts(native._hotkey_row)
-    portal.change("ready", "Press <Super>d")
-    assert "Press <Super>d" in shown_texts(sandboxed._portal_shortcut_row)
+    portal.change("ready", "Ctrl+<")
+    assert "Ctrl+<" in shown_texts(desktop._portal_shortcut_row)
 
 
 def test_native_shortcut_remains_without_portal(settings_window):
@@ -311,6 +316,56 @@ def test_native_shortcut_remains_without_portal(settings_window):
     dialog.refresh_listener(ListenerState.AVAILABLE)
     assert dialog._recording_group.get_visible()
     assert not dialog._recording_group.get_description()
+
+
+def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
+    # Hyprland keeps its keys in a config file, so the line to add is what is copied.
+    from gi.repository import Gtk
+
+    from quoth import environment, shortcut_setup
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    monkeypatch.setattr(environment, "in_flatpak", lambda: False)
+    dialog = settings_window(listener_state=ListenerState.STOPPED)
+    clipboard = MagicMock()
+    monkeypatch.setattr(dialog, "get_clipboard", lambda: clipboard)
+
+    conf = shortcut_setup.manual_setup().lines[1].text
+    row = next(
+        r
+        for r in descendants(dialog._shortcut_group)
+        if getattr(r, "get_subtitle", None) and r.get_subtitle() == conf
+    )
+    next(w for w in descendants(row) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once_with(conf)
+
+
+def test_open_settings_row_copies_the_command_first(
+    settings_window, find_widget, monkeypatch
+):
+    from gi.repository import Adw
+
+    from quoth import shortcut_setup
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+    failures = []
+    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
+    dialog = settings_window(Config(), listener_state=ListenerState.STOPPED)
+    dialog.present()
+    row = find_widget(dialog, Adw.ActionRow, shortcut_setup.OPEN_SETTINGS_LABEL)
+    dialog.get_clipboard().set("something else")
+
+    with patch.object(dialog, "show_toast") as toast:
+        row.activate()
+        assert clipboard_text(dialog) == shortcut_setup.TOGGLE_COMMAND
+        toast.assert_called_once_with("Command copied. Paste it into the new shortcut.")
+        failures[0]()
+        toast.assert_called_with(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
+        # A launcher that fails once the window has closed shows nothing.
+        dialog.set_visible(False)
+        toast.reset_mock()
+        failures[0]()
+        toast.assert_not_called()
 
 
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
@@ -438,7 +493,13 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
     from quoth.settings_window import UsageInfo
     from quoth.skin_section import SkinBridge
 
-    monkeypatch.setattr(shortcut_setup, "keyboard_settings_argv", lambda: ["true"])
+    # Both a line to copy and a settings app, so each kind of shortcut row is built.
+    setup = shortcut_setup.ManualSetup(
+        "Steps.",
+        (shortcut_setup.ConfigLine("command", "Custom shortcut", "Note"),),
+        (("true",),),
+    )
+    monkeypatch.setattr(shortcut_setup, "manual_setup", lambda: setup)
     monkeypatch.setattr(ModelManager, "cache_size_bytes", lambda _self: 1)
     # One model on disk, so its row has a delete button.
     monkeypatch.setattr(ModelManager, "is_downloaded", lambda _self, m: m == "base")
@@ -494,7 +555,7 @@ def every_group(settings_window, layer_shell, monkeypatch, tmp_path):
             ["Dictation shortcut"],
         ),
     ],
-    ids=["native", "flatpak"],
+    ids=["native", "portal"],
 )
 def test_tooltips_cover_whole_groups_in_one_short_form(
     every_group, kwargs, shortcut_groups
@@ -590,3 +651,19 @@ def test_expander_rows_are_named_by_their_titles_not_their_tooltips(every_group)
     switch = next(w for w in descendants(keep) if isinstance(w, Gtk.Switch))
     relation = Gtk.AccessibleRelation.LABELLED_BY
     assert accessible_mismatch(switch, relation, keep) is None
+
+
+def test_hyprland_portal_lines_show_while_the_shortcut_needs_its_key(
+    settings_window, monkeypatch
+):
+    # The view builds every line once and shows the ones the status calls for.
+    from quoth import shortcut_setup
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts()
+    portal.version = 1
+    dialog = settings_window(Config(), portal_shortcuts=portal)
+    for status in ("needs-key", "unavailable"):
+        portal.change(status)
+        shown = [line for line, row in dialog._line_rows.items() if row.get_visible()]
+        assert shown == list(shortcut_setup.portal_presentation(portal).lines) != []

@@ -16,6 +16,7 @@ from tests.support import (
     FakePortalShortcuts,
     appearance,
     button,
+    clipboard_text,
     descendants,
     fake_engine,
     legibility,
@@ -361,11 +362,8 @@ def test_continue_after_going_back_opens_the_next_page(assistant):
     ids=["cpu-only", "with-npu"],
 )
 def test_each_page_forward_button_opens_the_next_step(
-    assistant_factory, monkeypatch, devices, clicks, titles
+    assistant_factory, devices, clicks, titles
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     for label in clicks:
         button(assistant._nav.get_visible_page(), label).emit("clicked")
@@ -374,11 +372,8 @@ def test_each_page_forward_button_opens_the_next_step(
 
 @pytest.mark.parametrize("devices", [["CPU"], ["CPU", "NPU"]])
 def test_every_page_is_built_once_across_repeated_back_and_forward(
-    assistant_factory, monkeypatch, devices
+    assistant_factory, devices
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant = assistant_factory(devices=devices)
     built = [0] * len(assistant._builders)
     original = assistant._builders
@@ -407,14 +402,11 @@ def test_every_page_is_built_once_across_repeated_back_and_forward(
     assert [assistant._nav.find_page(f"step-{i}") for i in range(len(built))] == pages
 
 
-def test_reused_pages_keep_choices_and_refresh_ready_copy(
-    assistant, find_widget, monkeypatch
-):
+def test_reused_pages_keep_choices_and_refresh_ready_copy(assistant, find_widget):
     from gi.repository import Adw
 
-    from quoth import crash_reports, onboarding
+    from quoth import crash_reports
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant._advance()  # Try it
     assistant._advance()  # Shortcut
     shortcut = assistant._nav.get_visible_page()
@@ -443,10 +435,10 @@ def test_reused_pages_keep_choices_and_refresh_ready_copy(
     assert _label(ready, "Quoth is ready. Press Pause any time to dictate.")
 
 
-def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monkeypatch):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+def test_manual_shortcut_confirmation_survives_back_navigation(assistant_factory):
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     shortcut = assistant._nav.get_visible_page()
@@ -460,12 +452,12 @@ def test_sandbox_shortcut_confirmation_survives_back_navigation(assistant, monke
     assert assistant._shortcut_status.get_label().startswith("Shortcut detected.")
 
 
-def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
+def test_a_detected_shortcut_is_read_out(assistant_factory):
     from gi.repository import Gtk
 
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
     assistant._advance()
     assistant._advance()
     assistant._shortcut_status.announce = Mock()
@@ -477,37 +469,58 @@ def test_a_detected_shortcut_is_read_out(assistant, monkeypatch):
     )
 
 
-def test_copy_and_keyboard_settings_feedback_is_read_out(assistant, monkeypatch):
+def test_copy_and_keyboard_settings_feedback_is_read_out(
+    assistant_factory, monkeypatch
+):
     from gi.repository import Gtk
 
-    from quoth import onboarding, shortcut_setup
+    from quoth import shortcut_setup
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: False)
-    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", lambda: False)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+    assistant = assistant_factory(
+        portal_shortcuts=FakePortalShortcuts(status="unavailable")
+    )
+    failures = []
+    monkeypatch.setattr(shortcut_setup, "open_keyboard_settings", failures.append)
     assistant._advance()
     assistant._advance()
     status = assistant._shortcut_status
+    assert status.get_visible() and status.get_label().startswith("Waiting:")
     status.announce = Mock()
     medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
-    assistant._copy_command("quoth --toggle")
-    copied = "Copied. Now bind it in your keyboard settings."
+    assistant._copy("quoth --toggle")
+    copied = "Copied. Follow the steps above to bind it."
     assert status.get_label() == copied
     status.announce.assert_called_once_with(copied, medium)
 
+    # The one button copies the command before the settings open.
     status.announce.reset_mock()
+    assistant._win.get_clipboard().set("something else")
     assistant._on_open_keyboard_settings(None)
+    assert clipboard_text(assistant._win) == shortcut_setup.TOGGLE_COMMAND
+    opened = (
+        "Command copied. Paste it into the new shortcut, then press your key to "
+        "test it."
+    )
+    assert status.get_label() == opened
+    status.announce.assert_called_once_with(opened, medium)
+
+    status.announce.reset_mock()
+    failures[0]()
     failed = shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
     assert status.get_label() == failed
     status.announce.assert_called_once_with(failed, medium)
 
+    # A launcher that fails once the key works leaves the confirmation standing.
+    assistant.notify_toggle_detected()
+    failures[0]()
+    assert status.get_label() == "Shortcut detected. You're ready to dictate."
+
 
 def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
-    assistant_factory, monkeypatch
+    assistant_factory,
 ):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     portal = FakePortalShortcuts()
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
@@ -515,7 +528,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     shortcut = assistant._nav.get_visible_page()
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
-    assert not assistant._portal_manual_command.get_visible()
+    assert not any(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not hasattr(assistant, "_keycaps")
     assert portal.configure_calls == 0
 
@@ -543,13 +556,15 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
     assert assistant._shortcut_status.get_label().startswith("Waiting:")
 
 
-def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
+def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory, monkeypatch):
+    # A desktop without a settings app, so the command shows as a line.
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "")
     portal = FakePortalShortcuts(status="unavailable")
     assistant = assistant_factory(portal_shortcuts=portal)
     assistant._advance()
     assistant._advance()
 
-    assert assistant._portal_manual_command.get_visible()
+    assert all(row.get_visible() for row in assistant._portal_line_rows.values())
     assert not assistant._portal_shortcut_modes.get_visible()
     assistant.notify_toggle_detected()
     assert assistant._shortcut_next.get_sensitive()
@@ -562,11 +577,17 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory):
 
 
 def test_portal_ready_copy_tracks_binding_and_skipped_setup(assistant_factory):
-    portal = FakePortalShortcuts(status="ready", binding="Press F8")
+    portal = FakePortalShortcuts(status="ready", binding="Ctrl+Alt+D")
     assistant = assistant_factory(portal_shortcuts=portal)
     ready = assistant._build_ready()
     assert _label(
-        ready, "Quoth is ready. Shortcut: Press F8. Use it any time to dictate."
+        ready, "Quoth is ready. Shortcut: Ctrl+Alt+D. Use it any time to dictate."
+    )
+
+    # Hyprland's portal confirms the key without naming it.
+    portal.change("ready")
+    assert _label(
+        ready, "Quoth is ready. Press the shortcut you bound to start dictating."
     )
 
     portal.change("unbound")
@@ -944,12 +965,7 @@ class TestShortcutDemo:
         assert _caps_pressed(assistant) == {False}
 
 
-def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
+def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_factory):
     benchmark = FakeBenchmark()
     activated = []
     assistant = assistant_factory(
@@ -977,12 +993,7 @@ def test_skipped_calibration_keeps_its_page_locked_until_it_lands(
     assert optimize_page.get_can_pop()
 
 
-def test_a_run_that_lands_after_close_touches_no_widgets(
-    assistant_factory, monkeypatch
-):
-    from quoth import onboarding
-
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
+def test_a_run_that_lands_after_close_touches_no_widgets(assistant_factory):
     benchmark = FakeBenchmark()
     engine = fake_engine()
     assistant = assistant_factory(
@@ -998,3 +1009,27 @@ def test_a_run_that_lands_after_close_touches_no_widgets(
     optimize._optimize = None
     optimize._stack = None
     benchmark.finish(object())
+
+
+def test_copying_a_portal_line_says_so_while_the_shortcut_needs_its_key(
+    assistant_factory, monkeypatch
+):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    portal = FakePortalShortcuts(status="needs-key")
+    portal.version = 1
+    assistant = assistant_factory(portal_shortcuts=portal)
+    assistant._advance()
+    assistant._advance()
+    clipboard = Mock()
+    monkeypatch.setattr(assistant._win, "get_clipboard", lambda: clipboard)
+
+    rows = [r for r in assistant._portal_line_rows.values() if r.get_visible()]
+    assert len(rows) == 2
+    # Nothing to say yet, so the status leaves no gap below the lines.
+    assert not assistant._shortcut_status.get_visible()
+    from gi.repository import Gtk
+
+    next(w for w in descendants(rows[0]) if isinstance(w, Gtk.Button)).emit("clicked")
+    clipboard.set.assert_called_once()
+    assert assistant._shortcut_status.get_visible()
+    assert assistant._shortcut_status.get_label().startswith("Copied")
