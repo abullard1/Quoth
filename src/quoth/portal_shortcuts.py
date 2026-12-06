@@ -464,10 +464,9 @@ class PortalShortcuts:
     @staticmethod
     def _portal_missing(error: GLib.Error) -> bool:
         remote = Gio.DBusError.get_remote_error(error)
+        # GDBus translates the message around the interface name, not the name.
         return remote in {_UNKNOWN_INTERFACE, _SERVICE_UNKNOWN} or (
-            remote == _INVALID_ARGS
-            and "No such interface" in error.message
-            and _SHORTCUTS_IFACE in error.message
+            remote == _INVALID_ARGS and _SHORTCUTS_IFACE in error.message
         )
 
     def _set_state(

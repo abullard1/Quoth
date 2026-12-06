@@ -243,7 +243,8 @@ class FakePortal:
                 GLib.Variant("(v)", (GLib.Variant("u", self.version),))
             )
         else:
+            # As GDBus answers on a German desktop.
             invocation.return_dbus_error(
                 "org.freedesktop.DBus.Error.InvalidArgs",
-                f"No such interface “{interface}”",
+                f"Keine derartige Schnittstelle »{interface}«",
             )

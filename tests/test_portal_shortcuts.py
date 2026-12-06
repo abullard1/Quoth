@@ -174,7 +174,7 @@ def test_only_the_owned_shortcut_dispatches_press_and_release(fake_portal):
         ("org.freedesktop.DBus.Error.UnknownInterface", "absent", "unavailable"),
         (
             "org.freedesktop.DBus.Error.InvalidArgs",
-            "No such interface “org.freedesktop.portal.GlobalShortcuts”",
+            "Keine derartige Schnittstelle »org.freedesktop.portal.GlobalShortcuts«",
             "unavailable",
         ),
         ("org.freedesktop.DBus.Error.NoReply", "timed out", "error"),
