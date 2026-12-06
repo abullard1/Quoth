@@ -441,7 +441,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         group = Adw.PreferencesGroup(title="Dictation shortcut")
         page.add(group)
 
-        # The desktop describes the binding, as in GNOME's "Press <Super>d".
+        # The title is text from the desktop, which may hold "<" or "&": never markup.
         row = Adw.ActionRow(
             use_markup=False,
             tooltip_text="Once set, works in every app while Quoth is running",

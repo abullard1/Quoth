@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from gi.repository import Gio, GLib
+from gi.repository import Gio, GLib, Gtk
 
 from quoth import APP_ID, environment, hotkey_capture, shortcut_setup
 from quoth.trigger import PUSH_TO_HOLD
@@ -230,8 +230,37 @@ def test_portal_binding_is_desktop_authority(version):
     unnamed = shortcut_setup.portal_presentation(
         SimpleNamespace(status="ready", binding="", version=version)
     )
-    assert unnamed.title and unnamed.ready
+    assert unnamed.title and unnamed.ready and not unnamed.key
     assert bool(view.action) == (version >= 2)
+
+
+@pytest.mark.parametrize(
+    ("desktop", "description", "accelerators"),
+    [
+        # GNOME puts GTK accelerators in a sentence; KDE sends its own labels.
+        ("GNOME", "Press <Control><Alt>d", ["<Control><Alt>d"]),
+        (
+            "ubuntu:GNOME",
+            "Press <Super>space or <Shift>F9",
+            ["<Super>space", "<Shift>F9"],
+        ),
+        ("GNOME", "Pulse F8 o F9", ["F8", "F9"]),
+        ("KDE", "Meta+Volume Up", []),
+        ("KDE", "Media Next", []),
+    ],
+)
+def test_portal_key_reads_as_its_key_labels(
+    monkeypatch, desktop, description, accelerators
+):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    view = shortcut_setup.portal_presentation(
+        SimpleNamespace(status="ready", binding=description, version=2)
+    )
+    # GTK translates its labels, so they are built here rather than spelled out.
+    labels = [
+        Gtk.accelerator_get_label(*Gtk.accelerator_parse(a)[1:]) for a in accelerators
+    ]
+    assert view.title == view.key == (" or ".join(labels) or description)
 
 
 @pytest.mark.parametrize("version", [1, 2])

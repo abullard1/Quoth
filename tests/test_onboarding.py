@@ -577,11 +577,17 @@ def test_portal_manual_fallback_and_close_unsubscribe(assistant_factory, monkeyp
 
 
 def test_portal_ready_copy_tracks_binding_and_skipped_setup(assistant_factory):
-    portal = FakePortalShortcuts(status="ready", binding="Press F8")
+    portal = FakePortalShortcuts(status="ready", binding="Ctrl+Alt+D")
     assistant = assistant_factory(portal_shortcuts=portal)
     ready = assistant._build_ready()
     assert _label(
-        ready, "Quoth is ready. Shortcut: Press F8. Use it any time to dictate."
+        ready, "Quoth is ready. Shortcut: Ctrl+Alt+D. Use it any time to dictate."
+    )
+
+    # Hyprland's portal confirms the key without naming it.
+    portal.change("ready")
+    assert _label(
+        ready, "Quoth is ready. Press the shortcut you bound to start dictating."
     )
 
     portal.change("unbound")
