@@ -199,6 +199,7 @@ class TestOpenKeyboardSettings:
                 ),
                 timeout=1.0,
             )
+        assert opened.read_text().splitlines() == ["keyboard shortcuts custom"]
 
     def test_without_a_settings_app_it_fails_at_once(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "sway")
