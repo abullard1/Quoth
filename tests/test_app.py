@@ -2684,6 +2684,7 @@ class TestRecentDictations:
         app._notice = MagicMock()
         with patch("quoth.app.GLib.timeout_add_seconds") as timer:
             app._notice_copied()
+        app._notice.assert_called_once_with("quoth-copied", "Dictation copied")
         timer.call_args.args[1]()
         app.withdraw_notification.assert_called_once_with("quoth-copied")
 
