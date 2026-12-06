@@ -285,3 +285,99 @@ def test_only_quoths_frames_are_app_code_wherever_it_runs(monkeypatch):
     )
 
     assert [frame.get("in_app") for frame in frames] == [True, False, None]
+
+
+# A 3.14 dump from a package in dist-packages: the crashing thread need not come first,
+# threads are named, and the C stack follows (3.12 has neither).
+_DUMP = """Fatal Python error: Segmentation fault
+
+Thread 0x00007a100b4ff6c0 [evdev] (most recent call first):
+  File "/usr/lib/python3/dist-packages/quoth/listener.py", line 322 in _read_loop
+
+Current thread 0x000076a243c8e740 [quoth] (most recent call first):
+  File "/usr/lib/python3/dist-packages/quoth/ui/view.py", line 9 in draw
+  File "/usr/lib/python3/dist-packages/quoth/_vendor/sentry_sdk/a.py", line 1 in run
+  File "~/src/quoth/.venv/lib/python3.12/site-packages/gi/b.py", line 2 in call
+  File "/usr/lib/python3/dist-packages/quoth/whisper.py", line 250 in __init__
+
+Current thread's C stack trace (most recent call first):
+  Binary file "/usr/bin/python3.14", at _Py_DumpStack+0x30 [0x4b18b0]
+"""
+
+
+def test_a_native_crash_is_grouped_by_the_crashing_thread():
+    package = Path("/usr/lib/python3/dist-packages/quoth")
+    frames = crash_reports._native_frames(_DUMP, package)
+
+    assert [(frame["function"], frame.get("module")) for frame in frames] == [
+        ("__init__", "quoth.whisper"),
+        ("call", None),
+        ("run", None),
+        ("draw", "quoth.ui.view"),
+    ]
+    assert crash_reports._native_frames("Fatal Python error: Aborted\n", package) == []
+
+
+@pytest.mark.parametrize(
+    "saved", ["not json", "[]", json.dumps({"release": "quoth@0.1.0", "tags": []})]
+)
+def test_an_unusable_saved_context_describes_this_run(saved, tmp_path, monkeypatch):
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
+    log.previous_crash_context.write_text(saved)
+
+    assert crash_reports._crashed_context() == crash_reports._context()
+
+
+def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
+    # One file stands in for both, so the context written is the one read back.
+    monkeypatch.setattr(log, "crash_context", tmp_path / "crash.json")
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.json")
+    monkeypatch.setattr(crash_reports, "_device", "NPU")
+    monkeypatch.setattr(crash_reports, "_openvino_active", None)
+    crash_reports.note_context(True)
+    written = json.loads(log.crash_context.read_text())
+    monkeypatch.setattr(crash_reports, "_device", "CPU")
+
+    assert written["tags"] == {
+        **crash_reports._tags(),
+        "device": "NPU",
+        "openvino_active": "true",
+    }
+    assert written["package"] == os.path.dirname(crash_reports.__file__)
+    assert crash_reports._crashed_context() == written
+    assert not log.previous_crash_context.exists()
+
+
+@pytest.mark.parametrize(
+    ("stack", "cause"),
+    [
+        ("Fatal Python error: Aborted\n", "Aborted"),
+        (
+            "ggml: ggml.c:12: GGML_ASSERT(x) failed\nFatal Python error: Aborted\n",
+            "ggml.c:12: GGML_ASSERT(x) failed",
+        ),
+        # Two threads failing the same check at once still make one issue.
+        (
+            "ggml: ops.cpp:9: GGML_ASSERT(y) failed\nggml: ops.cpp:9: GGML_ASSERT(y) "
+            "failed\nFatal Python error: Aborted\n",
+            "ops.cpp:9: GGML_ASSERT(y) failed",
+        ),
+    ],
+)
+def test_a_native_crash_is_grouped_by_its_cause(stack, cause, tmp_path, monkeypatch):
+    import sentry_sdk
+
+    sent = []
+    monkeypatch.setattr(
+        sentry_sdk, "capture_event", lambda event, hint: sent.append(event)
+    )
+    monkeypatch.setattr(crash_reports, "_enabled", True)
+    monkeypatch.setattr(log, "previous_crash_log", tmp_path / "crash.prev.log")
+    # The crashed run saved no context, so this run describes it.
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
+    log.previous_crash_log.write_text(stack)
+    crash_reports.report_native_crash()
+
+    (event,) = sent
+    assert event["fingerprint"] == ["{{ default }}", cause]
+    assert event["release"] == crash_reports._context()["release"]
