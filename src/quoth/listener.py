@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 # python-evdev is absent in some environments: the Flatpak does not bundle it and uses
-# the shortcuts portal or `quoth --toggle`. The guard lets the module load anywhere;
+# the shortcuts portal or the toggle command. The guard lets the module load anywhere;
 # constructing a `KeyListener` without it raises.
 try:
     import evdev
@@ -219,7 +219,7 @@ class KeyListener:
         if evdev is None:
             raise RuntimeError(
                 "python-evdev is unavailable: the evdev hotkey listener cannot start "
-                "(the Flatpak uses the shortcuts portal or `quoth --toggle`)"
+                "(the Flatpak uses the shortcuts portal or the toggle command)"
             )
         self._binding = _parse_hotkey(hotkey)
         # shortcut: chords check _active_keys on the triggering keyboard; add

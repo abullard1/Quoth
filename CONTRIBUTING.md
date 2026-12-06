@@ -86,9 +86,10 @@ uv run quoth
   device permissions.
 
 For everyday development, bind a desktop shortcut to
-`uv run --directory /absolute/path/to/quoth quoth --toggle`. Native evdev capture
-also needs `/dev/input` read access; join the `input` group only to test that path,
-for the reasons in
+`uv run --directory /absolute/path/to/quoth quoth --toggle`. The packages'
+shortcut command reaches a running checkout too, but while none runs it starts an
+installed package instead. Native evdev capture also needs `/dev/input` read
+access; join the `input` group only to test that path, for the reasons in
 [Permissions and known limitations](SUPPORT.md#permissions-and-known-limitations).
 
 ## Core local checks

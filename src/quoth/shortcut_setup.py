@@ -3,7 +3,7 @@
 
 """Shared presentation for desktop-managed shortcuts and manual toggle setup.
 
-The Settings window and the onboarding page both show this: the `--toggle` command to
+The Settings window and the onboarding page both show this: the toggle command to
 bind by hand, per-desktop steps and settings launchers, and `portal_presentation` for
 the Flatpak's GlobalShortcuts session.
 """
@@ -34,19 +34,10 @@ _SETTINGS_ARGV: dict[str, list[str]] = {
 }
 
 
-def toggle_command() -> list[str]:
-    """Return the command a user binds to a key to toggle dictation.
-
-    `flatpak run <id> --toggle` inside a Flatpak, else `quoth --toggle`.
-    """
-    if environment.in_flatpak():
-        return ["flatpak", "run", APP_ID, "--toggle"]
-    return ["quoth", "--toggle"]
-
-
-def toggle_command_str() -> str:
-    """Return `toggle_command()` as a copy-pasteable string."""
-    return " ".join(toggle_command())
+# The command bound to a key to toggle dictation, the same in every package. It hands
+# the press to the running instance over D-Bus instead of starting Quoth again, and the
+# packages' service file lets the bus start Quoth when none runs.
+TOGGLE_COMMAND = f"gapplication action {APP_ID} toggle"
 
 
 def keyboard_settings_argv() -> list[str] | None:
@@ -92,7 +83,7 @@ def setup_steps() -> str:
     exists, else a generic line. The view shows the copyable command itself.
     """
     names = environment.desktop_names()
-    cmd = toggle_command_str()
+    cmd = TOGGLE_COMMAND
     # Super+Shift+D is free in the stock configs and is not the native default, so a
     # desktop binding and a native listener never both toggle on one press.
     if "hyprland" in names:

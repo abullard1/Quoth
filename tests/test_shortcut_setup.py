@@ -3,30 +3,80 @@
 
 """Tests for `shortcut_setup`: desktop-managed shortcuts and manual toggle setup."""
 
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from gi.repository import Gio, GLib
 
-from quoth import APP_ID, environment, shortcut_setup
+from quoth import environment, shortcut_setup
+from tests.support import wait_until
+
+_SERVICE_TEMPLATE = Path(__file__).parents[1] / "data" / "dev.quoth.Quoth.service.in"
 
 
-class TestToggleCommand:
-    def test_flatpak_form(self):
-        with patch.object(environment, "in_flatpak", return_value=True):
-            assert shortcut_setup.toggle_command() == [
-                "flatpak",
-                "run",
-                APP_ID,
-                "--toggle",
-            ]
-            assert shortcut_setup.toggle_command_str() == (
-                f"flatpak run {APP_ID} --toggle"
-            )
+@pytest.mark.skipif(shutil.which("gapplication") is None, reason="needs gapplication")
+class TestServiceFile:
+    @pytest.fixture
+    def bus_services(self, tmp_path):
+        # The rendered service file; its Exec runs a `quoth` that marks its start.
+        self.started = tmp_path / "started"
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        quoth = bindir / "quoth"
+        quoth.write_text(
+            f'#!/bin/sh\ntouch {self.started}\nexec {sys.executable} -m quoth "$@"\n'
+        )
+        quoth.chmod(0o755)
+        services = tmp_path / "services"
+        services.mkdir()
+        (services / "dev.quoth.Quoth.service").write_text(
+            _SERVICE_TEMPLATE.read_text().replace("@BINDIR@", str(bindir))
+        )
+        return services
 
-    def test_native_form(self):
-        with patch.object(environment, "in_flatpak", return_value=False):
-            assert shortcut_setup.toggle_command() == ["quoth", "--toggle"]
+    def test_the_shortcut_command_starts_quoth(self, display, private_bus):
+        # With no instance running, the bus runs the service file's Exec line and hands
+        # the new instance the action. `quit` stands in for `toggle`, which would start
+        # dictation, so the instance it started exits on its own.
+        env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": private_bus}
+        command = shlex.split(shortcut_setup.TOGGLE_COMMAND)
+        assert command[-1] == "toggle"
+        result = subprocess.run(
+            [*command[:-1], "quit"], env=env, capture_output=True, text=True, timeout=60
+        )
+        assert result.returncode == 0, result.stderr
+        assert self.started.exists()
+        bus = Gio.DBusConnection.new_for_address_sync(
+            private_bus,
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None,
+            None,
+        )
+        # The started instance quits, so its name leaves the bus.
+        wait_until(
+            lambda: (
+                not bus.call_sync(
+                    "org.freedesktop.DBus",
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "NameHasOwner",
+                    GLib.Variant("(s)", ("dev.quoth.Quoth",)),
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    -1,
+                    None,
+                ).unpack()[0]
+            ),
+            timeout=15,
+        )
 
 
 class TestKeyboardSettingsArgv:
@@ -83,17 +133,23 @@ class TestSetupSteps:
     def test_hyprland_gives_the_lua_and_the_conf_form(self, monkeypatch):
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
         steps = shortcut_setup.setup_steps()
-        lua = 'hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("quoth --toggle"))'
+        lua = 'hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("gapplication action dev.quoth.Quoth toggle"))'
         assert "hyprland.lua" in steps and lua in steps
         assert "hyprland.conf" in steps
-        assert "bind = SUPER SHIFT, D, exec, quoth --toggle" in steps
+        assert (
+            "bind = SUPER SHIFT, D, exec, gapplication action dev.quoth.Quoth toggle"
+            in steps
+        )
         assert "Pause" not in steps
 
     def test_sway_binds_a_free_key_once_per_press(self, monkeypatch):
         # Super+D is the stock launcher; a held key must not toggle repeatedly.
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", "sway")
         steps = shortcut_setup.setup_steps()
-        assert "bindsym --no-repeat Mod4+Shift+d exec quoth --toggle" in steps
+        assert (
+            "bindsym --no-repeat Mod4+Shift+d exec gapplication action dev.quoth.Quoth toggle"
+            in steps
+        )
         assert "Pause" not in steps
 
     def test_gui_desktop_walkthrough(self, monkeypatch):
