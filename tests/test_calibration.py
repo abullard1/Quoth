@@ -675,3 +675,22 @@ class TestWorthOffering:
 )
 def test_the_preparation_note_appears_only_where_a_device_compiles(devices, note):
     assert cal.preparation_note(devices) == note
+
+
+@pytest.mark.parametrize(
+    ("model", "measured", "result"),
+    [
+        ("tiny", 4, "Runs fastest on your GPU"),
+        ("base", 4, "No result on any device"),
+        ("base", 3, "Not measured"),
+        ("small", 4, "Download this model to benchmark it"),
+    ],
+)
+def test_a_model_result_tells_won_failed_cut_short_and_not_downloaded(
+    model, measured, result
+):
+    winners = {"tiny": ("GPU", 20.0)}
+    assert (
+        cal.model_result(model, winners, ["tiny", "base"], ["GPU", "CPU"], measured)
+        == result
+    )

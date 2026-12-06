@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 from gi.repository import Adw, Gdk, Gtk
 
-from quoth import brand
+from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
 from tests.support import descendants, join_thread, settle, wait_until
 
@@ -22,7 +22,6 @@ _INTRO = (
 _NPU_NOTE = " First-time NPU preparation can take longer."
 _BUSY = "Quoth is busy. Wait for the current operation to finish, then try again."
 _RESULT_HEADING = "Benchmark results"
-_NOT_DOWNLOADED = "Download this model to benchmark it"
 
 
 def _result_rows(dialog):
@@ -345,7 +344,7 @@ def test_completed_untimed_cell_differs_from_unattempted_cell(display):
     cancelled.assert_called_once_with()
     assert dialog._cell_status[("base", "NPU")].get_label() == "No result"
     assert dialog._cell_status[("base", "GPU")].get_label() == speed_label(10.0)
-    assert dialog._cell_status[("base", "CPU")].get_label() == "Not measured"
+    assert dialog._cell_status[("base", "CPU")].get_label() == calibration.NOT_MEASURED
     assert dialog._verdict.get_label().startswith("Based on 2 of 3 measurements. ")
     assert _RESULT_HEADING in [
         widget.get_label()
@@ -475,11 +474,11 @@ def test_result_rows_name_each_models_fastest_device_and_speed(display):
         for widget in descendants(dialog._result_list)
         if isinstance(widget, Gtk.Label) and widget.get_label().endswith("realtime")
     ]
-    assert _result_rows(dialog) == [
-        ("Tiny", _NOT_DOWNLOADED, True),
-        ("Base", "Runs fastest on your NPU", False),
-        ("Small", "Runs fastest on your GPU", False),
-        ("Turbo", _NOT_DOWNLOADED, True),
+    assert [(title, dimmed) for title, _subtitle, dimmed in _result_rows(dialog)] == [
+        ("Tiny", True),
+        ("Base", False),
+        ("Small", False),
+        ("Turbo", True),
     ]
     assert speeds == ["250× realtime", "125× realtime"]
 
@@ -497,11 +496,10 @@ def test_result_rows_tell_a_failed_model_from_one_the_cancel_cut_short(display):
     dialog._on_cancel()
     dialog.finish(Report("fp", {}))
 
+    # The rows describe the three cells the cancel let run.
     assert [row[1] for row in _result_rows(dialog)] == [
-        "No result on any device",
-        "Not measured",
-        "Not measured",
-        _NOT_DOWNLOADED,
+        calibration.model_result(m, {}, dialog._models, dialog._devices, 3)
+        for m in ("tiny", "base", "small", "turbo")
     ]
 
 

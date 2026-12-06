@@ -250,6 +250,10 @@ def cell_order(models: list[str], devices: list[str]) -> list[tuple[str, str]]:
     return [(m, d) for m in models for d in devices]
 
 
+# A cell or model the run stopped before reaching.
+NOT_MEASURED = "Not measured"
+
+
 def run(
     models: list[str],
     devices: list[str],
@@ -391,6 +395,26 @@ def winners(report: Report) -> dict[str, tuple[str, float]]:
         for model, pairs in _timed_by_model(report).items()
         for ms, device in [min(pairs)]
     }
+
+
+def model_result(
+    model: str,
+    winners: dict[str, tuple[str, float]],
+    models: list[str],
+    devices: list[str],
+    measured: int,
+) -> str:
+    """Return a model's benchmark result once the run's first `measured` cells ran.
+
+    `models` and `devices` are the run's, so a model outside `models` isn't downloaded.
+    """
+    if model in winners:
+        return f"Runs fastest on your {winners[model][0]}"
+    if model not in models:
+        return "Download this model to benchmark it"
+    if cell_order(models, devices).index((model, devices[-1])) < measured:
+        return "No result on any device"
+    return NOT_MEASURED
 
 
 def realtime_multiple(ms: float) -> float:

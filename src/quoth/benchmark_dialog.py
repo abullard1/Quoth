@@ -7,9 +7,8 @@ Clicking "Run" in the Hardware acceleration settings opens this modal, which wal
 Prepare -> Measure -> Result. It is a view only: the engine is
 `RecordingController.calibrate`, reached through the injected `start` and `cancel`
 callbacks; the composition root owns the run and pushes progress and the result back
-through `advance()` and `finish()`. The speed and verdict copy comes from
-`calibration.speed_label` and `verdict`; the per-cell and per-model status words
-are the dialog's own.
+through `advance()` and `finish()`. The result copy comes from
+`calibration.speed_label`, `verdict` and `model_result`.
 """
 
 from __future__ import annotations
@@ -30,8 +29,6 @@ from quoth.calibration import CellResult, DoneFn, ProgressFn, Report
 from quoth.models import AVAILABLE_MODELS, model_label
 
 _OUTER_GUTTER = 24
-# Both stages use it for a cell or model the run stopped before finishing.
-_NOT_MEASURED = "Not measured"
 
 
 class BenchmarkDialog(Adw.Dialog):
@@ -334,7 +331,7 @@ class BenchmarkDialog(Adw.Dialog):
         measured = self._done_count if self._cancelled else total
         if self._cancelled:
             for cell in self._cells[self._done_count :]:
-                self._cell_status[cell].set_label(_NOT_MEASURED)
+                self._cell_status[cell].set_label(calibration.NOT_MEASURED)
         if report is None:
             heading = "Benchmark failed"
             verdict = (
@@ -366,25 +363,23 @@ class BenchmarkDialog(Adw.Dialog):
         reads as if it failed. The row stays sensitive, as keyboard focus and screen
         readers skip insensitive rows and would miss the hint.
         """
-        row = Adw.ActionRow(title=model_label(model))
+        row = Adw.ActionRow(
+            title=model_label(model),
+            subtitle=calibration.model_result(
+                model, won, self._models, self._devices, measured
+            ),
+        )
         if model in won:
-            device, ms = won[model]
-            row.set_subtitle(f"Runs fastest on your {device}")
             star = Gtk.Image.new_from_icon_name("starred-symbolic")
             star.add_css_class("accent")
             row.add_prefix(star)
-            speed = Gtk.Label(label=calibration.speed_label(ms))
+            speed = Gtk.Label(label=calibration.speed_label(won[model][1]))
             speed.set_wrap(True)
             speed.add_css_class("dim-label")
             speed.add_css_class("numeric")
             row.add_suffix(speed)
         elif model not in self._models:
-            row.set_subtitle("Download this model to benchmark it")
             row.add_css_class("dim-label")
-        elif self._cells.index((model, self._devices[-1])) < measured:
-            row.set_subtitle("No result on any device")
-        else:
-            row.set_subtitle(_NOT_MEASURED)
         return row
 
     def _on_closed(self, *_args) -> None:
