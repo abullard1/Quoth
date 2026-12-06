@@ -1,6 +1,6 @@
 # Privacy notice
 
-Last updated: 10 November 2026
+Last updated: 3 December 2026
 
 This notice covers the Quoth app. Quoth transcribes on your computer and never
 sends your audio or dictated text anywhere. There is no account.
@@ -54,10 +54,12 @@ A report contains:
 Quoth keeps the stack of its most recent native crash on your computer and
 sends it once reports are on. It holds the signal that stopped Quoth, each
 thread's code locations, any native call stack (library paths, function names
-and memory addresses) and the names of loaded Python extension modules. Home
-folder paths are replaced with `~` before anything is sent.
+and memory addresses) and the names of loaded Python extension modules. If the
+speech engine's compute library (ggml) stops on one of its internal checks, the
+report includes ggml's message for that check and where in ggml's source it is.
+Home folder paths are replaced with `~` before anything is sent.
 
-A report never contains audio, dictated text, exception or log messages,
+A report never contains audio, dictated text, other exception or log messages,
 variable values, your username or computer name, or an identifier that links
 reports to you or to each other.
 
@@ -113,10 +115,13 @@ Quoth's maintainer receives no personal data from GitHub or Flathub.
   there; anything else, such as an image or formatting, is cleared. While your
   dictation is on the clipboard, any program running as you can read it, and a
   clipboard manager that ignores Quoth's sensitive-content hint can keep it.
-  When a paste fails, or you use **Copy last dictation**, it stays there until
-  something replaces it.
-- Quoth keeps your last dictation in memory until it quits, for **Copy last
-  dictation** in the tray.
+  When a paste fails, or you copy a dictation from **Recent dictations**, it
+  stays there until something replaces it.
+- Quoth keeps your most recent dictations, five unless you change it, in memory
+  until it quits, for **Recent dictations** in the tray menu, which shows the
+  start of each. Your desktop's panel draws that menu, and any program running
+  as you can read it. Change how many are kept, or set 0 to keep none, under
+  Settings → General; **Clear** in the menu forgets them at once.
 - Quoth counts your dictations, with the date of the first, for the usage
   summary in Settings and, after 100 dictations, a one-time invitation to
   support Quoth. The count stays on your computer.
