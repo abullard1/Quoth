@@ -335,13 +335,17 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _open_support(self):
         """Open the funding page in the user's browser."""
-        if not open_uri(SUPPORT_URL):
-            self.show_toast("Couldn't open the support page")
+        open_uri(
+            SUPPORT_URL, self, lambda: self.show_toast("Couldn't open the support page")
+        )
 
     def _open_privacy_notice(self):
         """Open the error-report privacy notice in the user's browser."""
-        if not open_uri(PRIVACY_URL):
-            self.show_toast("Couldn't open the privacy notice")
+        open_uri(
+            PRIVACY_URL,
+            self,
+            lambda: self.show_toast("Couldn't open the privacy notice"),
+        )
 
     def _build_usage_group(self, page: Adw.PreferencesPage):
         """Build the read-only usage summary; its figures never leave this machine."""
