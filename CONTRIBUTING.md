@@ -86,10 +86,15 @@ uv run quoth
   device permissions.
 
 For everyday development, bind a desktop shortcut to
-`uv run --directory /absolute/path/to/quoth quoth --toggle`. Native evdev capture
-also needs `/dev/input` read access; join the `input` group only to test that path,
-for the reasons in
+`uv run --directory /absolute/path/to/quoth quoth --toggle`. The packages'
+shortcut command reaches a running checkout too, but while none runs it starts an
+installed package instead. Native evdev capture also needs `/dev/input` read
+access; join the `input` group only to test that path, for the reasons in
 [Permissions and known limitations](SUPPORT.md#permissions-and-known-limitations).
+Without that access Quoth asks the desktop's shortcuts portal. From
+xdg-desktop-portal 1.19 the portal knows Quoth only by an installed
+`dev.quoth.Quoth.desktop`, so a checkout without one shows the toggle command's
+steps.
 
 ## Core local checks
 
@@ -171,10 +176,10 @@ machine runs each dictation from capture to paste:
 ```mermaid
 flowchart TB
     accTitle: How a dictation flows through Quoth
-    accDescr: The native hotkey, the Flatpak shortcut portal and the quoth CLI reach one tap-or-hold rule, which drives the recording state machine. Each dictation is captured, transcribed and pasted into the focused window with Shift+Insert.
+    accDescr: The native hotkey, the desktop shortcut portal and the quoth CLI reach one tap-or-hold rule, which drives the recording state machine. Each dictation is captured, transcribed and pasted into the focused window with Shift+Insert.
 
     hotkey@{ shape: stadium, label: "Native hotkey<br>listener.py" }
-    portal@{ shape: stadium, label: "Flatpak shortcut<br>portal_shortcuts.py" }
+    portal@{ shape: stadium, label: "Shortcut portal<br>portal_shortcuts.py" }
     cli@{ shape: stadium, label: "quoth CLI<br>ipc.py" }
     trigger["Tap or hold rule<br>trigger.py"]
     controller["State machine<br>recording.py"]

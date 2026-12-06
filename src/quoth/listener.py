@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 # python-evdev is absent in some environments: the Flatpak does not bundle it and uses
-# the shortcuts portal or `quoth --toggle`. The guard lets the module load anywhere;
+# the shortcuts portal or the toggle command. The guard lets the module load anywhere;
 # constructing a `KeyListener` without it raises.
 try:
     import evdev
@@ -164,25 +164,32 @@ def find_keyboards(keycode: int, known: Container[str] = ()) -> list[evdev.Input
     return keyboards
 
 
-def keyboard_available(hotkey: str) -> bool:
-    """Whether a device that can send `hotkey` can be opened now; none is kept open."""
-    try:
-        _modifiers, key = keynames.split_hotkey(hotkey)
-    except ValueError:
+def keyboard_available() -> bool:
+    """Whether Quoth may read keys itself, so its own listener is the hotkey.
+
+    Any readable device with a key below the button range shows that access, even
+    before the keyboard connects, as the power button does. A gamepad, which every
+    user at the seat may read, proves nothing, though some report a key like Record.
+    """
+    if not evdev_available():
         return False
-    keycode = scancode_for_key_name(key)
-    if not evdev_available() or keycode is None:
-        return False
-    try:
-        devices = find_keyboards(keycode)
-    except OSError as error:
-        logger.debug("Could not scan input devices: {}", error)
-        return False
-    try:
-        return bool(devices)
-    finally:
-        for device in devices:
+    for path in evdev.list_devices():
+        try:
+            device = evdev.InputDevice(path)
+        except OSError as error:
+            _unreadable_once(path, "open", error)
+            continue
+        try:
+            keys = device.capabilities().get(ecodes.EV_KEY, ())
+        except OSError as error:
+            _unreadable_once(path, "inspect", error)
+            keys = ()
+        finally:
             _close_device(device)
+        gamepad = any(ecodes.BTN_JOYSTICK <= code < ecodes.BTN_DIGI for code in keys)
+        if not gamepad and any(0 < code < ecodes.BTN_MISC for code in keys):
+            return True
+    return False
 
 
 # Seconds between device rescans, which pick up keyboards that appear later
@@ -219,7 +226,7 @@ class KeyListener:
         if evdev is None:
             raise RuntimeError(
                 "python-evdev is unavailable: the evdev hotkey listener cannot start "
-                "(the Flatpak uses the shortcuts portal or `quoth --toggle`)"
+                "(the Flatpak uses the shortcuts portal or the toggle command)"
             )
         self._binding = _parse_hotkey(hotkey)
         # shortcut: chords check _active_keys on the triggering keyboard; add

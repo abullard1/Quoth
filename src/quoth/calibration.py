@@ -35,6 +35,7 @@ from quoth.whisper import (
 )
 
 if TYPE_CHECKING:
+    from quoth.downloader import DownloadProgress
     from quoth.models import ModelManager
 
 # A short speech-band synthetic buffer is enough to rank backends by speed (content
@@ -235,10 +236,17 @@ def _time_once(ctx, audio: np.ndarray) -> float:
 
 # The injected measurement seam: (model, device, model_mgr) -> CellResult.
 MeasureFn = Callable[[str, str, "ModelManager"], CellResult]
-# A run's callbacks as its views receive them: (done, total, model, device, result)
+
+
+# A run's callbacks as its views receive them: (model, progress) while NPU encoders
+# download first, a fraction of 1.0 ending them, (done, total, model, device, result)
 # per cell, then the report, or None if the run raised.
+FetchFn = Callable[[str, "DownloadProgress"], None]
 ProgressFn = Callable[[int, int, str, str, CellResult], None]
 DoneFn = Callable[[Report | None], None]
+# How a view starts a run over (models, devices) with those callbacks; False when the
+# engine is busy.
+StartFn = Callable[[list[str], list[str], FetchFn, ProgressFn, DoneFn], bool]
 
 
 def cell_order(models: list[str], devices: list[str]) -> list[tuple[str, str]]:
@@ -248,6 +256,10 @@ def cell_order(models: list[str], devices: list[str]) -> list[tuple[str, str]]:
     `on_progress` events.
     """
     return [(m, d) for m in models for d in devices]
+
+
+# A cell or model the run stopped before reaching.
+NOT_MEASURED = "Not measured"
 
 
 def run(
@@ -393,6 +405,26 @@ def winners(report: Report) -> dict[str, tuple[str, float]]:
     }
 
 
+def model_result(
+    model: str,
+    winners: dict[str, tuple[str, float]],
+    models: list[str],
+    devices: list[str],
+    measured: int,
+) -> str:
+    """Return a model's benchmark result once the run's first `measured` cells ran.
+
+    `models` and `devices` are the run's, so a model outside `models` isn't downloaded.
+    """
+    if model in winners:
+        return f"Runs fastest on your {winners[model][0]}"
+    if model not in models:
+        return "Download this model to benchmark it"
+    if cell_order(models, devices).index((model, devices[-1])) < measured:
+        return "No result on any device"
+    return NOT_MEASURED
+
+
 def realtime_multiple(ms: float) -> float:
     """Return a cell's speed as audio seconds per wall-clock second (862 ms -> 5.8)."""
     return _SAMPLE_SECONDS * 1000 / ms
@@ -416,6 +448,15 @@ def measuring_label(model: str, device: str) -> str:
     The benchmark dialog appends its own "(n of N)" count.
     """
     return f"Measuring {model_label(model)} on {device}…"
+
+
+# The row of a cell a run skipped: the run fetches missing encoders first, so a
+# skipped cell's download failed. The note then ends the result.
+SKIPPED_LABEL = "Couldn't download"
+MISSING_NOTE = (
+    "The NPU wasn't measured because its encoder couldn't be downloaded. "
+    "Run the benchmark again to download it."
+)
 
 
 def device_phrase(devices: list[str]) -> str:
@@ -446,7 +487,9 @@ def verdict(winners: dict[str, tuple[str, float]], *, measured: int, total: int)
         body = "Quoth is tuned for your CPU and ready to go"
     elif len(devices) == 1:
         subject = (
-            model_label(next(iter(winners))) if len(winners) == 1 else "Every model"
+            model_label(next(iter(winners)))
+            if len(winners) == 1
+            else "Every measured model"
         )
         body = f"{subject} runs fastest on your {next(iter(devices))}"
     else:

@@ -65,13 +65,6 @@ License: MIT
 Comment: Patches to whisper.cpp, applied at build time; they carry whisper.cpp
  source as context and take its licence.
 
-Files: packaging/flatpak/pygobject-transfer-full.patch
-Copyright: The PyGObject authors
- 2026 Samuel Ruairí Bullard
-License: LGPL-2.1-or-later
-Comment: A patch to PyGObject, which the Flatpak builds and bundles; it carries
- PyGObject source as context and takes its licence.
-
 Files: data/licenses/LICENSE.loguru
 Copyright: 2017
 License: MIT
@@ -167,15 +160,6 @@ License: ISC
  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-License: LGPL-2.1-or-later
- This library is free software; you can redistribute it and/or modify it under
- the terms of the GNU Lesser General Public License as published by the Free
- Software Foundation; either version 2.1 of the License, or (at your option) any
- later version.
- .
- On Debian systems, the complete text of the GNU Lesser General Public License
- version 2.1 can be found in "/usr/share/common-licenses/LGPL-2.1".
 
 License: CC-BY-SA-4.0
  Creative Commons Attribution-ShareAlike 4.0 International. The full text is at

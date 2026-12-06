@@ -13,6 +13,7 @@ share.
 from __future__ import annotations
 
 import weakref
+from collections.abc import Callable
 
 import gi
 import numpy as np
@@ -112,11 +113,15 @@ _BRAND_RULES = (
     ".quoth-keycap.pressed { box-shadow: 0 2px 0 alpha(currentColor, 0.12);"
     "  transform: translateY(4px); transition: box-shadow 34ms, transform 34ms; }"
     # The Shortcut page's sizes, set on its column by the window breakpoints.
-    ".compact .quoth-keycap { padding: 12px 28px; }"
-    ".compact .quoth-keycap > label { font-size: 15pt; }"
-    ".roomy .quoth-keycap { padding: 26px 60px; }"
-    ".roomy .quoth-keycap > label { font-size: 34pt; }"
+    ".compact .quoth-keycap { padding: 12px 20px; }"
+    ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
+    "  font-size: 15pt; }"
+    # Four keys or more take a size smaller, so they still fit one line.
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap { padding: 26px 60px; }"
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap > label { font-size: 34pt; }"
     "box.roomy > label.title-1 { font-size: 26pt; }"
+    # The capture dialog's held keys: smaller caps.
+    ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"
     # The About hero: smoke fading into the dialog, the mark in full bone. Adwaita
     # paints a dialog's sheet in the window background, not @dialog_bg_color.
     "box.quoth-fade { background: linear-gradient(to bottom,"
@@ -275,6 +280,11 @@ def apply_skin(skin: Skin) -> None:
     global _SKIN
     _SKIN = skin
     _reload()
+
+
+def motion_enabled() -> bool:
+    """Whether decorative motion runs; off when the system asks for reduced motion."""
+    return _MOTION_ENABLED
 
 
 def set_motion_enabled(enabled: bool) -> None:
@@ -440,6 +450,20 @@ def status_column(
             Gtk.Label(label=description, wrap=True, justify=Gtk.Justification.CENTER)
         )
     return column
+
+
+def copy_button(text: str, on_copy: Callable[[str], None]) -> Gtk.Button:
+    """Build a flat button that hands `text` to `on_copy`, named for screen readers."""
+    button = Gtk.Button(
+        icon_name="edit-copy-symbolic", tooltip_text="Copy", valign=Gtk.Align.CENTER
+    )
+    button.add_css_class("flat")
+    button.update_property(
+        [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+        ["Copy", text],
+    )
+    button.connect("clicked", lambda _button: on_copy(text))
+    return button
 
 
 def action_row(buttons: list[Gtk.Button]) -> Gtk.Box:

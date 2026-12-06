@@ -1451,7 +1451,6 @@ def test_flatpak_stops_on_failed_validation(tmp_path, monkeypatch, failed_step):
     (flatpak_dir / "dev.quoth.Quoth.yaml").touch()
     (flatpak_dir / "openvino-npu.yaml").touch()
     (flatpak_dir / "python3-deps.yaml").touch()
-    (flatpak_dir / "pygobject-transfer-full.patch").touch()
     (repo / "scripts").mkdir()
     (repo / "scripts/check_install.py").touch()
     bin_dir = tmp_path / "bin"
