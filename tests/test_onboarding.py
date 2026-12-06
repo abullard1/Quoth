@@ -337,6 +337,24 @@ def test_close_during_the_download_does_not_claim_to_start(ready_download):
     assert "Starting…" not in shown_texts(page)
 
 
+def test_the_downloading_ready_page_fits_the_default_window(ready_download):
+    from gi.repository import Gtk
+
+    assistant, page, download, _background = ready_download
+    window = assistant._win
+    assistant._nav.replace([page])
+    window.present()
+    wait_until(page.get_mapped)
+    download.call_args.kwargs["on_progress"](
+        DownloadProgress(0.5, 61_500_000, 81_800_000, 438_800.0)
+    )
+    Gtk.test_widget_wait_for_draw(window)
+
+    [scroller] = [w for w in descendants(page) if isinstance(w, Gtk.ScrolledWindow)]
+    scroll = scroller.get_vadjustment()
+    assert scroll.get_upper() <= scroll.get_page_size()
+
+
 def test_ready_does_not_restart_cancelled_download(ready_download):
     assistant, page, download, background = ready_download
     background.cancel()

@@ -1187,6 +1187,10 @@ class OnboardingAssistant:
         emblem = Gtk.Overlay(child=ripple)
         emblem.add_overlay(mark)
         column = brand.status_column(emblem, "You're all set!", "")
+        # The longest status page: centred, it keeps its air when the window has
+        # room, and its own margins stay small so the support note fits by default.
+        column.set_margin_top(12)
+        column.set_margin_bottom(12)
         description = column.get_last_child()
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
@@ -1226,7 +1230,7 @@ class OnboardingAssistant:
         content = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER
         )
-        content.set_margin_top(24)
+        content.set_margin_top(12)
         if presentation.suggests_native_overlay():
             content.append(self._native_overlay_hint())
         content.append(self._support_hint())
