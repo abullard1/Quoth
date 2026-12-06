@@ -76,6 +76,10 @@ if _npu_driver_dir:
         "ZE_ENABLE_ALT_DRIVERS", _os.path.join(_npu_driver_dir, "libze_intel_npu.so.1")
     )
 
+# ggml reads this as it loads and as it aborts: it then never attaches a debugger to
+# Quoth to print a backtrace nobody would read. Set here, before any thread starts.
+_os.environ.setdefault("GGML_NO_BACKTRACE", "1")
+
 # Make libgcc's unwinder global before GStreamer loads libunwind, which on Debian and
 # Ubuntu exports the same _Unwind_* functions: a C++ exception inside whisper.cpp then
 # unwinds through one of them instead of both, which crashes.
