@@ -290,7 +290,7 @@ class TestCpuBackendInit:
 
         assert lib.load_calls == [os.fsencode(engine.resolve().parent)]
 
-    def test_context_registers_cpu_before_loading_helper_or_model(
+    def test_context_registers_cpu_before_loading_the_model(
         self, tmp_path, monkeypatch
     ):
         from quoth import whisper
@@ -313,6 +313,10 @@ class TestCpuBackendInit:
             lambda *_args: events.append("model") or 1
         )
         helper.whisper_helper_transcribe = _FakeCFunction(lambda *_args: 0)
+        # A GPU's checks run as the backends load, so the abort hook comes first.
+        helper.whisper_helper_log_aborts_to = _FakeCFunction(
+            lambda fd: events.append(("aborts to", fd))
+        )
 
         def load(path):
             if path == str(engine_path):
@@ -326,11 +330,12 @@ class TestCpuBackendInit:
         monkeypatch.setattr(whisper, "find_libwhisper_helper", lambda: str(helper_path))
         monkeypatch.setattr(whisper.ctypes, "CDLL", load)
         monkeypatch.setattr(whisper, "usable_cpus", lambda: 1)
+        monkeypatch.setattr(whisper.log, "crash_fd", lambda: 9)
 
         context = WhisperContext(str(model_path))
         context.close()
 
-        assert events[:4] == ["engine", "backends", "helper", "model"]
+        assert events[:5] == ["engine", "helper", ("aborts to", 9), "backends", "model"]
 
     def test_a_null_context_is_a_model_load_failure(self, tmp_path, monkeypatch):
         # What ggml-vulkan returns for a GPU that cannot run the model.
@@ -360,9 +365,7 @@ class TestCpuBackendInit:
         with pytest.raises(ModelLoadFailed):
             WhisperContext(str(model_path), device="GPU")
 
-    def test_failed_registration_never_loads_helper_or_model(
-        self, tmp_path, monkeypatch
-    ):
+    def test_failed_registration_never_loads_the_model(self, tmp_path, monkeypatch):
         from quoth import whisper
 
         events = []
@@ -374,9 +377,7 @@ class TestCpuBackendInit:
 
         def load(path):
             events.append(Path(path).name)
-            if path == str(engine_path):
-                return engine
-            raise AssertionError("helper must not load after backend failure")
+            return engine if path == str(engine_path) else object()
 
         monkeypatch.setattr(whisper, "find_libwhisper", lambda: str(engine_path))
         monkeypatch.setattr(whisper, "find_libwhisper_helper", lambda: str(helper_path))
@@ -385,7 +386,7 @@ class TestCpuBackendInit:
         with pytest.raises(RuntimeError, match="CPU backend did not register"):
             WhisperContext(str(model_path))
 
-        assert events == ["libwhisper.so", "backends"]
+        assert events == ["libwhisper.so", "libwhisper_helper.so", "backends"]
 
 
 _CANCELLED = object()  # a decode pass the user cancels while it runs

@@ -36,6 +36,7 @@ def hooks(monkeypatch):
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
     monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
     monkeypatch.setattr(faulthandler, "enable", lambda **_: None)
+    monkeypatch.setattr(log, "_crash_file", None)
     log.install_crash_hooks()
     yield records
     logger.remove(sink)
@@ -136,6 +137,7 @@ def crash_dir(monkeypatch, tmp_path):
         monkeypatch.setattr(log, name, tmp_path / file)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(log, "_crash_file", None)
     monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
     return tmp_path
 

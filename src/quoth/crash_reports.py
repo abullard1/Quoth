@@ -7,10 +7,11 @@ Off by default. When the user turns them on, an uncaught exception (main loop, G
 callback or thread) or an exception logged at ERROR becomes one Sentry event, once per
 run for a failure that repeats at the same place. A native crash's faulthandler stack
 (see `log.install_crash_hooks`) is sent at the next launch with reports on, or as they
-are turned on, with the crashing thread's frames and that run's release and tags, or
-this run's if it saved none. Nothing else leaves the machine: no sessions,
-breadcrumbs, local variables, hostname, exception values, log messages or home path,
-and never audio or text. This is the only module that touches `sentry_sdk`.
+are turned on, with the crashing thread's frames, the speech engine check it failed if
+any, and that run's release and tags, or this run's if it saved none. Nothing else
+leaves the machine: no sessions, breadcrumbs, local variables, hostname, other
+exception values, log messages or home path, and never audio or text. This is the only
+module that touches `sentry_sdk`.
 
 The SDK is imported only once reports are on, since the import alone costs about 160 ms
 of startup.
@@ -120,13 +121,17 @@ def report_native_crash() -> None:
     context = _crashed_context()
     if frames := _native_frames(stack, Path(_scrub(context.pop("package")))):
         exception["stacktrace"] = {"frames": frames}
-    # The signal, named on the dump's first line, joins the grouping: a crash on a
-    # thread Python doesn't run (a ggml or driver worker) has no frames of its own.
-    signal = stack.partition("\n")[0].removeprefix("Fatal Python error: ")
+    # The cause joins the grouping, since a crash on a thread Python doesn't run (a
+    # ggml or driver worker) has no frames of its own: the check ggml failed, from the
+    # line its abort hook writes before the dump, else the signal the dump names.
+    head, _, dump = stack.partition("Fatal Python error: ")
+    cause = dump.partition("\n")[0]
+    if (first := head.partition("\n")[0]).startswith("ggml: "):
+        cause = exception["value"] = first.removeprefix("ggml: ")[:200]
     event = {
         "exception": {"values": [exception]},
         "level": "fatal",
-        "fingerprint": ["{{ default }}", signal],
+        "fingerprint": ["{{ default }}", cause],
         **context,
     }
     sentry_sdk.capture_event(
@@ -209,7 +214,9 @@ def _prepare(event: dict, hint: dict) -> dict | None:
     if not native:
         hint.pop("attachments", None)
     for exception in values:
-        exception.pop("value", None)
+        # A native crash's value is only the engine check it failed, never user text.
+        if not native:
+            exception.pop("value", None)
         for frame in exception.get("stacktrace", {}).get("frames", []):
             for key in ("vars", "pre_context", "context_line", "post_context"):
                 frame.pop(key, None)
