@@ -74,6 +74,7 @@ def _make_app():
     app._device = "CPU"
     app._portal_shortcuts = None
     app._onboarding = None
+    app._benchmark_fetch = None
     app._input_live = True
     app._sound = create_autospec(SoundPlayer, instance=True)
     app._config = Config()
@@ -2153,6 +2154,59 @@ class TestCalibrationNotices:
         )
 
 
+class TestBenchmarkFetchesNpuEncoders:
+    """A benchmark whose model lacks its NPU encoder fetches it before it measures."""
+
+    @pytest.fixture(autouse=True)
+    def _npu(self, detected_devices):
+        detected_devices.append("NPU")
+
+    def _app(self):
+        app = _prep_app(device="NPU")
+        app._model_mgr.has_openvino.return_value = False
+        app._controller.calibrate.return_value = True
+        self.waiters = []  # what waits for the engine, as a dictation holds it
+        app._controller.when_idle.side_effect = self.waiters.append
+        return app
+
+    def test_it_measures_once_the_download_ends(self):
+        app = self._app()
+        on_done = MagicMock()
+        assert app._start_benchmark(
+            ["small"], ["NPU", "CPU"], MagicMock(), MagicMock(), on_done
+        )
+        assert app._downloads.start_or_join.call_args.args == ("small", "NPU")
+        app._controller.calibrate.assert_not_called()
+        # Busy until the run itself starts: no second benchmark joins the download.
+        assert not app._start_benchmark(["small"], ["NPU"], *[MagicMock()] * 3)
+
+        app._downloads.start_or_join.call_args.kwargs["on_done"]()  # files still absent
+        app._controller.calibrate.assert_not_called()  # a dictation holds the engine
+        self.waiters.pop()()
+        app._controller.calibrate.assert_called_once()
+        on_done.assert_not_called()
+
+    @pytest.mark.parametrize("download_ended", [False, True])
+    def test_cancel_before_the_run_starts_measures_nothing(self, download_ended):
+        app = self._app()
+        on_done = MagicMock()
+        app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock(), on_done)
+        app._apply_effective_device = MagicMock()
+        download = app._downloads.start_or_join
+        if download_ended:
+            download.call_args.kwargs["on_done"]()
+
+        app._cancel_benchmark()
+        for waiter in self.waiters:
+            waiter()
+
+        if not download_ended:
+            download.return_value.cancel.assert_called_once_with()
+        app._controller.calibrate.assert_not_called()
+        on_done.assert_called_once()
+        assert on_done.call_args.args[0].cells == {}
+
+
 class TestPrepareGateWiring:
     """How the app drives the gate; `test_prepare.py` tests the gate's own rules."""
 
@@ -2178,13 +2232,18 @@ class TestPrepareGateWiring:
         app = self._app_with_gate("NPU")
         app._gate.raise_for("small", "NPU")
         assert (
-            app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock()) is False
+            app._start_benchmark(
+                ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+            )
+            is False
         )
         assert "Benchmark refused: NPU preparation in progress" in caplog.messages
         app._controller.calibrate.assert_not_called()
         app._gate.finish("small", "NPU", ContextLoadOutcome.LOADED)
         app._controller.calibrate.return_value = True
-        assert app._start_benchmark(["small"], ["NPU"], MagicMock(), MagicMock())
+        assert app._start_benchmark(
+            ["small"], ["NPU"], MagicMock(), MagicMock(), MagicMock()
+        )
         app._controller.calibrate.assert_called_once()
 
     def test_switch_to_slow_device_prepares_it(self):

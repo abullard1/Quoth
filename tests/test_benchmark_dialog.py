@@ -13,6 +13,8 @@ from gi.repository import Adw, Gdk, Gtk
 
 from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import descendants, join_thread, settle, wait_until
 
 _INTRO = (
@@ -308,11 +310,48 @@ def test_intro_and_busy_copy_are_accurate_and_non_blocking(display, devices, int
     assert dialog._stack.get_visible_child_name() == "prepare"
 
 
-def test_a_cell_skipped_for_missing_files_says_so(display):
+def test_a_skipped_cell_and_the_verdict_say_its_download_failed(display):
     dialog = _dialog(models=["base"], devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
     dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=True))
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Not downloaded"
+    assert dialog._cell_status[("base", "NPU")].get_label() == (
+        calibration.SKIPPED_LABEL
+    )
+    dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
+    dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
+    assert dialog._verdict.get_label().endswith(calibration.MISSING_NOTE)
+
+
+def test_npu_encoders_download_before_the_run_measures(display):
+    # Base has its encoder; Small's downloads before anything is measured.
+    dialog = _dialog(
+        models=["base", "small"], devices=["NPU", "CPU"], start=lambda *_a: True
+    )
+    dialog._on_run()
+
+    progress = DownloadProgress(0.25, 10_000_000, 41_000_000, 0.0, encoder=True)
+    dialog.fetching("small", progress)
+    labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
+    assert labels[("small", "NPU")] == "Downloading"
+    assert "Measuring…" not in labels.values()
+    assert dialog._current.get_label() == format_download_progress(progress)
+
+    dialog.fetching("small", DownloadProgress(1.0, 0, 0, 0.0))
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
+    assert dialog._current.get_label().startswith(
+        calibration.measuring_label("base", "NPU")
+    )
+
+
+def test_a_joined_download_reports_before_the_run_starts(display):
+    def start(models, devices, on_fetch, _on_progress, _on_done):
+        # Catching up with a transfer already running.
+        on_fetch("base", DownloadProgress(0.6, 6, 10, 0.0, encoder=True))
+        return True
+
+    dialog = _dialog(devices=["NPU", "CPU"], start=start)
+    dialog._on_run()
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading"
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):
@@ -380,7 +419,7 @@ def test_short_cell_statuses_stay_on_one_line(display, width):
         dialog.advance(2, 12, "tiny", "GPU", CellResult(True, 357.0))
 
         assert [s.get_label() for s in statuses] == [
-            "Not downloaded",
+            calibration.SKIPPED_LABEL,
             "14× realtime",
             "Measuring…",
         ]
@@ -563,7 +602,7 @@ def test_controller_worker_failure_reaches_dialog_through_glib_and_app_bridge(
     def broken_measure(*_args):
         raise RuntimeError("the engine failed mid-run")
 
-    def start(models, devices, on_progress, on_done):
+    def start(models, devices, _on_fetch, on_progress, on_done):
         return controller.calibrate(
             models,
             devices,

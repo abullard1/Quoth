@@ -487,6 +487,14 @@ class TestMeasuringLabel:
         assert cal.measuring_label("small", "GPU") == "Measuring Small on GPU…"
 
 
+def test_the_npu_download_copy():
+    assert cal.SKIPPED_LABEL == "Couldn't download"
+    assert cal.MISSING_NOTE == (
+        "The NPU wasn't measured because its encoder couldn't be downloaded. Run the "
+        "benchmark again to download it."
+    )
+
+
 class TestDevicePhrase:
     def test_joins_with_commas_and_a_trailing_and(self):
         assert cal.device_phrase(["CPU", "NPU", "GPU"]) == "CPU, NPU and GPU"

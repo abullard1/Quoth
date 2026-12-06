@@ -105,7 +105,7 @@ install the file: download it again, and if it still fails, report it as
 
 ## First launch
 
-First launch downloads the Base speech model (82 MB, plus its 40 MB NPU encoder
+First launch downloads the Base speech model (82 MB, plus its 41 MB NPU encoder
 where Quoth can use an Intel NPU) and guides you through an optional trial, shortcut
 setup and privacy choices. When Quoth finds a GPU or NPU it can use, setup adds
 a hardware optimisation step. The download continues in the background if setup
@@ -379,10 +379,10 @@ language, microphone, background noise and accent.
 
 | Model | Download | Optional NPU encoder | English translation |
 |---|---:|---:|---|
-| Tiny | 44 MB | 16 MB | Yes |
-| Base (default) | 82 MB | 40 MB | Yes |
-| Small | 264 MB | 169 MB | Yes |
-| Turbo | 874 MB | 1.2 GB | No |
+| Tiny | 44 MB | 17 MB | Yes |
+| Base (default) | 82 MB | 41 MB | Yes |
+| Small | 264 MB | 177 MB | Yes |
+| Turbo | 874 MB | 1.3 GB | No |
 
 Translation always outputs English. It can miss or change meaning even when the
 transcription is correct, so check the result.
@@ -397,10 +397,11 @@ use even where Intel's packages are installed. On Arch, install
 the account signed in at the computer access to the NPU. If your account still
 can't open `/dev/accel/accel0`, as in the Flatpak on Debian 13 or Ubuntu 24.04,
 run `sudo usermod -aG render "$USER"` and log in again.
-Settings shows the acceleration available on your system. When OpenVINO fails
-to start, Quoth uses the GPU, else the CPU. When the GPU can't run the model,
-as on Intel Gen7 graphics (Ivy Bridge, Haswell, Bay Trail), it uses the CPU.
-Either way, it tells you.
+Settings shows the acceleration available on your system. Its hardware benchmark
+measures your downloaded models on each device, and first downloads a model's NPU
+encoder when it is missing. When OpenVINO fails to start, Quoth uses the GPU, else the
+CPU. When the GPU can't run the model, as on Intel Gen7 graphics (Ivy Bridge, Haswell,
+Bay Trail), it uses the CPU. Either way, it tells you.
 
 ## Customise Quoth
 
@@ -508,7 +509,7 @@ Quoth's widget structure and `quoth-*` style classes may change in any release.
 
 Quit Quoth first (`quoth --quit`, or `flatpak run dev.quoth.Quoth --quit`).
 Removing a package keeps what Quoth stored for you: settings, downloaded models
-(up to 2.7 GB with all four and their NPU encoders), themes, skins, logs,
+(up to 2.8 GB with all four and their NPU encoders), themes, skins, logs,
 calibration and your dictation count. A shortcut you bound in your desktop's
 keyboard settings stays there.
 

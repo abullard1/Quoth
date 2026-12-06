@@ -64,6 +64,7 @@ def assistant_factory(display, app):
         downloaded=True,
     ):
         devices = devices or ["CPU"]
+        engine = engine or fake_engine()
         model_mgr = ModelManager()
         model_mgr.is_downloaded = lambda _model: downloaded
         assistant = OnboardingAssistant(
@@ -75,8 +76,9 @@ def assistant_factory(display, app):
             on_complete=on_complete,
             on_open_settings=lambda: None,
             motion_enabled=motion_enabled,
-            engine=engine or fake_engine(),
+            engine=engine,
             start_benchmark=start_benchmark or FakeBenchmark(),
+            cancel_benchmark=engine.cancel_calibration,
             portal_shortcuts=portal_shortcuts,
         )
         assistants.append(assistant)

@@ -63,9 +63,9 @@ from quoth.about import (
 )
 from quoth.atomic_write import diagnostic
 from quoth.benchmark_dialog import BenchmarkDialog
-from quoth.calibration import DoneFn, ProgressFn, Report, preparation_note
+from quoth.calibration import DoneFn, FetchFn, ProgressFn, Report, preparation_note
 from quoth.config import Config
-from quoth.downloads import DownloadCoordinator
+from quoth.downloads import DownloadCoordinator, EncoderFetch
 from quoth.engine_section import CalibrationBridge, fallback_note
 from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
@@ -90,6 +90,7 @@ from quoth.resolution import (
     current_ranking,
     evict_warmth,
     expects_slow_compile,
+    missing_encoders,
     provision_for,
     resolve_for,
     worth_offering,
@@ -319,6 +320,8 @@ class QuothApp(Adw.Application):
         self._pill: WaveformPill | None = None
         self._settings_window: SettingsWindow | None = None
         self._benchmark_dialog: BenchmarkDialog | None = None
+        # While a benchmark fetches NPU encoders: that fetch and the run's on_done.
+        self._benchmark_fetch: tuple[EncoderFetch, DoneFn] | None = None
         self._typing_setup_shown = False
         # Paste failures already explained in full; later ones get the short notice.
         self._paste_failures_explained: set[InjectionResult] = set()
@@ -569,6 +572,7 @@ class QuothApp(Adw.Application):
             on_open_settings=self._show_settings,
             engine=self._controller,
             start_benchmark=self._start_benchmark,
+            cancel_benchmark=self._cancel_benchmark,
             portal_shortcuts=self._portal_shortcuts,
             motion_enabled=self._motion_enabled,
         )
@@ -1458,7 +1462,7 @@ class QuothApp(Adw.Application):
             models,
             available_devices(),
             start=self._start_benchmark,
-            cancel=self._controller.cancel_calibration,
+            cancel=self._cancel_benchmark,
             motion_enabled=self._motion_enabled,
         )
         dialog.connect("closed", self._on_benchmark_closed)
@@ -1469,18 +1473,50 @@ class QuothApp(Adw.Application):
         self,
         models: list[str],
         devices: list[str],
+        on_fetch: FetchFn,
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Drive the engine over the cells the dialog displays; False if it is busy.
+        """Drive the engine over the view's cells, fetching missing NPU encoders first.
 
-        The effective device is re-resolved as the run finishes, so a fresh ranking
-        takes effect before the dialog shows its verdict.
+        A cell whose fetch failed is skipped. False if the engine is busy; the
+        effective device is re-resolved before the verdict.
         """
         if self._gate.active:
             # An NPU compile holds the engine, and the run would wait behind it.
             logger.debug("Benchmark refused: NPU preparation in progress")
             return False
+        if self._benchmark_fetch is not None or not self._controller.is_idle:
+            return False
+        missing = missing_encoders(models, devices, self._model_mgr)
+        if not missing:
+            return self._calibrate(models, devices, on_progress, on_done)
+
+        def fetched() -> None:
+            # A dictation may have taken the engine meanwhile.
+            self._controller.when_idle(run_after_fetch)
+
+        def run_after_fetch() -> None:
+            if self._benchmark_fetch is None or self._benchmark_fetch[0] is not fetch:
+                return  # cancelled while it waited
+            self._benchmark_fetch = None
+            self._calibrate(models, devices, on_progress, on_done)
+
+        logger.info("Benchmark fetching NPU encoders for {} first", missing)
+        fetch = EncoderFetch(
+            self._downloads, missing, on_progress=on_fetch, on_done=fetched
+        )
+        self._benchmark_fetch = (fetch, on_done)
+        return True
+
+    def _calibrate(
+        self,
+        models: list[str],
+        devices: list[str],
+        on_progress: ProgressFn,
+        on_done: DoneFn,
+    ) -> bool:
+        """Start the run over the cells as they stand."""
         return self._controller.calibrate(
             models,
             devices,
@@ -1488,6 +1524,16 @@ class QuothApp(Adw.Application):
             on_progress=on_progress,
             on_done=lambda report: self._benchmark_done(report, on_done),
         )
+
+    def _cancel_benchmark(self) -> None:
+        """Stop the benchmark: its download, or its run at the next cell."""
+        if self._benchmark_fetch is not None:
+            (fetch, on_done), self._benchmark_fetch = self._benchmark_fetch, None
+            fetch.cancel()
+            logger.info("Benchmark cancelled during its download")
+            self._benchmark_done(Report(fingerprint(), {}), on_done)
+            return
+        self._controller.cancel_calibration()
 
     def _benchmark_done(self, report: Report | None, on_done: DoneFn) -> None:
         self.withdraw_notification("quoth-benchmark")

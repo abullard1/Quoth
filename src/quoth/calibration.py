@@ -35,6 +35,7 @@ from quoth.whisper import (
 )
 
 if TYPE_CHECKING:
+    from quoth.downloader import DownloadProgress
     from quoth.models import ModelManager
 
 # A short speech-band synthetic buffer is enough to rank backends by speed (content
@@ -235,10 +236,17 @@ def _time_once(ctx, audio: np.ndarray) -> float:
 
 # The injected measurement seam: (model, device, model_mgr) -> CellResult.
 MeasureFn = Callable[[str, str, "ModelManager"], CellResult]
-# A run's callbacks as its views receive them: (done, total, model, device, result)
+
+
+# A run's callbacks as its views receive them: (model, progress) while NPU encoders
+# download first, a fraction of 1.0 ending them, (done, total, model, device, result)
 # per cell, then the report, or None if the run raised.
+FetchFn = Callable[[str, "DownloadProgress"], None]
 ProgressFn = Callable[[int, int, str, str, CellResult], None]
 DoneFn = Callable[[Report | None], None]
+# How a view starts a run over (models, devices) with those callbacks; False when the
+# engine is busy.
+StartFn = Callable[[list[str], list[str], FetchFn, ProgressFn, DoneFn], bool]
 
 
 def cell_order(models: list[str], devices: list[str]) -> list[tuple[str, str]]:
@@ -440,6 +448,15 @@ def measuring_label(model: str, device: str) -> str:
     The benchmark dialog appends its own "(n of N)" count.
     """
     return f"Measuring {model_label(model)} on {device}…"
+
+
+# The row of a cell a run skipped: the run fetches missing encoders first, so a
+# skipped cell's download failed. The note then ends the result.
+SKIPPED_LABEL = "Couldn't download"
+MISSING_NOTE = (
+    "The NPU wasn't measured because its encoder couldn't be downloaded. "
+    "Run the benchmark again to download it."
+)
 
 
 def device_phrase(devices: list[str]) -> str:
