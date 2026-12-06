@@ -1745,7 +1745,7 @@ class TestActivation:
         # A notification left from an earlier session can start Quoth through the bus.
         app = _make_app()
         calls = []
-        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._start = MagicMock(side_effect=lambda: calls.append("start") or True)
         app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
         app._settings_window = None
         app._on_run_benchmark(None, None)

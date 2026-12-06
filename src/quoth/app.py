@@ -1621,7 +1621,8 @@ class QuothApp(Adw.Application):
         """
         self.withdraw_notification("quoth-calibrate")
         # The notification can outlive Quoth, and its button then bus-starts one.
-        self._start()
+        if not self._start():
+            return
         self._show_settings()
         # Running onboarding comes forward instead; it has its own Optimize step.
         if self._settings_window is not None:
