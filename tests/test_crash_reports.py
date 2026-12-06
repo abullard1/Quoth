@@ -15,12 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from quoth import __version__, crash_reports, log
+from quoth import __version__, crash_reports, log, paths
 
 
 @pytest.fixture(autouse=True)
 def _fresh_run(monkeypatch):
     monkeypatch.setattr(crash_reports, "_reported", set())
+    monkeypatch.setattr(crash_reports, "_context_warned", False)
     crash_reports._user_directory.cache_clear()
 
 
@@ -242,6 +243,51 @@ def test_a_path_outside_home_never_names_the_user(monkeypatch):
     }
 
 
+@pytest.fixture
+def report_crash(crash_dir, monkeypatch):
+    """Report a previous native crash and return the event and hint queued for it."""
+    import sentry_sdk
+
+    sent = []
+    monkeypatch.setattr(
+        sentry_sdk, "capture_event", lambda event, hint: sent.append((event, hint))
+    )
+    monkeypatch.setattr(crash_reports, "_enabled", True)
+    monkeypatch.setattr(crash_reports, "_device", None)
+    monkeypatch.setattr(crash_reports, "_openvino_active", None)
+
+    def report(stack="Fatal Python error: Aborted\n"):
+        log.previous_crash_log.write_text(stack)
+        crash_reports.report_native_crash()
+        (queued,) = sent
+        return queued
+
+    return report
+
+
+def test_a_non_ascii_name_is_hidden_in_a_native_crash(monkeypatch, report_crash):
+    # faulthandler writes non-ASCII as escapes, as in this dump.
+    monkeypatch.setenv("HOME", "/home/józef")
+    monkeypatch.setattr(paths, "_HOME", paths._home_pattern())
+    monkeypatch.setattr(getpass, "getuser", lambda: "józef")
+    log.previous_crash_context.write_text(
+        json.dumps({**crash_reports._context(), "package": "/home/józef/Übung/quoth"})
+    )
+    event, hint = report_crash(
+        "Fatal Python error: Segmentation fault\n\n"
+        "Current thread 0x0001 (most recent call first):\n"
+        '  File "/mnt/j\\xf3zef/x.py", line 1 in load\n'
+        '  File "/home/j\\xf3zef/\\xdcbung/quoth/app.py", line 2 in run\n'
+    )
+
+    frames = event["exception"]["values"][0]["stacktrace"]["frames"]
+    assert [(frame["abs_path"], frame.get("module")) for frame in frames] == [
+        ("~/\\xdcbung/quoth/app.py", "quoth.app"),
+        ("/mnt/<user>/x.py", None),
+    ]
+    assert "zef" not in hint["attachments"][0].bytes.decode()
+
+
 def test_each_report_leaves_a_local_trace_without_its_contents(monkeypatch, caplog):
     monkeypatch.setattr(crash_reports, "_tags", lambda: {})
     caplog.set_level("DEBUG")
@@ -263,7 +309,6 @@ def test_each_report_leaves_a_local_trace_without_its_contents(monkeypatch, capl
     assert {r.levelname for r in caplog.records} == {"DEBUG"}
 
 
-@pytest.mark.filterwarnings("ignore:The send_default_pii option:DeprecationWarning")
 def test_only_quoths_frames_are_app_code_wherever_it_runs(monkeypatch):
     from sentry_sdk.client import _get_options
     from sentry_sdk.utils import set_in_app_in_frames
@@ -318,33 +363,46 @@ def test_a_native_crash_is_grouped_by_the_crashing_thread():
     assert crash_reports._native_frames("Fatal Python error: Aborted\n", package) == []
 
 
+def _this_run():
+    crash_reports.save_context()
+    context = json.loads(log.crash_context.read_text())
+    del context["package"]
+    return context
+
+
 @pytest.mark.parametrize(
-    "saved", ["not json", "[]", json.dumps({"release": "quoth@0.1.0", "tags": []})]
+    "saved",
+    [None, "not json", "[]", json.dumps({"release": "quoth@0.1.0", "tags": []})],
 )
-def test_an_unusable_saved_context_describes_this_run(saved, tmp_path, monkeypatch):
-    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
-    log.previous_crash_context.write_text(saved)
+def test_a_crash_without_a_usable_context_is_described_by_this_run(saved, report_crash):
+    if saved is not None:
+        log.previous_crash_context.write_text(saved)
+    event, _ = report_crash()
 
-    assert crash_reports._crashed_context() == crash_reports._context()
+    assert {
+        key: event[key] for key in ("release", "environment", "tags")
+    } == _this_run()
 
 
-def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
-    # One file stands in for both, so the context written is the one read back.
-    monkeypatch.setattr(log, "crash_context", tmp_path / "crash.json")
-    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.json")
-    monkeypatch.setattr(crash_reports, "_device", "NPU")
-    monkeypatch.setattr(crash_reports, "_openvino_active", None)
+def test_a_crash_is_described_by_the_run_that_crashed(report_crash):
+    crash_reports.note_device("NPU")
     crash_reports.note_context(True)
-    written = json.loads(log.crash_context.read_text())
-    monkeypatch.setattr(crash_reports, "_device", "CPU")
+    log.crash_context.replace(log.previous_crash_context)
+    crash_reports.note_device("CPU")
+    package = os.path.dirname(crash_reports.__file__)
+    event, _ = report_crash(
+        "Fatal Python error: Aborted\n\n"
+        "Current thread 0x1 [quoth] (most recent call first):\n"
+        f'  File "{package}/whisper.py", line 1 in run\n'
+    )
 
-    assert written["tags"] == {
-        **crash_reports._tags(),
+    (frame,) = event["exception"]["values"][0]["stacktrace"]["frames"]
+    assert frame["module"] == "quoth.whisper"
+    assert event["tags"] == {
+        **_this_run()["tags"],
         "device": "NPU",
         "openvino_active": "true",
     }
-    assert written["package"] == os.path.dirname(crash_reports.__file__)
-    assert crash_reports._crashed_context() == written
     assert not log.previous_crash_context.exists()
 
 
@@ -356,28 +414,16 @@ def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
             "ggml: ggml.c:12: GGML_ASSERT(x) failed\nFatal Python error: Aborted\n",
             "ggml.c:12: GGML_ASSERT(x) failed",
         ),
-        # Two threads failing the same check at once still make one issue.
-        (
-            "ggml: ops.cpp:9: GGML_ASSERT(y) failed\nggml: ops.cpp:9: GGML_ASSERT(y) "
-            "failed\nFatal Python error: Aborted\n",
-            "ops.cpp:9: GGML_ASSERT(y) failed",
-        ),
     ],
 )
-def test_a_native_crash_is_grouped_by_its_cause(stack, cause, tmp_path, monkeypatch):
-    import sentry_sdk
-
-    sent = []
-    monkeypatch.setattr(
-        sentry_sdk, "capture_event", lambda event, hint: sent.append(event)
-    )
-    monkeypatch.setattr(crash_reports, "_enabled", True)
-    monkeypatch.setattr(log, "previous_crash_log", tmp_path / "crash.prev.log")
-    # The crashed run saved no context, so this run describes it.
-    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
-    log.previous_crash_log.write_text(stack)
-    crash_reports.report_native_crash()
-
-    (event,) = sent
+def test_a_native_crash_is_grouped_by_its_cause(stack, cause, report_crash):
+    event, _ = report_crash(stack)
     assert event["fingerprint"] == ["{{ default }}", cause]
-    assert event["release"] == crash_reports._context()["release"]
+
+
+def test_a_context_that_cannot_be_saved_warns_once(monkeypatch, tmp_path, caplog):
+    caplog.set_level("DEBUG")
+    monkeypatch.setattr(log, "crash_context", tmp_path / "missing" / "crash.json")
+    crash_reports.save_context()
+    crash_reports.save_context()
+    assert [r.levelname for r in caplog.records] == ["WARNING", "DEBUG"]

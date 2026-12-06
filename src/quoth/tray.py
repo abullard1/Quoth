@@ -42,8 +42,9 @@ class TrayMenu:
     The tray reads state through it on every menu open and holds no config or
     controller references itself. `languages` is the `(label, code)` catalog,
     `list_models` returns the downloaded model names in catalog order, and
-    `update_available` returns the newest known version or None, and
-    `recent_dictations` the dictations kept for copying again, newest first.
+    `update_available` returns the newest known version or None,
+    `recent_dictations` the dictations kept for copying again, newest first, and
+    `keeps_dictations` whether any are kept at all.
     """
 
     languages: tuple[tuple[str, str], ...]
@@ -58,6 +59,7 @@ class TrayMenu:
     update_available: Callable[[], str | None]
     view_release: Callable[[], None]
     recent_dictations: Callable[[], tuple[RecentDictation, ...]]
+    keeps_dictations: Callable[[], bool]
     copy_dictation: Callable[[str], None]
     clear_dictations: Callable[[], None]
 
@@ -186,6 +188,7 @@ _ID_QUIT = 3
 _ID_UPDATE = 4
 _ID_RECENT = 5
 _ID_RECENT_CLEAR = 6
+_ID_RECENT_EMPTY = 7
 _ID_LANGUAGE = 10
 _ID_MODEL = 11
 _ID_SEP_TOP = 20
@@ -264,8 +267,8 @@ class _Item:
     """A node of the dbusmenu tree.
 
     `props` are the dbusmenu item properties as GVariants; `action` runs on click (None
-    for separators and submenu parents); `children` are nested nodes (a submenu when
-    non-empty).
+    for separators, submenu parents and greyed rows); `children` are nested nodes (a
+    submenu when non-empty).
     """
 
     id: int
@@ -557,9 +560,10 @@ class QuothTray:
             self._submenu(_ID_MODEL, "Model", self._model_children()),
             self._separator(_ID_SEP_TOP),
         ]
-        recent = self._recent_children()
-        if recent:
-            items.append(self._submenu(_ID_RECENT, "Recent dictations", recent))
+        if m.keeps_dictations():
+            items.append(
+                self._submenu(_ID_RECENT, "Recent dictations", self._recent_children())
+            )
         items.append(self._leaf(_ID_SETTINGS, "Settings", m.on_settings))
         available = m.update_available()
         if available:
@@ -586,10 +590,10 @@ class QuothTray:
         ]
 
     def _recent_children(self) -> list[_Item]:
-        """One item per kept dictation, newest first, then Clear; none if none kept."""
+        """One item per kept dictation, newest first, then Clear; else a placeholder."""
         recent = self._menu.recent_dictations()
         if not recent:
-            return []
+            return [self._leaf(_ID_RECENT_EMPTY, "No recent dictations", None)]
         return [
             *(
                 self._leaf(
@@ -619,13 +623,13 @@ class QuothTray:
         self,
         item_id: int,
         label: str,
-        action: Callable[[], None],
+        action: Callable[[], None] | None,
         *,
         checked: bool | None = None,
     ) -> _Item:
         props = {
             "label": GLib.Variant("s", label),
-            "enabled": GLib.Variant("b", True),
+            "enabled": GLib.Variant("b", action is not None),
         }
         if checked is not None:  # a checkmark-toggle row (the active selection ticked)
             props["toggle-type"] = GLib.Variant("s", "checkmark")

@@ -41,13 +41,40 @@ def test_the_privacy_link_names_a_file_of_the_repository():
 def test_a_link_with_no_browser_is_reported_not_raised(caplog):
     from gi.repository import GLib
 
-    missing = GLib.Error.new_literal(GLib.quark_from_string("gio"), "no handler", 1)
+    class NoHandler:
+        def launch(self, _window, _cancellable, done):
+            done(self, None)
+
+        def launch_finish(self, _result):
+            raise GLib.Error.new_literal(GLib.quark_from_string("gio"), "no handler", 1)
+
     caplog.set_level("WARNING")
-    with patch.object(about.Gio.AppInfo, "launch_default_for_uri", side_effect=missing):
-        assert about.open_uri("https://quoth.dev") is False
+    failed = []
+    with patch.object(about.Gtk.UriLauncher, "new", return_value=NoHandler()):
+        about.open_uri("https://quoth.dev", on_failure=lambda: failed.append(True))
+    assert failed
     [record] = caplog.records
     assert record.levelname == "WARNING"
     assert "https://quoth.dev" in record.getMessage()
+
+
+def test_a_link_opens_from_the_window_it_sits_in(display):
+    # The window is what lets the launcher bring the browser to the front.
+    from gi.repository import Gtk
+
+    window = Gtk.Window()
+    link = Gtk.Button()
+    window.set_child(link)
+    launched = []
+
+    class Launcher:
+        def launch(self, parent, _cancellable, _done):
+            launched.append(parent)
+
+    with patch.object(about.Gtk.UriLauncher, "new", return_value=Launcher()):
+        about.open_uri("https://quoth.dev", link)
+    assert launched == [window]
+    window.destroy()
 
 
 @pytest.mark.parametrize("suggested", [True, False])

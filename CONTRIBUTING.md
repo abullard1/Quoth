@@ -29,7 +29,8 @@ Install these from your distribution:
 - **Native builds:** a C/C++ compiler, CMake, Meson, Ninja, `pkg-config`, Vulkan
   and SPIR-V headers, glslc (shaderc), Cairo and Python development headers, `curl`,
   `patch` and GLib's `glib-compile-schemas`.
-- **Tests:** `jq`, the Inter font, D-Bus, Xvfb and xauth.
+- **Tests:** Docker for `make test`; `jq`, the Inter font and D-Bus for a run
+  outside it.
 - **Optional:** OpenVINO, for Intel NPU support.
 
 On Ubuntu 24.04:
@@ -40,7 +41,7 @@ sudo apt install git gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 \
   gstreamer1.0-pipewire wl-clipboard wtype ydotool libvulkan1 mesa-vulkan-drivers \
   build-essential cmake libvulkan-dev glslc spirv-headers meson ninja-build \
   libcairo2-dev python3-dev pkg-config curl patch libglib2.0-bin jq \
-  libgtk-4-dev libgirepository1.0-dev fonts-inter dbus-daemon xvfb xauth
+  libgtk-4-dev libgirepository1.0-dev fonts-inter dbus-daemon
 ```
 
 Ubuntu 24.04 has no gtk4-layer-shell package, so the steps below build the
@@ -86,17 +87,22 @@ uv run quoth
   device permissions.
 
 For everyday development, bind a desktop shortcut to
-`uv run --directory /absolute/path/to/quoth quoth --toggle`. Native evdev capture
-also needs `/dev/input` read access; join the `input` group only to test that path,
-for the reasons in
+`uv run --directory /absolute/path/to/quoth quoth --toggle`. The packages'
+shortcut command reaches a running checkout too, but while none runs it starts an
+installed package instead. Native evdev capture also needs `/dev/input` read
+access; join the `input` group only to test that path, for the reasons in
 [Permissions and known limitations](SUPPORT.md#permissions-and-known-limitations).
+Without that access Quoth asks the desktop's shortcuts portal. From
+xdg-desktop-portal 1.19 the portal knows Quoth only by an installed
+`dev.quoth.Quoth.desktop`, so a checkout without one shows the toggle command's
+steps.
 
 ## Core local checks
 
 Run these before opening a pull request:
 
 ```bash
-uv run pytest
+make test
 uv run ruff check .
 uv run ruff format --check .
 uv run lint-imports
@@ -127,13 +133,14 @@ test deleted, skipped or weakened says why in the pull request.
 Tests live under `tests/`, normally one file per module. Without a display,
 `tests/conftest.py` skips the widget tests; the rest runs headless. On X11 and
 headless runs, shared fixtures treat layer-shell as unavailable; overlay tests
-opt in to the `layer_shell` fake. CI runs the whole suite on a virtual display
-and enforces coverage there; a headless run covers less. To run it as CI does,
-with the desktop lab's lifecycle tests after it:
+opt in to the `layer_shell` fake. `make test` runs the whole suite as CI does and
+enforces coverage, in a container with its own virtual display and D-Bus session,
+so no window opens on your desktop. It tests the working tree, uncommitted changes
+included. `uv run pytest tests/test_x.py` is quicker for one module, but on a
+desktop its widget tests open real windows. CI also runs the desktop lab's
+lifecycle tests:
 
 ```bash
-dbus-run-session -- xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=test \
-  uv run --locked --group icons pytest -ra --cov=quoth
 uv run --locked --project lab pytest lab/test_lifecycle.py
 ```
 
@@ -182,10 +189,10 @@ machine runs each dictation from capture to paste:
 ```mermaid
 flowchart TB
     accTitle: How a dictation flows through Quoth
-    accDescr: The native hotkey, the Flatpak shortcut portal and the quoth CLI reach one tap-or-hold rule, which drives the recording state machine. Each dictation is captured, transcribed and pasted into the focused window with Shift+Insert.
+    accDescr: The native hotkey, the desktop shortcut portal and the quoth CLI reach one tap-or-hold rule, which drives the recording state machine. Each dictation is captured, transcribed and pasted into the focused window with Shift+Insert.
 
     hotkey@{ shape: stadium, label: "Native hotkey<br>listener.py" }
-    portal@{ shape: stadium, label: "Flatpak shortcut<br>portal_shortcuts.py" }
+    portal@{ shape: stadium, label: "Shortcut portal<br>portal_shortcuts.py" }
     cli@{ shape: stadium, label: "quoth CLI<br>ipc.py" }
     trigger["Tap or hold rule<br>trigger.py"]
     controller["State machine<br>recording.py"]

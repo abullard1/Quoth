@@ -43,11 +43,17 @@ def openvino_cache_dir() -> Path:
     return _base("XDG_CACHE_HOME", ".cache") / "quoth" / "openvino"
 
 
+def escaped(text: str) -> str:
+    """Return `text` as a crash dump writes it, with non-ASCII as backslash escapes."""
+    return text.encode("ascii", "backslashreplace").decode()
+
+
 def _home_pattern() -> re.Pattern | None:
     # The home as given and as resolved (for a symlinked home), each only as a whole
     # path prefix: `/home/alice2` and `/var/home/alice` are other directories.
     home = Path.home()
-    forms = sorted({str(home), str(home.resolve())} - {"/"}, key=len, reverse=True)
+    named = {str(home), str(home.resolve())} - {"/"}
+    forms = sorted(named | {escaped(form) for form in named}, key=len, reverse=True)
     if not forms:
         return None
     alternatives = "|".join(re.escape(form) for form in forms)

@@ -1,11 +1,11 @@
 # Runtime PyPI deps. Generated, then trimmed to runtime-only:
 #   flatpak-pip-generator --runtime=org.gnome.Sdk//50 --prefer-wheels=numpy --yaml \
 #     -o python3-deps loguru numpy sentry-sdk
-# - evdev is omitted: the sandbox uses portal shortcuts or manual `quoth --toggle`,
-#   and listener.py guards the import.
+# - evdev is omitted: the sandbox uses portal shortcuts or the toggle command, and
+#   listener.py guards the import.
 # - hatchling (the build backend) is build-only; see python3-build-deps.yaml.
-# - pycairo comes from the GNOME runtime; patched PyGObject is a separate module.
-#   The quoth wheel installs --no-deps.
+# - PyGObject and pycairo come from the GNOME runtime. The quoth wheel installs
+#   --no-deps.
 # sentry-sdk (opt-in crash reports) brings urllib3 and certifi; all three are universal.
 # The numpy (cp313) / loguru (universal) wheels are runtime-version-independent (//49 and
 # //50 both ship Python 3.13.14), so a runtime bump needs no re-pin here.
@@ -63,5 +63,5 @@ modules:
         --prefix=${FLATPAK_DEST} "sentry-sdk" --no-build-isolation
     sources:
       - type: file
-        url: https://files.pythonhosted.org/packages/d0/0b/0dd9686842d9dc49c3ee84cced31c54bceb0fb52a826be7d3d4fe30d882a/sentry_sdk-2.72.0-py3-none-any.whl
-        sha256: 3e13ace4ffd0b3cc78288236edfc4e4bd90eb12a396cc5845fa10a58ff289f50
+        url: https://files.pythonhosted.org/packages/d1/4e/05c3d8e8df0d0b272ad6ee8ce2465ec7f4cae3bc6124151ff5771d353d6f/sentry_sdk-3.0.2-py3-none-any.whl
+        sha256: 28d9a54cfd3a278618ebb883c1eb93957505f0688d4c15c8ffc9c56ec3bc7c19
