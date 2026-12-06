@@ -200,7 +200,8 @@ class SettingsWindow(Adw.PreferencesWindow):
         general = self._add_page("_General", "preferences-system-symbolic")
 
         # Dictation: the key, the model that listens, the microphone it hears through.
-        # The portal owns sandbox shortcuts; native controls follow the live listener.
+        # The portal owns the shortcut where Quoth can't read the keyboard; elsewhere
+        # the controls follow the live listener.
         if self._portal_shortcuts is not None:
             self._build_portal_shortcut_group(dictation)
         else:

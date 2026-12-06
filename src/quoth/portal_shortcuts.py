@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Samuel Ruairí Bullard
 
-"""The app-owned GlobalShortcuts portal session for hotkeys in the Flatpak.
+"""The app-owned GlobalShortcuts portal session, the hotkey where Quoth can't read keys.
 
 Over the portal's D-Bus interface, Quoth asks the desktop for one shortcut
 (`SHORTCUT_ID`) whose press and release arrive as session signals. Each asynchronous
 request is tagged with a generation, so a reply that arrives after a close or restart
-is discarded.
+is discarded. The session has a connection of its own, which a native Quoth names to
+the portal first, and a portal that restarts gets a new session.
 """
 
 import os
@@ -18,13 +19,11 @@ from loguru import logger
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from quoth import portal  # noqa: E402
+from quoth import APP_ID, environment, portal  # noqa: E402
 from quoth.scheduler import guarded  # noqa: E402
 
 _SHORTCUTS_IFACE = "org.freedesktop.portal.GlobalShortcuts"
 _PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
-_UNKNOWN_INTERFACE = "org.freedesktop.DBus.Error.UnknownInterface"
-_INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 _SERVICE_UNKNOWN = "org.freedesktop.DBus.Error.ServiceUnknown"
 _PORTAL_TIMEOUT_MS = 5_000
 
@@ -46,20 +45,21 @@ class PortalShortcuts:
         on_released: Callable[[], None],
         on_lost: Callable[[], None],
         *,
-        bus_get: Callable = Gio.bus_get,
-        bus_get_finish: Callable = Gio.bus_get_finish,
+        connect: Callable = portal.connect,
+        connect_finish: Callable = Gio.DBusConnection.new_for_address_finish,
     ):
         self._on_pressed = on_pressed
         self._on_released = on_released
         self._on_lost = on_lost
-        self._bus_get = bus_get
-        self._bus_get_finish = bus_get_finish
+        self._connect = connect
+        self._connect_finish = connect_finish
 
         self._status = "checking"
         self._binding = ""
         self._version = 0
         self._started = False
         self._closed = False
+        self._restore = False
         self._requesting = False
         self._bind_after_create = False
         self._bind_attempted = False
@@ -68,6 +68,8 @@ class PortalShortcuts:
         self._generation = 0
         self._cancellable = Gio.Cancellable()
         self._bus: Gio.DBusConnection | None = None
+        self._portal_watch = 0
+        self._portal_seen = False
         self._session: str | None = None
         self._subscriptions: list[int] = []
         self._subscribers: dict[int, Callable[[], None]] = {}
@@ -88,6 +90,11 @@ class PortalShortcuts:
     def binding(self) -> str:
         """The desktop's description of the bound key; empty when it names none."""
         return self._binding
+
+    @property
+    def restore(self) -> bool:
+        """Whether a restart binds again: the desktop holds or held the shortcut."""
+        return self._restore
 
     @property
     def version(self) -> int:
@@ -117,16 +124,19 @@ class PortalShortcuts:
         if self._started or self._closed:
             return
         self._started = True
+        self._restore = restore
         self._bind_after_create = restore
         self._begin_probe()
 
     def _begin_probe(self) -> None:
         generation = self._generation
+        if self._bus is not None:
+            self._name_self(generation)
+            return
         try:
-            self._bus_get(
-                Gio.BusType.SESSION,
+            self._connect(
                 self._cancellable,
-                lambda source, result, *_: self._bus_ready(generation, source, result),
+                lambda _source, result, *_: self._bus_ready(generation, result),
             )
         except GLib.Error as error:
             self._fail("connect to the session bus", error)
@@ -170,35 +180,33 @@ class PortalShortcuts:
         return True
 
     def _restart_for_configure(self) -> bool:
-        self._generation += 1
-        self._requesting = True
-        self._bind_after_create = True
-        self._bind_attempted = False
-        self._release_session(close=True)
-        self._cancellable = Gio.Cancellable()
-        self._set_state(status="requesting", binding="")
-        self._begin_probe()
+        self._restart(bind=True, status="requesting", close=True)
         return True
+
+    def _restart(self, *, bind: bool, status: str, close: bool) -> None:
+        """Drop the session and its pending requests, then make a new one."""
+        self._end_session(close=close)
+        self._requesting = status == "requesting"
+        self._bind_after_create = bind
+        self._set_state(status=status, binding="")
+        self._begin_probe()
 
     def close(self) -> None:
         """End the session for good; subscribers are dropped first and hear no more."""
         if self._closed:
             return
         self._closed = True
-        self._generation += 1
-        self._requesting = False
-        self._bind_after_create = False
-        self._bind_attempted = False
         self._pressed = False
-        self._cancellable.cancel()
-        self._release_session(close=True)
-        self._has_binding = False
+        self._end_session(close=True)
+        if self._portal_watch:
+            Gio.bus_unwatch_name(self._portal_watch)
+            self._portal_watch = 0
         self._subscribers.clear()
         self._set_state(status="closed", binding="")
 
-    def _bus_ready(self, generation: int, _source, result: Gio.AsyncResult) -> None:
+    def _bus_ready(self, generation: int, result: Gio.AsyncResult) -> None:
         try:
-            bus = self._bus_get_finish(result)
+            bus = self._connect_finish(result)
         except GLib.Error as error:
             if not self._stale(generation, error):
                 self._fail("connect to the session bus", error)
@@ -206,7 +214,38 @@ class PortalShortcuts:
         if self._stale(generation):
             return
         self._bus = bus
-        bus.call(
+        self._portal_watch = Gio.bus_watch_name_on_connection(
+            bus,
+            portal.NAME,
+            Gio.BusNameWatcherFlags.NONE,
+            self._portal_appeared,
+            self._portal_vanished,
+        )
+        self._name_self(generation)
+
+    def _name_self(self, generation: int) -> None:
+        # The Flatpak's sandbox names it to the portal; a native Quoth names itself,
+        # first on its connection whenever a portal starts.
+        if environment.in_flatpak():
+            self._probe(generation)
+        else:
+            portal.register(
+                self._bus,
+                APP_ID,
+                self._cancellable,
+                lambda error: self._registered(generation, error),
+            )
+
+    def _registered(self, generation: int, error: GLib.Error | None) -> None:
+        if self._stale(generation, error):
+            return
+        if error is None:
+            self._probe(generation)
+        else:
+            self._unavailable("register Quoth with the desktop portal", error)
+
+    def _probe(self, generation: int) -> None:
+        self._bus.call(
             portal.NAME,
             portal.PATH,
             _PROPERTIES_IFACE,
@@ -216,9 +255,7 @@ class PortalShortcuts:
             Gio.DBusCallFlags.NONE,
             _PORTAL_TIMEOUT_MS,
             self._cancellable,
-            lambda source, probe_result, *_: self._probe_ready(
-                generation, source, probe_result
-            ),
+            lambda source, result, *_: self._probe_ready(generation, source, result),
         )
 
     def _probe_ready(
@@ -230,10 +267,7 @@ class PortalShortcuts:
             if self._stale(generation, error):
                 return
             if self._portal_missing(error):
-                logger.debug("GlobalShortcuts portal unavailable")
-                self._requesting = False
-                self._bind_after_create = False
-                self._set_state(status="unavailable")
+                self._unavailable("probe the GlobalShortcuts portal", error)
             else:
                 self._fail("probe the GlobalShortcuts portal", error)
             return
@@ -242,12 +276,10 @@ class PortalShortcuts:
         # Plasma 5 registers a shortcut only from a session option that Quoth does not
         # send, so its bind opens System Settings with nothing in it to set.
         if not version or os.environ.get("KDE_SESSION_VERSION") == "5":
-            logger.debug(
+            logger.warning(
                 "GlobalShortcuts portal version {} cannot register a shortcut", version
             )
-            self._requesting = False
-            self._bind_after_create = False
-            self._set_state(status="unavailable")
+            self._unavailable()
             return
 
         self._set_state(version=int(version))
@@ -384,16 +416,26 @@ class PortalShortcuts:
     def _session_closed(self, session: str) -> None:
         if session != self._session:
             return
-        self._generation += 1
-        self._requesting = False
-        self._bind_after_create = False
-        self._bind_attempted = False
-        self._cancellable.cancel()
-        self._release_session(close=False)
-        self._has_binding = False
+        self._end_session(close=False)
         logger.warning("GlobalShortcuts session closed unexpectedly")
         self._set_state(status="closed", binding="")
         self._report_lost()
+
+    def _portal_appeared(self, _bus, _name, _owner) -> None:
+        self._portal_seen = True
+        # A portal that starts after Quoth looked for one, as at login, may serve it.
+        if self._status == "unavailable" and not self._closed:
+            self._restart(bind=self._restore, status="checking", close=False)
+
+    def _portal_vanished(self, _bus, _name) -> None:
+        # An unowned name at the start only means the portal is not activated yet.
+        if not self._portal_seen or self._closed or self._status == "unavailable":
+            return
+        logger.info("The desktop portal stopped; setting up the shortcut again")
+        pressed = self._pressed
+        self._restart(bind=self._restore, status="checking", close=False)
+        if pressed:
+            self._report_lost()
 
     def _apply_assignments(self, assignments) -> None:
         assignment = self._find_assignment(assignments)
@@ -429,7 +471,19 @@ class PortalShortcuts:
             None,
         )
 
-    def _release_session(self, *, close: bool) -> None:
+    def _end_session(self, *, close: bool) -> None:
+        """Drop the session, its signals and its pending requests.
+
+        `close` asks the portal to end the session, which a portal that went away
+        has ended already.
+        """
+        self._generation += 1
+        self._cancellable.cancel()
+        self._cancellable = Gio.Cancellable()
+        self._requesting = False
+        self._bind_after_create = False
+        self._bind_attempted = False
+        self._has_binding = False
         for subscription in self._subscriptions:
             self._bus.signal_unsubscribe(subscription)
         self._subscriptions.clear()
@@ -441,6 +495,16 @@ class PortalShortcuts:
     def _report_lost(self) -> None:
         self._pressed = False
         self._on_lost()
+
+    def _unavailable(self, action: str = "", error: GLib.Error | None = None) -> None:
+        """Leave the hotkey to the toggle command; log the error that ended `action`."""
+        self._requesting = False
+        self._bind_after_create = False
+        if error is not None and self._portal_missing(error):
+            logger.warning("No GlobalShortcuts portal: could not {}", action)
+        elif error is not None:
+            logger.warning("Failed to {}: {}", action, error.message)
+        self._set_state(status="unavailable")
 
     def _fail(self, action: str, error: GLib.Error) -> None:
         if self._cancelled(error) and self._closed:
@@ -463,10 +527,7 @@ class PortalShortcuts:
     @staticmethod
     def _portal_missing(error: GLib.Error) -> bool:
         remote = Gio.DBusError.get_remote_error(error)
-        # GDBus translates the message around the interface name, not the name.
-        return remote in {_UNKNOWN_INTERFACE, _SERVICE_UNKNOWN} or (
-            remote == _INVALID_ARGS and _SHORTCUTS_IFACE in error.message
-        )
+        return remote == _SERVICE_UNKNOWN or portal.lacks(error, _SHORTCUTS_IFACE)
 
     def _set_state(
         self,
@@ -485,6 +546,11 @@ class PortalShortcuts:
             if value is not None and getattr(self, name) != value:
                 setattr(self, name, value)
                 changed = True
+        # A restart binds again only a shortcut the desktop held or still holds.
+        if status in {"ready", "needs-key"}:
+            self._restore = True
+        elif status in {"unbound", "denied", "closed"}:
+            self._restore = False
         if changed:
             logger.debug(
                 "GlobalShortcuts: status={} binding='{}' version={}",

@@ -25,7 +25,7 @@ The import contract in `pyproject.toml` sorts every module into six tiers (`entr
 - **Appearance**: overlay themes live in `theme.py` (Pill or Orb layouts), while app skins are colour-only and separate (`skin.py` and `brand.py`).
 - **Privacy boundaries**: `crash_reports.py` (opt-in) is the only module permitted to touch `sentry_sdk`, and `log.py` keeps transcript text off disk.
 
-**Flow**: hotkey press/release (native evdev, Flatpak GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
+**Flow**: hotkey press/release (native evdev where Quoth can read the keyboard, else the GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
 
 ## Critical Invariants (DO NOT BREAK)
 

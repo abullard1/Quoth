@@ -129,7 +129,6 @@ class TestListenerLifecycle:
         app = _make_app()
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -157,7 +156,6 @@ class TestListenerLifecycle:
         # The listener's report, as the main loop runs it.
         app._listener = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
             patch("quoth.app.GLib.idle_add") as idle_add,
         ):
@@ -327,7 +325,6 @@ class TestListenerLifecycle:
         app._settings_window = _spec(SettingsWindow) if window else None
         message = "Keyboard capture couldn't start. Restart Quoth to try again."
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.side_effect = RuntimeError("no new thread")
@@ -416,7 +413,6 @@ class TestListenerLifecycle:
             return _spec(KeyListener, **{"start.return_value": True})
 
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", side_effect=listener),
         ):
             app._start_listener()
@@ -428,7 +424,6 @@ class TestListenerLifecycle:
         app._listener = None
         app._settings_window = _spec(SettingsWindow)
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener", autospec=True) as listener,
         ):
             listener.return_value.start.return_value = False
@@ -1412,6 +1407,7 @@ def _stub_start(monkeypatch, app):
     monkeypatch.setattr("quoth.app.brand.install", MagicMock())
     monkeypatch.setattr("quoth.app.WaveformPill", create_autospec(WaveformPill))
     monkeypatch.setattr("quoth.app.environment.in_flatpak", lambda: False)
+    monkeypatch.setattr("quoth.app.keyboard_available", lambda: True)
     monkeypatch.setattr(
         "quoth.app.RecordingController", create_autospec(RecordingController)
     )
@@ -1462,6 +1458,22 @@ class TestActivation:
         # The reset happens before changes are logged, so it says so itself.
         reset = "Launch at login set to False: the autostart entry is missing, hidden "
         assert any(m.startswith(reset) for m in caplog.messages) is reads
+
+    @pytest.mark.parametrize("readable", [True, False])
+    def test_the_portal_is_the_hotkey_only_where_quoth_cannot_read_keys(
+        self, monkeypatch, readable
+    ):
+        portal = not readable
+        app = _make_app()
+        _stub_start(monkeypatch, app)
+        app._config.portal_shortcut_enabled = True
+        monkeypatch.setattr("quoth.app.keyboard_available", lambda: readable)
+        session = create_autospec(PortalShortcuts)
+        monkeypatch.setattr("quoth.app.PortalShortcuts", session)
+        app._start()
+        assert (app._portal_shortcuts is not None) is portal
+        if portal:
+            session.return_value.start.assert_called_once_with(restore=True)
 
     @pytest.mark.parametrize(
         ("onboarded", "models", "onboards"),
@@ -1736,8 +1748,13 @@ class TestActivation:
                 _spec(KeyListener, state=ListenerState.FAILED),
                 (TOGGLE_COMMAND,),
             ),
+            (
+                _spec(PortalShortcuts, status="unavailable", binding=""),
+                None,
+                (TOGGLE_COMMAND,),
+            ),
         ],
-        ids=["portal", "listener", "toggle", "failed-listener"],
+        ids=["portal", "listener", "toggle", "failed-listener", "no-portal"],
     )
     def test_the_ready_line_says_how_to_dictate(
         self, caplog, shortcuts, listener, shown
@@ -2659,13 +2676,10 @@ class TestPortalRecordingBridges:
         app._notice = MagicMock()
         return app
 
-    def test_flatpak_does_not_start_native_listener(self):
+    def test_a_portal_hotkey_starts_no_native_listener(self):
         app = self._app()
         app._listener = None
-        with (
-            patch("quoth.app.evdev_available", return_value=True),
-            patch("quoth.app.KeyListener") as listener,
-        ):
+        with patch("quoth.app.KeyListener") as listener:
             app._start_listener()
         listener.assert_not_called()
 
@@ -2743,30 +2757,13 @@ class TestRecentDictations:
 
 
 class TestPortalIntent:
-    def test_binding_approval_survives_restart(self, tmp_path):
+    @pytest.mark.parametrize("restore", [True, False])
+    def test_the_next_launch_binds_what_the_session_would_rebind(self, restore):
         app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
+        app._config.portal_shortcut_enabled = not restore
+        app._portal_shortcuts = _spec(PortalShortcuts, status="ready", restore=restore)
         app._on_portal_status()
-        assert Config().portal_shortcut_enabled is True
-        app._portal_shortcuts.status = "denied"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
-
-    def test_a_shortcut_without_a_key_is_rebound_at_login(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = False
-        app._portal_shortcuts = _spec(PortalShortcuts, status="needs-key")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
-
-    def test_transient_error_does_not_erase_previous_intent(self):
-        app = _make_app()
-        app._notice = MagicMock()
-        app._config.portal_shortcut_enabled = True
-        for status in ("checking", "requesting", "unavailable", "error"):
-            app._portal_shortcuts = _spec(PortalShortcuts, status=status)
-            app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
+        assert Config().portal_shortcut_enabled is restore
 
     def test_a_shortcut_that_fails_to_restore_asks_for_setup(self):
         app = _make_app()
@@ -2793,21 +2790,6 @@ class TestPortalIntent:
         app._on_portal_status()
         app._notice.assert_not_called()
 
-    def test_unexpected_close_requires_explicit_setup_after_restart(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = True
-        app._portal_shortcuts = _spec(PortalShortcuts, status="closed")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is False
-
-    def test_removed_binding_is_not_restored_on_restart(self, tmp_path):
-        app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
-        app._on_portal_status()
-        app._portal_shortcuts.status = "unbound"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
-
     def test_shutdown_stops_every_input_before_recording(self):
         app = _make_app()
         app._portal_shortcuts = _spec(PortalShortcuts)
@@ -2826,7 +2808,6 @@ class TestPortalIntent:
         # Natively no shortcut session owns the hotkey, so only shutdown keeps it off.
         app._portal_shortcuts = None
         with (
-            patch("quoth.app.evdev_available", return_value=True),
             patch("quoth.app.KeyListener") as listener,
         ):
             app._start_listener()

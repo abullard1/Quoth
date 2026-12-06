@@ -15,6 +15,7 @@ NAME = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
 SHORTCUTS = "org.freedesktop.portal.GlobalShortcuts"
 BACKGROUND = "org.freedesktop.portal.Background"
+REGISTRY = "org.freedesktop.host.portal.Registry"
 _REQUEST = "org.freedesktop.portal.Request"
 _SESSION = "org.freedesktop.portal.Session"
 
@@ -44,6 +45,11 @@ _NODE = Gio.DBusNodeInfo.new_for_xml(f"""
     <method name="RequestBackground">
       <arg type="s" direction="in"/><arg type="a{{sv}}" direction="in"/>
       <arg type="o" direction="out"/>
+    </method>
+  </interface>
+  <interface name="{REGISTRY}">
+    <method name="Register">
+      <arg type="s" direction="in"/><arg type="a{{sv}}" direction="in"/>
     </method>
   </interface>
   <interface name="{_REQUEST}"><method name="Close"/></interface>
@@ -91,8 +97,9 @@ class FakePortal:
     """The portal's name and the interfaces Quoth calls, on a private bus.
 
     A Request-returning method replies with its Request at once, unless `failures`
-    names a D-Bus error for it; its Response waits for `answer`. ConfigureShortcuts
-    waits for `reply`. `version` is the GlobalShortcuts version the probe reads, and
+    names a D-Bus error for it; its Response waits for `answer`. Register replies at
+    once and ConfigureShortcuts waits for `reply`, both unless `failures` names an
+    error. `version` is the GlobalShortcuts version the probe reads, and
     `version_error` a D-Bus error it gets instead.
     """
 
@@ -106,13 +113,23 @@ class FakePortal:
         self.closed: list[str] = []
         self._clients: list[Gio.DBusConnection] = []
         self._objects: dict[str, list[int]] = {}
-        self._register(PATH, "org.freedesktop.DBus.Properties", BACKGROUND, SHORTCUTS)
+        self._register(
+            PATH, "org.freedesktop.DBus.Properties", BACKGROUND, SHORTCUTS, REGISTRY
+        )
+        self._name("RequestName", GLib.Variant("(su)", (NAME, 4)))
+
+    def restart(self) -> None:
+        """Give up the portal's name and take it again, as a portal that restarted."""
+        self._name("ReleaseName", GLib.Variant("(s)", (NAME,)))
+        self._name("RequestName", GLib.Variant("(su)", (NAME, 4)))
+
+    def _name(self, method: str, params: GLib.Variant) -> None:
         self.connection.call_sync(
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
             "org.freedesktop.DBus",
-            "RequestName",
-            GLib.Variant("(su)", (NAME, 4)),
+            method,
+            params,
             None,
             Gio.DBusCallFlags.NONE,
             -1,
@@ -215,6 +232,9 @@ class FakePortal:
 
     def _on_call(self, _conn, sender, path, interface, method, params, invocation):
         if interface == "org.freedesktop.DBus.Properties":
+            self.calls.append(
+                Call(sender, interface, method, params.unpack(), invocation)
+            )
             self._get(params.unpack(), invocation)
             return
         if method == "Close":
@@ -226,6 +246,8 @@ class FakePortal:
         self.calls.append(call)
         if method in self.failures:
             invocation.return_dbus_error(*self.failures[method])
+        elif method == "Register":
+            invocation.return_value(None)
         elif method != "ConfigureShortcuts":
             unique = sender.removeprefix(":").replace(".", "_")
             call.request = f"{PATH}/request/{unique}/{call.options['handle_token']}"
