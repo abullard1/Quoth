@@ -399,8 +399,8 @@ class QuothApp(Adw.Application):
             return 0
 
         if options.contains("settings"):
-            self._start()
-            self._show_settings()
+            if self._start():
+                self._show_settings()
             return 0
 
         self.activate()
@@ -428,21 +428,42 @@ class QuothApp(Adw.Application):
     def do_activate(self):
         # Activation shows the open window (onboarding during setup), else Settings,
         # which shows Quoth is running even on a desktop without a tray.
-        self._start()
+        if not self._start():
+            return
         window = self.get_active_window()
         if window is not None:
             window.present()
         else:
             self._show_settings()
 
-    def _start(self):
+    def _start(self) -> bool:
         """Bring Quoth up once: onboarding until setup is done, then live input.
 
         Beyond onboarding and the one-time typing setup it opens no window; the caller
-        decides what to show.
+        decides what to show. False means Quoth can't run here and is quitting.
         """
         if self._pill is not None:
-            return
+            return True
+        # GTK quits without a display only on its first init, which PyGObject runs
+        # quietly at import; unchecked, Quoth would run on with nothing to show.
+        if Gdk.Display.get_default() is None:
+            logger.critical(
+                "No display (WAYLAND_DISPLAY={}, DISPLAY={}), usually because Quoth was "
+                "started outside the desktop session, which must share its environment "
+                "with D-Bus and systemd. Quitting; see {}",
+                os.environ.get("WAYLAND_DISPLAY"),
+                os.environ.get("DISPLAY"),
+                TROUBLESHOOTING_URL,
+            )
+            self._notice(
+                "quoth-no-display",
+                "Quoth couldn't start",
+                "It couldn't reach your display, usually because it was started outside "
+                "your desktop session. Troubleshooting in Quoth's support guide explains "
+                "the fix.",
+            )
+            self.quit()
+            return False
         logger.info("Quoth {} starting", __version__)
         logger.debug(
             "Desktop: {}; Wayland: {}",
@@ -518,9 +539,10 @@ class QuothApp(Adw.Application):
             or not self._model_mgr.list_downloaded()
         ):
             self._show_onboarding()
-            return
+            return True
 
         self._finish_activation()
+        return True
 
     def _show_onboarding(self):
         """Show the first-run onboarding assistant; activation finishes when done."""
