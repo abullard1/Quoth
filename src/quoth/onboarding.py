@@ -207,6 +207,7 @@ class OnboardingAssistant:
         self._privacy: Breakwater | None = None
         self._ready_mark: AnimationView | None = None
         self._ready_ripple: Ripple | None = None
+        self._ready_bar: SmoothProgressBar | None = None
 
         # The native shortcut page's demo: the key held, and dictation listening.
         self._key_down = False
@@ -353,6 +354,8 @@ class OnboardingAssistant:
             self._ready_ripple.set_motion_enabled(enabled)
         if self._ready_mark is not None:
             self._ready_mark.set_motion_enabled(enabled)
+        if self._ready_bar is not None:
+            self._ready_bar.set_motion_enabled(enabled)
         if self._intro is not None:
             self._intro.set_motion_enabled(enabled)
         if not enabled:
@@ -1197,7 +1200,7 @@ class OnboardingAssistant:
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
         # The download's progress, shown while the speech model is still on its way.
-        bar = SmoothProgressBar(motion_enabled=self._motion_enabled)
+        bar = self._ready_bar = SmoothProgressBar(motion_enabled=self._motion_enabled)
         bar.update_property([Gtk.AccessibleProperty.LABEL], ["Download progress"])
         progress_text = Gtk.Label(label="Downloading…", wrap=True)
         progress_text.add_css_class("dim-label")

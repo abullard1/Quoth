@@ -797,6 +797,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert assistant._privacy._motion
     assert assistant._ready_mark._motion
     assert assistant._ready_ripple._motion
+    assert assistant._ready_bar._motion_enabled
 
     assistant.set_motion_enabled(False)
     assert not assistant._try_it._motion_enabled
@@ -805,6 +806,7 @@ def test_lazy_pages_inherit_latest_motion_preference(assistant_factory):
     assert not assistant._privacy._motion
     assert not assistant._ready_mark._motion
     assert not assistant._ready_ripple._motion
+    assert not assistant._ready_bar._motion_enabled
 
 
 @pytest.mark.parametrize("motion_enabled", [True, False])
