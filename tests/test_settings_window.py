@@ -350,6 +350,7 @@ def test_rows_write_their_setting(settings_window, find_widget):
         False
     )
     find_widget(dialog, Adw.SpinRow, "Unload after").set_value(90)
+    find_widget(dialog, Adw.SpinRow, "Recent dictations").set_value(0)
     modes = dialog._mode_row.get_model()
     assert [modes.get_string(i) for i in range(modes.get_n_items())] == [
         "Tap to start and stop",
@@ -360,6 +361,7 @@ def test_rows_write_their_setting(settings_window, find_widget):
         dialog._apply_hotkey("KEY_F14")
     assert not config.launch_at_login and not config.keep_warm
     assert (config.keep_warm_timeout, config.mode) == (90, "push-to-hold")
+    assert config.recent_dictations == 0
     assert dialog._hotkey_row.get_subtitle() == "F14"
     toast.assert_called_once_with("Dictation key set to F14")
 
@@ -371,13 +373,16 @@ def test_number_rows_span_the_schema_range(settings_window, find_widget):
     config = Config()
     dialog = settings_window(config, listener_state=ListenerState.AVAILABLE)
     unload = find_widget(dialog, Adw.SpinRow, "Unload after").get_adjustment()
+    recent = find_widget(dialog, Adw.SpinRow, "Recent dictations").get_adjustment()
     volume_row = find_widget(dialog, Adw.ActionRow, "Sound volume")
     scale = next(w for w in descendants(volume_row) if isinstance(w, Gtk.Scale))
     volume = scale.get_adjustment()
     schema = config.settings.props.settings_schema
     _, timeouts = schema.get_key("keep-warm-timeout").get_range()
     _, volumes = schema.get_key("sound-volume").get_range()
+    _, kept = schema.get_key("recent-dictations").get_range()
     assert (unload.get_lower(), unload.get_upper()) == timeouts
+    assert (recent.get_lower(), recent.get_upper()) == kept
     assert (volume.get_lower(), volume.get_upper()) == volumes
 
 

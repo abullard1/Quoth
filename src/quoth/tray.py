@@ -12,8 +12,9 @@ The icon shows the state (idle, recording, transcribing) and cycles frames while
 recording or transcribing (`_PULSE`) unless `set_animated` turned that off; it is the
 main recording indicator where the overlay pill is unavailable. `_menu_model()` rebuilds
 the menu from the injected `TrayMenu` on every request, and `AboutToShow` answers
-`needUpdate=true` only when an item's layout changed since `GetLayout`, so hosts
-re-fetch stale state without rebuilding and closing submenus on GNOME AppIndicator.
+`needUpdate=true` only when an item changed since the host fetched it, to the depth it
+asked for, so hosts re-fetch stale state without rebuilding and closing submenus on
+GNOME AppIndicator.
 """
 
 import traceback
@@ -28,6 +29,7 @@ from loguru import logger
 
 from quoth import APP_ID
 from quoth.models import model_label
+from quoth.recording import RecentDictation
 from quoth.scheduler import guarded
 
 # --- Menu bridge ---
@@ -40,7 +42,8 @@ class TrayMenu:
     The tray reads state through it on every menu open and holds no config or
     controller references itself. `languages` is the `(label, code)` catalog,
     `list_models` returns the downloaded model names in catalog order, and
-    `update_available` returns the newest known version or None.
+    `update_available` returns the newest known version or None, and
+    `recent_dictations` the dictations kept for copying again, newest first.
     """
 
     languages: tuple[tuple[str, str], ...]
@@ -54,8 +57,9 @@ class TrayMenu:
     on_quit: Callable[[], None]
     update_available: Callable[[], str | None]
     view_release: Callable[[], None]
-    last_dictation_available: Callable[[], bool]
-    copy_last_dictation: Callable[[], None]
+    recent_dictations: Callable[[], tuple[RecentDictation, ...]]
+    copy_dictation: Callable[[str], None]
+    clear_dictations: Callable[[], None]
 
 
 # --- D-Bus interface XML ---
@@ -180,13 +184,20 @@ _ID_SETTINGS = 1
 _ID_ABOUT = 2
 _ID_QUIT = 3
 _ID_UPDATE = 4
-_ID_COPY_LAST = 5
+_ID_RECENT = 5
+_ID_RECENT_CLEAR = 6
 _ID_LANGUAGE = 10
 _ID_MODEL = 11
 _ID_SEP_TOP = 20
 _ID_SEP_BOTTOM = 21
+_ID_SEP_RECENT = 22
 _ID_LANG_BASE = 100
 _ID_MODEL_BASE = 200
+# Plus the dictation's number, so a click on a menu opened before a newer dictation
+# still copies the text it showed, or nothing once that one is dropped.
+_ID_RECENT_BASE = 1000
+# A preview is one line of the dictation, cut to about this many characters.
+_PREVIEW_CHARS = 40
 
 # --- Icon mapping ---
 
@@ -278,7 +289,10 @@ class QuothTray:
         self._menu_reg_id = 0
         self._watcher_watch_id = 0
         self._menu_revision = 1
-        self._served_layouts: dict[int, tuple] = {}
+        # Item id -> (depth, snapshot) of what a host last fetched with its children.
+        self._served_layouts: dict[int, tuple[int, tuple]] = {}
+        # The whole menu as of the last root fetch or LayoutUpdated it emitted.
+        self._announced_menu: tuple | None = None
         self._menu_failures: set[tuple] = set()
         # dbusmenu method -> handler; a method missing here is an UnknownMethod error.
         self._menu_methods: dict[str, Callable] = {
@@ -356,13 +370,15 @@ class QuothTray:
         self._maybe_start_pulse()
 
     def refresh_menu(self) -> None:
-        """Emit LayoutUpdated if the menu tree changed since the last root GetLayout."""
-        root, _by_id = self._menu_model()
-        if (
-            0 in self._served_layouts
-            and self._snapshot(root) == self._served_layouts[0]
-        ):
+        """Emit LayoutUpdated if the menu changed since its last fetch or announcement.
+
+        A submenu a host holds but has not opened again stays stale for `AboutToShow`
+        to report, so it cannot keep this signalling.
+        """
+        snapshot = self._snapshot(self._menu_model()[0])
+        if snapshot == self._announced_menu:
             return
+        self._announced_menu = snapshot
         self._menu_revision += 1
         self._emit_menu_signal(
             "LayoutUpdated", GLib.Variant("(ui)", (self._menu_revision, 0))
@@ -541,10 +557,9 @@ class QuothTray:
             self._submenu(_ID_MODEL, "Model", self._model_children()),
             self._separator(_ID_SEP_TOP),
         ]
-        if m.last_dictation_available():
-            items.append(
-                self._leaf(_ID_COPY_LAST, "Copy last dictation", m.copy_last_dictation)
-            )
+        recent = self._recent_children()
+        if recent:
+            items.append(self._submenu(_ID_RECENT, "Recent dictations", recent))
         items.append(self._leaf(_ID_SETTINGS, "Settings", m.on_settings))
         available = m.update_available()
         if available:
@@ -568,6 +583,24 @@ class QuothTray:
                 checked=(code == current),
             )
             for i, (label, code) in enumerate(self._menu.languages)
+        ]
+
+    def _recent_children(self) -> list[_Item]:
+        """One item per kept dictation, newest first, then Clear; none if none kept."""
+        recent = self._menu.recent_dictations()
+        if not recent:
+            return []
+        return [
+            *(
+                self._leaf(
+                    _ID_RECENT_BASE + entry.number,
+                    _preview(entry.text),
+                    lambda t=entry.text: self._menu.copy_dictation(t),
+                )
+                for entry in recent
+            ),
+            self._separator(_ID_SEP_RECENT),
+            self._leaf(_ID_RECENT_CLEAR, "Clear", self._menu.clear_dictations),
         ]
 
     def _model_children(self) -> list[_Item]:
@@ -641,23 +674,37 @@ class QuothTray:
         return root, by_id
 
     @staticmethod
-    def _snapshot(item: _Item, cache: dict[int, tuple] | None = None) -> tuple:
-        snap = (
+    def _snapshot(item: _Item, depth: int = -1) -> tuple:
+        """Return a comparable copy of an item and `depth` levels below it (-1: all)."""
+        below = depth - 1 if depth > 0 else -1
+        return (
             item.id,
             tuple(sorted((k, v.unpack()) for k, v in item.props.items())),
-            tuple(QuothTray._snapshot(child, cache) for child in item.children),
+            ()
+            if depth == 0
+            else tuple(QuothTray._snapshot(child, below) for child in item.children),
         )
-        if cache is not None:
-            cache[item.id] = snap
-        return snap
 
-    def _layout(self, item: _Item):
-        """Return an item's (ia{sv}av) layout as a Python tuple.
+    def _stale(self, item: _Item) -> bool:
+        """Whether the item differs from what a host last fetched of it."""
+        served = self._served_layouts.get(item.id)
+        return served is None or self._snapshot(item, served[0]) != served[1]
 
+    def _serve(self, item: _Item, depth: int):
+        """Return an item's (ia{sv}av) layout to `depth` levels (-1: all), as served.
+
+        Each item served with its children is recorded, so `AboutToShow` can tell a
+        host that fetched only the top level (KDE Plasma) when a submenu went stale.
         Children are `av` elements, each a Variant directly containing (ia{sv}av):
         single-wrapped, since a double wrap breaks deserialisation.
         """
-        children = [GLib.Variant("(ia{sv}av)", self._layout(c)) for c in item.children]
+        if depth == 0:
+            return (item.id, item.props, [])
+        self._served_layouts[item.id] = (depth, self._snapshot(item, depth))
+        below = depth - 1 if depth > 0 else -1
+        children = [
+            GLib.Variant("(ia{sv}av)", self._serve(c, below)) for c in item.children
+        ]
         return (item.id, item.props, children)
 
     # --- Dbusmenu handlers ---
@@ -690,7 +737,7 @@ class QuothTray:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", method)
 
     def _menu_get_layout(self, params, invocation):
-        parent_id, _depth, _names = params.unpack()
+        parent_id, depth, _names = params.unpack()
         _root, by_id = self._menu_model()
         target = by_id.get(parent_id)
         if target is None:
@@ -698,8 +745,11 @@ class QuothTray:
                 "com.canonical.dbusmenu.Error", f"No menu item {parent_id}"
             )
             return
-        self._snapshot(target, self._served_layouts)
-        layout = self._layout(target)
+        if parent_id == 0:
+            self._announced_menu = self._snapshot(target)
+            for item_id in self._served_layouts.keys() - by_id.keys():
+                del self._served_layouts[item_id]
+        layout = self._serve(target, depth)
         invocation.return_value(
             GLib.Variant("(u(ia{sv}av))", (self._menu_revision, layout))
         )
@@ -746,9 +796,7 @@ class QuothTray:
         (item_id,) = params.unpack()
         _root, by_id = self._menu_model()
         item = by_id.get(item_id)
-        need_update = item is not None and self._snapshot(
-            item
-        ) != self._served_layouts.get(item_id)
+        need_update = item is not None and self._stale(item)
         invocation.return_value(GLib.Variant("(b)", (need_update,)))
 
     def _menu_about_to_show_group(self, params, invocation):
@@ -760,7 +808,7 @@ class QuothTray:
             item = by_id.get(item_id)
             if item is None:
                 id_errors.append(item_id)
-            elif self._snapshot(item) != self._served_layouts.get(item_id):
+            elif self._stale(item):
                 updates_needed.append(item_id)
         invocation.return_value(GLib.Variant("(aiai)", (updates_needed, id_errors)))
 
@@ -783,9 +831,17 @@ class QuothTray:
             _root, by_id = self._menu_model()
         item = by_id.get(item_id)
         if item and item.action:
-            logger.debug(
-                "Tray: menu action dispatched (item {}, {})",
-                item_id,
-                item.props["label"].get_string(),
-            )
+            # By id only: a Recent dictations label is dictation text, kept off logs.
+            logger.debug("Tray: menu action dispatched (item {})", item_id)
             GLib.idle_add(item.action)
+
+
+def _preview(text: str) -> str:
+    """Return a dictation as a one-line menu label of at most `_PREVIEW_CHARS`.
+
+    dbusmenu reads an underscore as a mnemonic marker, so each one is doubled.
+    """
+    line = " ".join(text.split())
+    if len(line) > _PREVIEW_CHARS:
+        line = line[: _PREVIEW_CHARS - 1].rstrip() + "…"
+    return line.replace("_", "__")
