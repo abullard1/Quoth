@@ -198,7 +198,7 @@ def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> 
     proc.wait_check_async(None, exited)
 
 
-def _portal_key_setup() -> ManualSetup:
+def _portal_key_setup() -> tuple[str, tuple[ConfigLine, ...]]:
     """Return where this desktop sets the portal shortcut's key, as a closing phrase.
 
     Only Hyprland's portal leaves the key to its config file, so only it has lines.
@@ -206,19 +206,19 @@ def _portal_key_setup() -> ManualSetup:
     names = environment.desktop_names()
     if "hyprland" in names:
         name = f"{APP_ID}:{SHORTCUT_ID}"
-        return ManualSetup(
+        return (
             "with one of these lines in your Hyprland config, then reload",
             _hyprland_lines(f'hl.dsp.global("{name}")', f"global, {name}"),
         )
     if "gnome" in names:
         # GNOME lists portal shortcuts under the app, not in its keyboard settings.
-        return ManualSetup("in Settings → Apps → Quoth → Global Shortcuts")
-    return ManualSetup("in your desktop's keyboard settings")
+        return "in Settings → Apps → Quoth → Global Shortcuts", ()
+    return "in your desktop's keyboard settings", ()
 
 
 def portal_setup_lines() -> tuple[ConfigLine, ...]:
     """Return every line `portal_presentation` can show, so a view builds each once."""
-    return manual_setup().lines + _portal_key_setup().lines
+    return manual_setup().lines + _portal_key_setup()[1]
 
 
 @dataclass(frozen=True)
@@ -242,7 +242,7 @@ class PortalPresentation:
 
 def portal_presentation(owner) -> PortalPresentation:
     """Return what a setup view shows for the `PortalShortcuts` session `owner`."""
-    key = _portal_key_setup()
+    where, lines = _portal_key_setup()
     if owner.status == "ready":
         if owner.version >= 2:
             return PortalPresentation(
@@ -254,8 +254,8 @@ def portal_presentation(owner) -> PortalPresentation:
             )
         return PortalPresentation(
             owner.binding or "Your dictation shortcut",
-            f"Change this shortcut {key.steps}.",
-            lines=key.lines,
+            f"Change this shortcut {where}.",
+            lines=lines,
             ready=True,
         )
     if owner.status == "needs-key":
@@ -263,13 +263,13 @@ def portal_presentation(owner) -> PortalPresentation:
             return PortalPresentation(
                 "Choose a dictation key",
                 "Your desktop added the shortcut without a key. "
-                f"You can also assign one {key.steps}.",
+                f"You can also assign one {where}.",
                 action="Choose a key",
                 can_configure=True,
-                lines=key.lines,
+                lines=lines,
             )
         return PortalPresentation(
-            "Choose a dictation key", f"Assign it a key {key.steps}.", lines=key.lines
+            "Choose a dictation key", f"Assign it a key {where}.", lines=lines
         )
     if owner.status == "unavailable":
         setup = manual_setup()

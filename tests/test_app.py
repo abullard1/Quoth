@@ -36,6 +36,7 @@ from quoth.recording import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow
+from quoth.shortcut_setup import TOGGLE_COMMAND
 from quoth.skin_runtime import SkinRuntime
 from quoth.sound import SoundPlayer
 from quoth.tray import QuothTray
@@ -1737,16 +1738,16 @@ class TestActivation:
                 _spec(KeyListener, state=ListenerState.AVAILABLE),
                 ("KEY_F13", "tap-to-toggle", "CPU"),
             ),
-            (None, None, ("gapplication action dev.quoth.Quoth toggle",)),
+            (None, None, (TOGGLE_COMMAND,)),
             (
                 None,
                 _spec(KeyListener, state=ListenerState.FAILED),
-                ("gapplication action dev.quoth.Quoth toggle",),
+                (TOGGLE_COMMAND,),
             ),
             (
                 _spec(PortalShortcuts, status="unavailable", binding=""),
                 None,
-                ("gapplication action dev.quoth.Quoth toggle",),
+                (TOGGLE_COMMAND,),
             ),
         ],
         ids=["portal", "listener", "toggle", "failed-listener", "no-portal"],

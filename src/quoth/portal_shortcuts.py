@@ -502,7 +502,7 @@ class PortalShortcuts:
         self._on_lost()
 
     def _unavailable(self, action: str = "", error: GLib.Error | None = None) -> None:
-        """Leave the hotkey to the toggle command; log the `action` `error` ended."""
+        """Leave the hotkey to the toggle command; log the error that ended `action`."""
         self._requesting = False
         self._bind_after_create = False
         if error is not None and self._portal_missing(error):
