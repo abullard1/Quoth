@@ -285,9 +285,12 @@ class _HotkeyCapture:
     ) -> None:
         page = brand.status_column(visual, title, description)
         # A named group, so a screen reader speaks the stage as the focus lands on it.
+        # Centred: the dialog keeps the height of its tallest stage, so a shorter one
+        # would otherwise leave its slack below the buttons.
         box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL,
             spacing=12,
+            valign=Gtk.Align.CENTER,
             accessible_role=Gtk.AccessibleRole.GROUP,
         )
         box.update_property(

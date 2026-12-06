@@ -118,6 +118,31 @@ def test_the_warning_shows_the_key_label_verbatim(display, monkeypatch):
     )
 
 
+def test_a_shorter_stage_sits_centred_in_the_dialog(display):
+    from gi.repository import Adw
+
+    from quoth import hotkey_capture
+    from tests.support import wait_until
+
+    window = Adw.Window(default_width=760, default_height=720)
+    window.present()
+    capture = hotkey_capture._HotkeyCapture(window, lambda _token: None)
+    capture.begin()
+    wait_until(capture._dialog.get_mapped)
+    Gtk.test_widget_wait_for_draw(window)
+    # Ctrl+V (evdev 47) warns, and the warning is shorter than the prompt.
+    capture._on_key_pressed(None, Gdk.KEY_v, 55, Gdk.ModifierType.CONTROL_MASK)
+    Gtk.test_widget_wait_for_draw(window)
+
+    toolbar = capture._dialog.get_child()
+    _, bounds = toolbar.get_content().compute_bounds(toolbar)
+    above = bounds.get_y() - toolbar.get_top_bar_height()
+    below = toolbar.get_height() - bounds.get_y() - bounds.get_height()
+    assert above > 0
+    assert abs(above - below) <= 1
+    window.destroy()
+
+
 def test_each_stage_is_a_named_group(capture):
     # The focus lands on this box, and a screen reader speaks a named group.
     capture, _ = capture
