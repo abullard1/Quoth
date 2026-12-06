@@ -18,7 +18,7 @@ denied or removed, they retry in Settings. The desktop owns the binding; Quoth
 offers tap and hold modes.
 
 Without the portal, the user binds the toggle command in the desktop's keyboard
-settings; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
+settings. It runs on the host, so the host needs GLib's `gapplication`; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
 
 ## Build & validate locally
 
