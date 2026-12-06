@@ -171,7 +171,7 @@ def test_optimize_failed_cells_are_distinct_from_a_whole_run_failure(display):
     settle_progress.assert_called_once_with(1.0)
 
 
-def test_npu_files_download_first_and_a_failure_says_what_to_do(display):
+def test_npu_encoders_download_first_and_a_failure_says_what_to_do(display):
     from quoth import calibration
 
     benchmark = FakeBenchmark()

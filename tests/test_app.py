@@ -2086,7 +2086,7 @@ class TestCalibrationNotices:
         )
 
 
-class TestBenchmarkFetchesNpuFiles:
+class TestBenchmarkFetchesNpuEncoders:
     """A benchmark whose model lacks its NPU encoder fetches it before it measures."""
 
     @pytest.fixture(autouse=True)

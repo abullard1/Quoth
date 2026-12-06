@@ -316,8 +316,8 @@ def test_a_skipped_cell_says_why(display, reason):
     assert dialog._cell_status[("base", "NPU")].get_label() == reason
 
 
-def test_npu_files_download_before_the_run_measures(display):
-    # Base has its files; Small downloads before anything is measured.
+def test_npu_encoders_download_before_the_run_measures(display):
+    # Base has its encoder; Small's downloads before anything is measured.
     dialog = _dialog(
         models=["base", "small"], devices=["NPU", "CPU"], start=lambda *_a: True
     )
