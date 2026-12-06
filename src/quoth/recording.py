@@ -63,6 +63,18 @@ class ContextLoadOutcome(Enum):
 
 
 @dataclass(frozen=True)
+class RecentDictation:
+    """A finished dictation, kept in memory so it can be copied again.
+
+    `number` counts this run's dictations from 1, so it names one dictation for as
+    long as it is kept, while its position in the list moves with every new one.
+    """
+
+    number: int
+    text: str
+
+
+@dataclass(frozen=True)
 class ContextStatus:
     """The backend currently installed in the controller."""
 
@@ -196,9 +208,10 @@ class RecordingController:
         # One per dictation. typer serialises them, so one may wait behind another;
         # all are kept so shutdown joins every pending paste, not only the last.
         self._inject_threads: list[threading.Thread] = []
-        # The last transcript, kept in memory only so it can be copied again when a
-        # paste did not land.
-        self._last_text: str | None = None
+        # The newest transcripts first, kept in memory only so they can be copied
+        # again when a paste did not land; the recent_dictations setting caps them.
+        self._recent: tuple[RecentDictation, ...] = ()
+        self._dictation_count = 0
         # The ensure_context_async workers, joined at shutdown like the others.
         self._context_threads: list[threading.Thread] = []
         # A benchmark run holds the engine: recording is refused and model or device
@@ -223,8 +236,17 @@ class RecordingController:
         return self._state
 
     @property
-    def last_text(self) -> str | None:
-        return self._last_text
+    def recent(self) -> tuple[RecentDictation, ...]:
+        """The dictations kept for copying again, newest first."""
+        return self._recent
+
+    def forget_recent(self) -> None:
+        """Drop every kept dictation."""
+        self._recent = ()
+
+    def limit_recent(self) -> None:
+        """Keep no more dictations than the recent_dictations setting allows."""
+        self._recent = self._recent[: self._config.recent_dictations]
 
     @property
     def is_idle(self) -> bool:
@@ -590,10 +612,14 @@ class RecordingController:
         ):
             logger.debug("Discarding stale transcription result (epoch {})", epoch)
             return False
+        if text:
+            # Kept before the move to IDLE, which is when the tray re-reads the list.
+            self._dictation_count += 1
+            kept = (RecentDictation(self._dictation_count, text), *self._recent)
+            self._recent = kept[: self._config.recent_dictations]
         self._transition_to(RecordingState.IDLE)
         if text:
             logger.success("Transcription complete ({} chars)", len(text))
-            self._last_text = text
             # The trailing space keeps consecutive dictations into one field apart,
             # except after wide (CJK) text, which is written without spaces.
             if unicodedata.east_asian_width(text[-1]) not in "WF":

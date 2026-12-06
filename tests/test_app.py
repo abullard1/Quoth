@@ -1012,6 +1012,7 @@ class TestStateReflection:
         app._on_state_change(RecordingState.RECORDING)
         app._pill.show_recording.assert_called_once()
         app._tray.set_state.assert_called_once_with("recording")
+        app._tray.refresh_menu.assert_not_called()
 
     def test_transcribing_updates_pill_and_tray(self):
         app = _make_app()
@@ -1024,6 +1025,8 @@ class TestStateReflection:
         app._on_state_change(RecordingState.IDLE)
         app._pill.hide_pill.assert_called_once()
         app._tray.set_state.assert_called_once_with("idle")
+        # A finished dictation may have joined Recent dictations.
+        app._tray.refresh_menu.assert_called_once_with()
 
 
 class TestAudioLevelRouting:
@@ -2665,11 +2668,10 @@ class TestPortalRecordingBridges:
         app._notice.assert_not_called()
 
 
-class TestCopyLastDictation:
+class TestRecentDictations:
     @pytest.mark.parametrize(("copied", "told"), [(True, False), (False, True)])
     def test_a_failed_copy_is_shown(self, copied, told):
         app = _make_app()
-        app._controller.last_text = "hello world"
         app._show_error = MagicMock()
 
         class Inline:
@@ -2684,9 +2686,23 @@ class TestCopyLastDictation:
             patch("quoth.app.threading.Thread", Inline),
             patch("quoth.app.GLib.idle_add", side_effect=lambda fn, *a: fn(*a)),
         ):
-            app._copy_last_dictation()
+            app._copy_dictation("hello world")
         copy.assert_called_once_with("hello world")
         assert app._show_error.called is told
+
+    def test_lowering_the_setting_trims_the_list_and_the_menu(self):
+        app = _make_app()
+        app._tray = MagicMock()
+        app._on_setting_changed("recent_dictations")
+        app._controller.limit_recent.assert_called_once_with()
+        app._tray.refresh_menu.assert_called_once_with()
+
+    def test_clear_forgets_and_updates_the_menu(self):
+        app = _make_app()
+        app._tray = MagicMock()
+        app._clear_dictations()
+        app._controller.forget_recent.assert_called_once_with()
+        app._tray.refresh_menu.assert_called_once_with()
 
 
 class TestPortalIntent:

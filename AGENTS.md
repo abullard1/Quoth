@@ -58,7 +58,6 @@ These guard against crashes, memory corruption and lost dictations.
 - **Paste**: `wl-copy` (wl-clipboard) puts the text on the clipboard, then `ydotool` (kernel `uinput`, needing `/dev/uinput` access; 1.x also needs `ydotoold`, which Quoth starts unless one runs) or `wtype` (the compositor's virtual keyboard) sends Shift+Insert. Neither types text. Native installs try ydotool first; the Flatpak does once the host's `/dev/uinput` is writable.
 - **OpenVINO**: optional; runs the encoder on an Intel NPU. GPU acceleration is Vulkan through GGML.
 - **ThorVG** (`libthorvg`): renders onboarding's Lottie animations, built into `lib/` by `make vendor-thorvg`. Without it the animations draw nothing and onboarding still works.
-- **libportal**: the Flatpak's GlobalShortcuts session and its Background portal request for launch at login; the Flatpak bundles it with GIR support.
 
 ## Development Commands
 

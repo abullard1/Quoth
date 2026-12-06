@@ -215,6 +215,16 @@ def private_bus(tmp_path, bus_services):
 
 
 @pytest.fixture
+def fake_portal(private_bus):
+    """A desktop portal on the test's private bus, answered by the test."""
+    from tests.support import FakePortal
+
+    portal = FakePortal(private_bus)
+    yield portal
+    portal.close()
+
+
+@pytest.fixture
 def chooser(monkeypatch):
     """Stand in for `Gtk.FileDialog`: `answer(value)` finishes the last one opened."""
     from gi.repository import Gtk

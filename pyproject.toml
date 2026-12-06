@@ -193,7 +193,7 @@ layers = [
     # GTK-free logic that the views drive.
     "calibration : downloads : prepare : recording : resolution : settings : update_notifier",
     # The OS, the desktop, native libraries and the network.
-    "_native : audio : autostart : config : crash_reports : downloader : environment : hardware : ipc : listener : log : lottie : portal_shortcuts : scheduler : skin_runtime : sound : typer : updates : whisper",
+    "_native : audio : autostart : config : crash_reports : downloader : environment : hardware : ipc : listener : log : lottie : portal : portal_shortcuts : scheduler : skin_runtime : sound : typer : updates : whisper",
     # Data, catalogs, file formats and rules.
     "accel : atomic_write : color : keynames : languages : models : paths : skin : stats : theme : trigger",
 ]

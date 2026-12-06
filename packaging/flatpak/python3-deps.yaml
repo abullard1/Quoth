@@ -4,8 +4,8 @@
 # - evdev is omitted: the sandbox uses portal shortcuts or the toggle command, and
 #   listener.py guards the import.
 # - hatchling (the build backend) is build-only; see python3-build-deps.yaml.
-# - pycairo comes from the GNOME runtime; patched PyGObject is a separate module.
-#   The quoth wheel installs --no-deps.
+# - PyGObject and pycairo come from the GNOME runtime. The quoth wheel installs
+#   --no-deps.
 # sentry-sdk (opt-in crash reports) brings urllib3 and certifi; all three are universal.
 # The numpy (cp313) / loguru (universal) wheels are runtime-version-independent (//49 and
 # //50 both ship Python 3.13.14), so a runtime bump needs no re-pin here.
