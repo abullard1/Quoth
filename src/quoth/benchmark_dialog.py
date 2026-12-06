@@ -73,12 +73,22 @@ class BenchmarkDialog(Adw.Dialog):
         self._stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self._stack.set_hhomogeneous(False)
         self._stack.set_vhomogeneous(False)
+        # Each stage's actions, under the scroller so they stay in view however tall
+        # the stage grows; they follow the stage stack.
+        self._actions = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self._actions.set_vhomogeneous(False)
+        for side in ("bottom", "start", "end"):
+            getattr(self._actions, f"set_margin_{side}")(_OUTER_GUTTER)
         self._transition_ms = self._stack.get_transition_duration()
         if not self._motion_enabled:
             self._stack.set_transition_duration(0)
         self._stack.add_named(self._build_prepare(), "prepare")
         self._stack.add_named(self._build_measure(), "measure")
         self._stack.add_named(self._build_result(), "result")
+        for prop in ("visible-child-name", "transition-duration"):
+            self._stack.bind_property(
+                prop, self._actions, prop, GObject.BindingFlags.SYNC_CREATE
+            )
         # One dot field above the stages: idle before the run, flickering during
         # it, the winner's wave on the result; it stays while the text changes.
         self._field = DotField(motion_enabled=self._motion_enabled)
@@ -98,6 +108,7 @@ class BenchmarkDialog(Adw.Dialog):
         toolbar = Adw.ToolbarView()
         toolbar.add_top_bar(Adw.HeaderBar())
         toolbar.set_content(self._scroller)
+        toolbar.add_bottom_bar(self._actions)
         self.set_child(toolbar)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 480sp"))
         narrow.add_setter(self._content, "width-request", GObject.Value(int, -1))
@@ -158,7 +169,7 @@ class BenchmarkDialog(Adw.Dialog):
         run.add_css_class("pill")
         run.add_css_class("suggested-action")
         run.connect("clicked", lambda *_: self._on_run())
-        box.append(self._action_row(cancel, run))
+        self._action_row("prepare", cancel, run)
 
         page.append(box)
         return page
@@ -199,7 +210,7 @@ class BenchmarkDialog(Adw.Dialog):
 
         for w in (self._current, self._bar, helper, self._cell_list):
             box.append(w)
-        box.append(self._action_row(self._stop))
+        self._action_row("measure", self._stop)
         return box
 
     # --- stage 3: result ---
@@ -229,12 +240,12 @@ class BenchmarkDialog(Adw.Dialog):
         self._done.add_css_class("pill")
         self._done.add_css_class("suggested-action")
         self._done.connect("clicked", lambda *_: self.close())
-        box.append(self._action_row(rerun, self._done))
+        self._action_row("result", rerun, self._done)
 
         page.append(box)
         return page
 
-    def _action_row(self, *buttons: Gtk.Button) -> Gtk.Box:
+    def _action_row(self, stage: str, *buttons: Gtk.Button) -> None:
         row = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL,
             spacing=10,
@@ -243,7 +254,7 @@ class BenchmarkDialog(Adw.Dialog):
         for button in buttons:
             row.append(button)
         self._action_rows.append(row)
-        return row
+        self._actions.add_named(row, stage)
 
     def _set_current(self, text: str) -> None:
         self._current.set_label(text)

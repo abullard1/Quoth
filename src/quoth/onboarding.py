@@ -445,7 +445,7 @@ class OnboardingAssistant:
         actions: list[Gtk.Button] | Gtk.Widget,
         breakpoints: tuple[Adw.Breakpoint, ...] = (),
     ) -> Adw.NavigationPage:
-        """Wrap a page's content and actions in one scrollable area under a header.
+        """Scroll a page's content between a header and its actions, which stay in view.
 
         `actions` is a list of buttons or a widget of the page's own. Each page owns its
         `breakpoints` so they follow its allocation, not the window's.
@@ -456,14 +456,11 @@ class OnboardingAssistant:
         toolbar.add_top_bar(header)
         scroller = Gtk.ScrolledWindow(vexpand=True)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(content)
+        toolbar.set_content(scroller)
         if isinstance(actions, list):
             actions = brand.action_row(actions)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content.set_vexpand(True)
-        body.append(content)
-        body.append(actions)
-        scroller.set_child(body)
-        toolbar.set_content(scroller)
+        toolbar.add_bottom_bar(actions)
         brand.pointer_cursors(toolbar)
         if not breakpoints:
             return Adw.NavigationPage(child=toolbar, title=title)

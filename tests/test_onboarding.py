@@ -110,14 +110,12 @@ def _label(widget, text: str):
 
 
 @pytest.fixture
-def ready_download(assistant, monkeypatch):
+def ready_download(assistant):
     from unittest.mock import Mock
 
-    from quoth import onboarding
     from quoth.downloads import DownloadCoordinator
     from tests.support import FakeScheduler
 
-    monkeypatch.setattr(onboarding, "keyboard_available", lambda _hotkey: True)
     assistant._config.hotkey = "KEY_F13"
 
     download = Mock(return_value=None)
@@ -327,6 +325,26 @@ def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
     page.emit("shown")
     assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 2
+
+
+def test_ready_actions_stay_in_view_in_the_smallest_window(ready_download):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_HEIGHT, _MIN_WIDTH
+
+    assistant, page, _download, _background = ready_download
+    window = assistant._win
+    window.set_default_size(_MIN_WIDTH, _MIN_HEIGHT)
+    assistant._nav.replace([page])
+    window.present()
+    assert _ready_copy(assistant) == _DOWNLOADING  # the download copy is the longest
+    wait_until(assistant._ready_description.get_mapped)
+    Gtk.test_widget_wait_for_draw(window)
+
+    for label in ("Customize in Settings", "Close"):
+        visible, bounds = button(page, label).compute_bounds(window)
+        assert visible
+        assert bounds.get_y() + bounds.get_height() <= window.get_height(), label
 
 
 def test_close_during_the_download_does_not_claim_to_start(ready_download):
@@ -655,8 +673,6 @@ def test_portal_ready_copy_tracks_binding_and_skipped_setup(assistant_factory):
 
 
 def test_microphone_failure_keeps_the_trial_skippable(assistant):
-    from gi.repository import Gtk
-
     from quoth.try_it import Step
 
     assistant._engine.unavailable = True
@@ -666,9 +682,6 @@ def test_microphone_failure_keeps_the_trial_skippable(assistant):
     skip = button(page, "Skip for now")
     assert assistant._try_it._step is Step.MIC_FAILED
     assert skip is not None and skip.get_sensitive()
-    scroller = assistant._try_it._heading.get_ancestor(Gtk.ScrolledWindow)
-    assert scroller is not None
-    assert skip.get_ancestor(Gtk.ScrolledWindow) == scroller
 
 
 def test_successful_trial_changes_skip_to_continue(assistant):
@@ -720,7 +733,6 @@ def test_privacy_always_offers_reporting_and_persists_consent(
 
     scroller = row.get_ancestor(Gtk.ScrolledWindow)
     assert scroller is not None
-    assert button(page, "Continue").get_ancestor(Gtk.ScrolledWindow) == scroller
     visible, bounds = row.compute_bounds(scroller)
     assert visible
     assert bounds.get_height() > 0
