@@ -236,7 +236,7 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
     from quoth.downloads import download_async
 
     cancel = threading.Event()
-    received, outcome = [], []
+    scheduler, received, outcome = DeferredScheduler(), [], []
 
     def download_fn(models_dir, model, device, *, on_progress, cancel):
         received.append((models_dir, model, device, cancel))
@@ -246,7 +246,7 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
         "/models",
         "base",
         "NPU",
-        FakeScheduler(),
+        scheduler,
         on_progress=outcome.append,
         on_done=lambda: outcome.append("done"),
         on_error=outcome.append,
@@ -257,6 +257,8 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert received == [("/models", "base", "NPU", cancel)]
+    assert outcome == []
+    scheduler.fire_dispatches()
     assert outcome == ["p1", "done"]
     assert thread.daemon  # quitting mid-download does not wait for it
 
@@ -285,30 +287,6 @@ def test_a_cancel_racing_the_last_byte_is_still_a_cancel():
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert outcome == ["cancelled"]
-
-
-def test_a_download_reports_through_the_main_loop():
-    from quoth.downloads import download_async
-
-    def lands(*a, on_progress, **k):
-        on_progress("half")
-
-    scheduler, seen = DeferredScheduler(), []
-    thread = download_async(
-        "/nowhere",
-        "base",
-        "CPU",
-        scheduler,
-        on_progress=seen.append,
-        on_done=lambda: seen.append("done"),
-        on_error=seen.append,
-        download_fn=lands,
-    )
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert seen == []
-    scheduler.fire_dispatches()
-    assert seen == ["half", "done"]
 
 
 @pytest.mark.parametrize(

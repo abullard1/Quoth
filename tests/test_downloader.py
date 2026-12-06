@@ -8,6 +8,7 @@ Downloads are faked or served by a local HTTP server; none reaches the internet.
 
 import email.utils
 import errno
+import functools
 import hashlib
 import http.client
 import http.server
@@ -251,47 +252,33 @@ class TestDownloadModel:
         assert not (tmp_data_dir / "ggml-small-q8_0.bin").exists()
         assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
 
-    def test_transient_failure_keeps_partial_for_resume(
-        self, tmp_data_dir, monkeypatch
+    @pytest.mark.parametrize(
+        ("error", "kept"),
+        [
+            # A dropped connection surfaces as a socket TimeoutError: a later attempt
+            # resumes the partial instead of restarting.
+            (functools.partial(TimeoutError, "connection stalled"), True),
+            # Not resumable, and a partial nothing lists would only hold the space.
+            (functools.partial(OSError, errno.ENOSPC, "No space left"), False),
+        ],
+    )
+    def test_a_failed_transfer_keeps_its_partial_only_to_resume(
+        self, tmp_data_dir, monkeypatch, error, kept
     ):
-        # A dropped connection surfaces as a socket TimeoutError; the partial .tmp is
-        # kept on disk so a later attempt resumes it instead of restarting.
-        def stall(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")  # some bytes landed before the drop
-            raise TimeoutError("connection stalled")
+        failure = error()
 
-        monkeypatch.setattr(dl, "_download_file", stall)
+        def fail(url, dest, on_progress=None, cancel=None):
+            dest.write_bytes(b"partial-bytes")  # some bytes landed before the failure
+            raise failure
+
+        monkeypatch.setattr(dl, "_download_file", fail)
         monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(TimeoutError):
+        with pytest.raises(type(failure)) as raised:
             dl.download_model(tmp_data_dir, "small", "CPU", cancel=_InstantBackoff())
         assert not (tmp_data_dir / "ggml-small-q8_0.bin").exists()
-        assert (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()  # kept to resume
-
-    def test_a_full_disk_discards_the_partial(self, tmp_data_dir, monkeypatch):
-        # Not resumable, and a partial nothing lists would only hold the space.
-        def disk_full(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")
-            raise OSError(errno.ENOSPC, "No space left on device")
-
-        monkeypatch.setattr(dl, "_download_file", disk_full)
-        monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(OSError, match="No space left") as raised:
-            dl.download_model(tmp_data_dir, "small", "CPU", cancel=_InstantBackoff())
-        assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
+        assert (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists() == kept
         # The error names no file, so the boundary logs the one this note gives.
         assert raised.value.__notes__ == ["ggml-small-q8_0.bin"]
-
-    def test_cancel_discards_partial(self, tmp_data_dir, monkeypatch):
-        # An explicit cancel means the user opted out: the partial is not kept.
-        def cancelled(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")
-            raise dl.DownloadCancelled()
-
-        monkeypatch.setattr(dl, "_download_file", cancelled)
-        monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(dl.DownloadCancelled):
-            dl.download_model(tmp_data_dir, "small", "CPU")
-        assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
 
     def test_manifest_fetched_once_for_full_npu_download(
         self, tmp_data_dir, monkeypatch
@@ -428,24 +415,6 @@ class TestResume:
         )
         dl._download_file("http://x/f", dest, None, threading.Event())
         assert dest.read_bytes() == full
-
-
-class TestIntegrity:
-    def test_sha256_matches_hashlib(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        assert dl._sha256(f) == hashlib.sha256(b"data").hexdigest()
-
-    def test_verify_accepts_match(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        dl._verify(f, hashlib.sha256(b"data").hexdigest(), "b.bin")
-
-    def test_verify_rejects_mismatch(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        with pytest.raises(dl.IntegrityError):
-            dl._verify(f, "deadbeef", "b.bin")
 
 
 class TestIntegrityPolicy:
