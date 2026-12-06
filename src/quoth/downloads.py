@@ -259,7 +259,7 @@ class DownloadCoordinator:
 
 
 class EncoderFetch:
-    """Fetch the NPU encoder each of `models` lacks, one model at a time, from creation.
+    """Fetch, from creation, the encoder each `(model, device)` cell lacks, one by one.
 
     `on_progress(model, fraction)` reaches 1.0 once, as the last model ends, then
     `on_done()` runs; a model whose encoder failed stays without one. Main thread
@@ -269,15 +269,13 @@ class EncoderFetch:
     def __init__(
         self,
         coordinator: DownloadCoordinator,
-        models: list[str],
-        device: str,
+        cells: list[tuple[str, str]],
         *,
         on_progress: Callable[[str, float], None],
         on_done: Callable[[], None],
     ):
         self._coordinator = coordinator
-        self._todo = list(models)
-        self._device = device
+        self._todo = list(cells)
         self._on_progress = on_progress
         self._on_done = on_done
         self._subscription: Subscription | None = None
@@ -295,10 +293,10 @@ class EncoderFetch:
             self._subscription = None
             self._on_done()
             return
-        model = self._todo[0]
+        model, device = self._todo[0]
         self._subscription = self._coordinator.start_or_join(
             model,
-            self._device,
+            device,
             on_progress=lambda p: self._file_progress(model, p),
             on_done=self._ended,
             on_error=lambda _message: self._ended(),
@@ -312,7 +310,7 @@ class EncoderFetch:
 
     def _ended(self) -> None:
         # A failed encoder does not fail its request; the downloader logs it.
-        model = self._todo.pop(0)
+        model, _device = self._todo.pop(0)
         if not self._todo:
             self._on_progress(model, 1.0)
         self._next()

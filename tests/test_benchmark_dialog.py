@@ -408,13 +408,7 @@ def test_short_cell_statuses_stay_on_one_line(display, width):
         dialog._on_run()
         wait_until(lambda: statuses[0].get_width() > 0)
         Gtk.test_widget_wait_for_draw(window)
-        dialog.advance(
-            1,
-            12,
-            "tiny",
-            "NPU",
-            CellResult(False, None, skipped=True),
-        )
+        dialog.advance(1, 12, "tiny", "NPU", CellResult(False, None, skipped=True))
         dialog.advance(2, 12, "tiny", "GPU", CellResult(True, 357.0))
 
         assert [s.get_label() for s in statuses] == [

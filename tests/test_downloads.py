@@ -440,8 +440,7 @@ class TestEncoderFetch:
 
         return EncoderFetch(
             _coord(fake),
-            ["base", "small"],
-            "NPU",
+            [("base", "NPU"), ("small", "NPU")],
             on_progress=lambda model, fraction: events.append((model, fraction)),
             on_done=lambda: events.append(("done", None)),
         )

@@ -89,20 +89,14 @@ def provision_for(model: str, preference: str, model_mgr: ModelManager) -> str:
 
 def missing_encoders(
     models: list[str], devices: list[str], model_mgr: ModelManager
-) -> tuple[str, list[str]]:
-    """Return which `models` lack the OpenVINO encoder a device of `devices` needs.
-
-    As `(device, models)`, or `("", [])` when every cell can run as it stands.
-    """
-    for device in devices:
-        missing = [
-            m
-            for m in models
-            if needs_openvino_encoder(device, m) and not model_mgr.has_openvino(m)
-        ]
-        if missing:
-            return device, missing
-    return "", []
+) -> list[tuple[str, str]]:
+    """Return the `(model, device)` cells that lack the OpenVINO encoder they need."""
+    return [
+        (m, d)
+        for d in devices
+        for m in models
+        if needs_openvino_encoder(d, m) and not model_mgr.has_openvino(m)
+    ]
 
 
 def expects_slow_compile(model: str, device: str) -> bool:

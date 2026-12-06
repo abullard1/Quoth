@@ -1470,7 +1470,7 @@ class QuothApp(Adw.Application):
             return False
         if self._benchmark_fetch is not None or not self._controller.is_idle:
             return False
-        device, missing = missing_encoders(models, devices, self._model_mgr)
+        missing = missing_encoders(models, devices, self._model_mgr)
         if not missing:
             return self._calibrate(models, devices, on_progress, on_done)
 
@@ -1486,11 +1486,7 @@ class QuothApp(Adw.Application):
 
         logger.info("Benchmark fetching NPU encoders for {} first", missing)
         fetch = EncoderFetch(
-            self._downloads,
-            missing,
-            device,
-            on_progress=on_fetch,
-            on_done=fetched,
+            self._downloads, missing, on_progress=on_fetch, on_done=fetched
         )
         self._benchmark_fetch = (fetch, on_done)
         return True
