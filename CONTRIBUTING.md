@@ -152,8 +152,19 @@ order, or `-p no:randomly` to keep the file order.
 Shared fakes and helpers live in `tests/support/`. A few conventions keep the tests
 alike and honest:
 
+- Each behaviour has one test, named for that behaviour, at the lowest level that can
+  see it. Look for an existing test first and extend it. More cases of the same
+  behaviour become `parametrize` rows, not new tests.
 - Test what a caller or user can observe, not how the code is arranged today, so a
-  refactor that keeps the behaviour keeps its tests.
+  refactor that keeps the behaviour keeps its tests. Assert on results and state, not
+  on which calls were made, how often or in what order, unless that call is the
+  behaviour, such as a key sent or a D-Bus message.
+- Pin each sentence the user sees word for word, as a literal, in one test beside the
+  code that builds it. Other tests compare against that code or check only that it is
+  shown.
+- A pull request that changes behaviour also tidies the tests it touches. It updates or
+  deletes what it made stale and merges repeats. A test that can't fail when the code
+  breaks is deleted.
 - Prefer a fake at a seam (`Scheduler`, `TranscriptionBackend`, `AudioBackend`) over
   patching internals. Double our other classes with `create_autospec(Cls,
   instance=True)`, so calling a method that no longer exists fails, and use a real
