@@ -14,6 +14,7 @@ import pytest
 
 from quoth import calibration as cal
 from quoth.calibration import CellResult, Report, measure
+from quoth.models import MODELS_BY_NAME
 from tests.support import FakeModelManager
 
 _FP = "ov=libopenvino.so.2600;dev=NPU/GPU/CPU"
@@ -505,6 +506,13 @@ class TestMeasuringLabel:
 )
 def test_the_missing_note_says_why_the_npu_went_unmeasured(reason, note):
     assert cal.missing_note({reason}) == note
+
+
+def test_the_fetch_line_names_the_encoder_and_its_size():
+    size = MODELS_BY_NAME["small"].encoder_size_mb
+    assert cal.fetching_label("small") == (
+        f"Downloading the NPU encoder for Small ({size} MB)…"
+    )
 
 
 class TestDevicePhrase:
