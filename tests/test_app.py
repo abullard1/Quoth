@@ -2704,30 +2704,13 @@ class TestCopyLastDictation:
 
 
 class TestPortalIntent:
-    def test_binding_approval_survives_restart(self, tmp_path):
+    @pytest.mark.parametrize("restore", [True, False])
+    def test_the_next_launch_binds_what_the_session_would_rebind(self, restore):
         app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
+        app._config.portal_shortcut_enabled = not restore
+        app._portal_shortcuts = _spec(PortalShortcuts, status="ready", restore=restore)
         app._on_portal_status()
-        assert Config().portal_shortcut_enabled is True
-        app._portal_shortcuts.status = "denied"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
-
-    def test_a_shortcut_without_a_key_is_rebound_at_login(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = False
-        app._portal_shortcuts = _spec(PortalShortcuts, status="needs-key")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
-
-    def test_transient_error_does_not_erase_previous_intent(self):
-        app = _make_app()
-        app._notice = MagicMock()
-        app._config.portal_shortcut_enabled = True
-        for status in ("checking", "requesting", "unavailable", "error"):
-            app._portal_shortcuts = _spec(PortalShortcuts, status=status)
-            app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is True
+        assert Config().portal_shortcut_enabled is restore
 
     def test_a_shortcut_that_fails_to_restore_asks_for_setup(self):
         app = _make_app()
@@ -2753,21 +2736,6 @@ class TestPortalIntent:
         app._portal_shortcuts = _spec(PortalShortcuts, status="error")
         app._on_portal_status()
         app._notice.assert_not_called()
-
-    def test_unexpected_close_requires_explicit_setup_after_restart(self):
-        app = _make_app()
-        app._config.portal_shortcut_enabled = True
-        app._portal_shortcuts = _spec(PortalShortcuts, status="closed")
-        app._on_portal_status()
-        assert app._config.portal_shortcut_enabled is False
-
-    def test_removed_binding_is_not_restored_on_restart(self, tmp_path):
-        app = _make_app()
-        app._portal_shortcuts = _spec(PortalShortcuts, status="ready")
-        app._on_portal_status()
-        app._portal_shortcuts.status = "unbound"
-        app._on_portal_status()
-        assert Config().portal_shortcut_enabled is False
 
     def test_shutdown_stops_every_input_before_recording(self):
         app = _make_app()

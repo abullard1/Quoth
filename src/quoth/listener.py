@@ -167,9 +167,10 @@ def find_keyboards(keycode: int, known: Container[str] = ()) -> list[evdev.Input
 def keyboard_available() -> bool:
     """Whether Quoth may read keys itself, so its own listener is the hotkey.
 
-    Any readable device with a key below the button range shows that access, even
-    before the keyboard connects, as the power button does. A gamepad, which every
-    user at the seat may read, proves nothing, though some report a key like Record.
+    Any readable and writable device with a key below the button range shows that
+    access, even before the keyboard connects, as the power button does. A gamepad,
+    which every user at the seat may read, proves nothing, though some report a key
+    like Record.
     """
     if not evdev_available():
         return False
