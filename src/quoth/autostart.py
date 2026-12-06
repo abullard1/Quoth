@@ -23,13 +23,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 from loguru import logger
 
-from quoth import APP_ID, atomic_write, environment, paths
-
-try:
-    gi.require_version("Xdp", "1.0")
-    from gi.repository import Xdp as _Xdp
-except (ImportError, ValueError):
-    _Xdp = None  # only the Flatpak asks the portal, and it bundles libportal
+from quoth import APP_ID, atomic_write, environment, paths, portal
 
 DESKTOP_FILENAME = f"{APP_ID}.desktop"
 
@@ -112,30 +106,29 @@ def _request_background(
     Asynchronous, since this runs during activation and the portal may prompt.
     """
     try:
-        portal = _Xdp.Portal.initable_new()
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     except GLib.Error as e:
         logger.warning("Autostart portal: no session bus ({})", e.message)
         return
 
-    def on_done(portal, result, *_) -> None:
-        try:
-            # A disable is answered with the background grant rather than the entry,
-            # and the portal drops the entry on any successful answer.
-            done = portal.request_background_finish(result) or not enabled
-        except GLib.Error as e:
+    def on_done(outcome: dict | GLib.Error) -> None:
+        if isinstance(outcome, GLib.Error):
             # The portal lacks the interface when no backend implements it, as on
             # COSMIC, Sway and Hyprland.
-            if e.matches(Gio.DBusError.quark(), Gio.DBusError.UNKNOWN_METHOD):
+            if portal.lacks(outcome, "org.freedesktop.portal.Background"):
                 logger.warning(
                     "Autostart portal: this desktop has no Background portal"
                 )
                 if on_declined:
                     on_declined(True)
                 return
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-                logger.warning("Autostart portal unavailable: {}", e.message)
+            if not outcome.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                logger.warning("Autostart portal unavailable: {}", outcome.message)
                 return
             done = False  # the user cancelled, or background use is denied
+        else:
+            # The portal drops the entry on any successful answer to a disable.
+            done = outcome.get("autostart", False) or not enabled
         if done:
             logger.info("Autostart {} via portal", "enabled" if enabled else "disabled")
             return
@@ -144,12 +137,17 @@ def _request_background(
             on_declined(False)
 
     # The portal writes `flatpak run --command=quoth <app id> --background`.
-    portal.request_background(
-        None,
-        "Start Quoth when you log in",
-        ["quoth", "--background"],
-        _Xdp.BackgroundFlags.AUTOSTART if enabled else _Xdp.BackgroundFlags.NONE,
+    portal.request(
+        bus,
+        "org.freedesktop.portal.Background",
+        "RequestBackground",
+        lambda options: GLib.Variant("(sa{sv})", ("", options)),
+        {
+            "reason": GLib.Variant("s", "Start Quoth when you log in"),
+            "autostart": GLib.Variant("b", enabled),
+            "dbus-activatable": GLib.Variant("b", False),
+            "commandline": GLib.Variant("as", ["quoth", "--background"]),
+        },
         None,
         on_done,
-        None,
     )

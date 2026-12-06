@@ -63,6 +63,11 @@ class SmoothProgressBar(Gtk.ProgressBar):
         """
         self._run(_trickle_target(self.get_fraction(), ceiling), _TRICKLE_MS)
 
+    def reset(self) -> None:
+        """Empty the bar at once, for a new phase."""
+        self._anim.reset()
+        self.set_fraction(0.0)
+
     def _run(self, to: float, duration_ms: int) -> None:
         to = max(0.0, min(1.0, to))
         if not self._motion_enabled:

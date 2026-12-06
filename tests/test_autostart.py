@@ -7,10 +7,9 @@ import os
 import resource
 import signal
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
 from quoth import autostart
 
@@ -92,82 +91,63 @@ def test_a_write_cut_short_leaves_no_entry():
     assert list(_desktop_file().parent.iterdir()) == []
 
 
-class _FakePortal:
-    """Records the background request and answers it as libportal would."""
-
-    def __init__(self):
-        self.request = None
-        self.answer = None
-
-    def request_background(self, *args):
-        self.request = args
-
-    def respond(self, answer):
-        self.answer = answer
-        on_done = self.request[5]
-        on_done(self, object(), self.request[6])
-
-    def request_background_finish(self, _result):
-        if isinstance(self.answer, GLib.Error):
-            raise self.answer
-        return self.answer
-
-
-def _portal_error(code):
-    return GLib.Error.new_literal(Gio.io_error_quark(), "Background request", code)
-
-
 # GDBus's reply when the portal exports no Background interface, as on COSMIC.
-_NO_BACKGROUND_PORTAL = GLib.Error.new_literal(
-    Gio.DBusError.quark(),
+_NO_BACKGROUND_PORTAL = (
+    "org.freedesktop.DBus.Error.UnknownMethod",
     "No such interface “org.freedesktop.portal.Background”",
-    Gio.DBusError.UNKNOWN_METHOD,
 )
 
 
 class TestFlatpakPortal:
-    """The libportal background request and how its answer is read."""
+    """The Background portal request and how its answer is read."""
 
     @pytest.fixture
-    def portal(self, monkeypatch):
-        portal = _FakePortal()
-        xdp = SimpleNamespace(
-            Portal=SimpleNamespace(initable_new=lambda: portal),
-            BackgroundFlags=SimpleNamespace(NONE=0, AUTOSTART=1),
-        )
+    def desktop(self, fake_portal, monkeypatch):
+        client = fake_portal.client()
         monkeypatch.setattr(autostart.environment, "in_flatpak", lambda: True)
-        monkeypatch.setattr(autostart, "_Xdp", xdp)
-        return portal
+        monkeypatch.setattr(autostart.Gio, "bus_get_sync", lambda _type: client)
+        fake_portal.quoth = client
+        return fake_portal
 
-    @pytest.mark.parametrize(("enabled", "flags"), [(True, 1), (False, 0)])
-    def test_request_carries_the_autostart_wish(self, portal, enabled, flags):
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_request_carries_the_autostart_wish(self, desktop, enabled):
         autostart.set_enabled(enabled)
-        parent, _reason, commandline, sent_flags, cancellable = portal.request[:5]
-        assert parent is None
-        assert commandline == ["quoth", "--background"]
-        assert sent_flags == flags
-        assert cancellable is None
+        call = desktop.wait_for("RequestBackground")
+        parent, options = call.params
+        assert call.interface == "org.freedesktop.portal.Background"
+        assert parent == ""
+        assert options["commandline"] == ["quoth", "--background"]
+        assert options["autostart"] is enabled
+        assert options["dbus-activatable"] is False
 
     @pytest.mark.parametrize(
         ("enabled", "answer", "declined"),
         [
-            (True, True, []),
-            (True, False, [False]),
-            (False, True, []),
-            (False, False, []),
-            (True, _portal_error(Gio.IOErrorEnum.CANCELLED), [False]),
-            (False, _portal_error(Gio.IOErrorEnum.CANCELLED), [False]),
-            (True, _portal_error(Gio.IOErrorEnum.FAILED), []),
+            (True, {"autostart": True}, []),
+            (True, {"autostart": False, "background": True}, [False]),
+            (True, {}, [False]),
+            (False, {"background": False}, []),
+            (True, 1, [False]),
+            (False, 1, [False]),
+            (True, 2, []),
             (True, _NO_BACKGROUND_PORTAL, [True]),
             (False, _NO_BACKGROUND_PORTAL, [True]),
         ],
     )
     def test_only_an_actual_decline_is_reported(
-        self, portal, enabled, answer, declined
+        self, desktop, enabled, answer, declined
     ):
+        if isinstance(answer, tuple):
+            desktop.failures["RequestBackground"] = answer
         reported = []
         autostart.set_enabled(enabled, reported.append)
-        portal.respond(answer)
+        call = desktop.wait_for("RequestBackground")
+        if isinstance(answer, int):
+            desktop.answer(call, answer)
+        elif isinstance(answer, dict):
+            results = {key: GLib.Variant("b", value) for key, value in answer.items()}
+            desktop.answer(call, results=results)
+        desktop.roundtrip(desktop.quoth)
         assert reported == declined
 
     def test_host_path_never_reports_a_decline(self):
@@ -178,12 +158,12 @@ class TestFlatpakPortal:
         autostart.set_enabled(True, declined.append)
         assert declined == []
 
-    def test_no_bus_is_logged_not_raised(self, portal, monkeypatch, caplog):
-        def no_bus():
+    def test_no_bus_is_logged_not_raised(self, desktop, monkeypatch, caplog):
+        def no_bus(_type):
             raise GLib.Error("no bus")
 
-        monkeypatch.setattr(autostart._Xdp.Portal, "initable_new", no_bus)
+        monkeypatch.setattr(autostart.Gio, "bus_get_sync", no_bus)
         caplog.set_level("WARNING")
         autostart.set_enabled(True)  # must not raise
-        assert portal.request is None
+        assert desktop.calls == []
         assert [r.levelname for r in caplog.records] == ["WARNING"]

@@ -10,6 +10,7 @@ import urllib.error
 
 import pytest
 
+from quoth import downloader
 from quoth.downloader import IntegrityError
 from quoth.downloads import DownloadCoordinator
 from tests.support import DeferredScheduler, FakeScheduler
@@ -149,6 +150,18 @@ class TestFanOut:
         # is also reached by the walk in progress and sees "p1" twice.
         assert seen == ["p1", "p1"]
 
+    def test_an_npu_request_joining_a_cpu_download_still_gets_its_encoder(self):
+        fake = FakeDownload()
+        c = _coord(fake)
+        done = []
+        c.start_or_join("base", "CPU", on_done=lambda: done.append("cpu"))
+        c.start_or_join("base", "NPU", on_done=lambda: done.append("npu"))
+        fake.calls[0].on_done()
+        assert done == ["cpu"]
+        assert (fake.calls[1].model, fake.calls[1].device) == ("base", "NPU")
+        fake.calls[1].on_done()
+        assert done == ["cpu", "npu"]
+
 
 class TestAfterItEnds:
     def test_a_later_request_downloads_again(self):
@@ -223,7 +236,7 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
     from quoth.downloads import download_async
 
     cancel = threading.Event()
-    received, outcome = [], []
+    scheduler, received, outcome = DeferredScheduler(), [], []
 
     def download_fn(models_dir, model, device, *, on_progress, cancel):
         received.append((models_dir, model, device, cancel))
@@ -233,7 +246,7 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
         "/models",
         "base",
         "NPU",
-        FakeScheduler(),
+        scheduler,
         on_progress=outcome.append,
         on_done=lambda: outcome.append("done"),
         on_error=outcome.append,
@@ -244,6 +257,8 @@ def test_a_download_reports_progress_then_done_through_the_scheduler():
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert received == [("/models", "base", "NPU", cancel)]
+    assert outcome == []
+    scheduler.fire_dispatches()
     assert outcome == ["p1", "done"]
     assert thread.daemon  # quitting mid-download does not wait for it
 
@@ -272,30 +287,6 @@ def test_a_cancel_racing_the_last_byte_is_still_a_cancel():
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert outcome == ["cancelled"]
-
-
-def test_a_download_reports_through_the_main_loop():
-    from quoth.downloads import download_async
-
-    def lands(*a, on_progress, **k):
-        on_progress("half")
-
-    scheduler, seen = DeferredScheduler(), []
-    thread = download_async(
-        "/nowhere",
-        "base",
-        "CPU",
-        scheduler,
-        on_progress=seen.append,
-        on_done=lambda: seen.append("done"),
-        on_error=seen.append,
-        download_fn=lands,
-    )
-    thread.join(timeout=5)
-    assert not thread.is_alive()
-    assert seen == []
-    scheduler.fire_dispatches()
-    assert seen == ["half", "done"]
 
 
 @pytest.mark.parametrize(
@@ -419,3 +410,70 @@ def test_a_worker_that_cannot_start_fails_the_transfer():
     c.start_or_join("base", "CPU", on_error=errors.append)
     assert errors == [_RETRY]
     assert not c.is_downloading("base")
+
+
+class TestEncoderFetch:
+    def _fetch(self, fake, events):
+        from quoth.downloads import EncoderFetch
+
+        return EncoderFetch(
+            _coord(fake),
+            [("base", "NPU"), ("small", "NPU")],
+            on_progress=lambda model, progress: events.append((model, progress)),
+            on_done=lambda: events.append(("done", None)),
+        )
+
+    def test_progress_spans_every_encoder_by_size(self):
+        fake, events = FakeDownload(), []
+        self._fetch(fake, events)
+        assert [(c.model, c.device) for c in fake.calls] == [("base", "NPU")]
+
+        progress = downloader.DownloadProgress
+        for job in (0.0, 0.5, 1.0):
+            fake.calls[0].on_progress(progress(job, 0, 0, 0.0))
+        fake.calls[0].on_done()
+        fake.calls[1].on_progress(progress(0.0, 0, 0, 0.0))
+        fake.calls[1].on_progress(progress(1.0, 0, 0, 0.0))  # the job's own end
+        fake.calls[1].on_done()
+
+        # Base's 41 MB encoder is under a fifth of the 218 MB both encoders weigh.
+        shown = [(model, round(p.fraction, 2)) for model, p in events[:-1]]
+        assert shown == [
+            ("base", 0.0),
+            ("base", 0.09),
+            ("small", 0.19),
+            ("small", 1.0),
+        ]
+        assert events[-1] == ("done", None)
+
+    def test_a_joined_transfer_without_the_encoder_neither_ends_nor_runs_back(self):
+        # A transfer already fetching the model for the CPU, which the coordinator
+        # starts again for the encoder once it lands.
+        fake, events = FakeDownload(), []
+        self._fetch(fake, events)
+        progress = downloader.DownloadProgress
+        for job in (0.6, 1.0, 0.0, 0.3):
+            fake.calls[0].on_progress(progress(job, 0, 0, 0.0))
+        fractions = [p.fraction for _model, p in events]
+        assert fractions == sorted(fractions) and max(fractions) < 1.0
+
+    @pytest.mark.parametrize(
+        "end",
+        [lambda call: call.on_done(), lambda call: call.on_error("Couldn't download")],
+        ids=["encoder-skipped", "request-failed"],
+    )
+    def test_a_model_left_without_its_encoder_does_not_stop_the_next(self, end):
+        # The encoder is best-effort, so a failed one can still end in on_done.
+        fake, events = FakeDownload(), []
+        self._fetch(fake, events)
+        end(fake.calls[0])
+        assert fake.calls[1].model == "small"
+        fake.calls[1].on_done()
+        assert events[-1] == ("done", None)
+
+    def test_cancel_stops_the_transfer_and_reports_nothing(self):
+        fake, events = FakeDownload(), []
+        fetch = self._fetch(fake, events)
+        fetch.cancel()
+        assert fake.calls[0].cancel.is_set()
+        assert len(fake.calls) == 1 and events == []

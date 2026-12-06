@@ -36,8 +36,6 @@ both.
 | [wl-clipboard](https://github.com/bugaevc/wl-clipboard) | Temporary clipboard delivery | GPL-3.0-or-later; compiles in code generated from Wayland protocols under MIT and HPND-sell-variant terms | `.deb`, Flatpak; system package on AUR |
 | [wtype](https://github.com/atx/wtype) | Paste chord on wlroots compositors | MIT; compiles in code generated from a Wayland protocol under MIT terms | Flatpak; system package on native channels |
 | [ydotool](https://github.com/ReimuNotMoe/ydotool) | Paste chord through `/dev/uinput` | AGPL-3.0-or-later | `.deb`, Flatpak; system package on AUR |
-| [libportal](https://github.com/flatpak/libportal) | GlobalShortcuts and Background portal access | LGPL-3.0-only | Flatpak |
-| [PyGObject](https://gitlab.gnome.org/GNOME/pygobject) | Python GI bindings, patched against a crash with desktop shortcuts | LGPL-2.1-or-later | Flatpak |
 | [SPIR-V Headers](https://github.com/KhronosGroup/SPIRV-Headers) | Vulkan build input | MIT | Flatpak build only; removed from the runtime image |
 
 ## Bundled theme and skin palettes
@@ -86,9 +84,9 @@ wheels.
 NumPy's x86_64 wheel bundles OpenBLAS (BSD-3-Clause) and two GCC runtime
 libraries: libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) and libquadmath
 (LGPL-2.1-or-later). Their notices are in NumPy's `.dist-info`, and the LGPL-2.1
-text also ships as PyGObject's `COPYING`. The libraries come from CentOS 7's
-`gcc-libraries-8.3.1-2.1.1.el7` and `gcc-4.8.5-44.el7` packages, whose source
-packages are in `quoth-sources.flatpak`.
+text ships as `share/licenses/libquadmath/COPYING.LIB`. The libraries come from
+CentOS 7's `gcc-libraries-8.3.1-2.1.1.el7` and `gcc-4.8.5-44.el7` packages, whose
+source packages are in `quoth-sources.flatpak`.
 
 Loguru 0.7.3's wheel omits its license file. Quoth installs the
 [upstream notice](https://github.com/Delgan/loguru/blob/0.7.3/LICENSE) as

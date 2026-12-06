@@ -914,7 +914,7 @@ class TestTypeText:
     def test_copy_text_reports_whether_the_text_reached_the_clipboard(
         self, write_fails, copied, clipboard
     ):
-        # Copy last dictation sends no chord, and says when the copy failed.
+        # Copying from Recent dictations sends no chord, and says when the copy failed.
         import quoth.typer as mod
 
         board = FakeClipboard(b"old clip", fail_clipboard_write=write_fails)

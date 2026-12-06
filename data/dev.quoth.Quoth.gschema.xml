@@ -19,13 +19,13 @@
            app, so the default is an inert key: Pause is unbound on GNOME, KDE and COSMIC. -->
       <default>'KEY_PAUSE'</default>
       <summary>Native dictation key</summary>
-      <description>The evdev key name or modifier chord (for example CTRL+KEY_F13) that triggers dictation outside Flatpak.</description>
+      <description>The evdev key name or modifier chord (for example CTRL+KEY_F13) that triggers dictation where Quoth reads the keyboard itself.</description>
     </key>
 
     <key name="portal-shortcut-enabled" type="b">
       <default>false</default>
       <summary>Desktop-managed shortcut approved</summary>
-      <description>Re-register the approved GlobalShortcuts portal shortcut when the app restarts (Flatpak).</description>
+      <description>Re-register the approved GlobalShortcuts portal shortcut when the app restarts, where Quoth cannot read the keyboard itself.</description>
     </key>
 
     <key name="language" type="s">
@@ -103,6 +103,13 @@
       <default>true</default>
       <summary>Launch at login</summary>
       <description>Start Quoth in the background when you log in.</description>
+    </key>
+
+    <key name="recent-dictations" type="u">
+      <range min="0" max="20"/>
+      <default>5</default>
+      <summary>Recent dictations</summary>
+      <description>How many dictations the tray menu offers to copy again. They are kept in memory until Quoth quits; 0 keeps none.</description>
     </key>
 
     <key name="keep-warm" type="b">

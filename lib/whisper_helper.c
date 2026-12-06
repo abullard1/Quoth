@@ -5,14 +5,51 @@
  * Calling them from ctypes needs a Python copy of each struct's layout, which
  * whisper.h changes between releases, and a stale copy corrupts memory without
  * an error. These wrappers build the structs in C against the header, so Python
- * only ever uses pointer-based functions via ctypes.
+ * only ever uses pointer-based functions via ctypes. It also names the check ggml
+ * failed in Quoth's crash log, which needs a C callback: ggml calls it mid-abort.
  *
  * Build: see build_helper.sh
  */
 
 #include "whisper.h"
+#include "ggml.h"
+#include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <stdbool.h>
+#include <unistd.h>
+
+static int abort_log_fd = -1;
+static atomic_flag abort_logged = ATOMIC_FLAG_INIT;
+
+/* ggml calls this with "<file>:<line>: <message>" just before it aborts, in place of
+ * printing it, so it still goes to stderr. One line goes to the crash log ahead of
+ * faulthandler's dump, with only the file's name: its directory is the build
+ * machine's and can hold a user's home. */
+static void log_abort(const char *message) {
+    /* Worker threads can fail the same check at once. The first names it and aborts;
+     * the rest wait for that, so none cuts its line or faulthandler's dump short. */
+    if (atomic_flag_test_and_set(&abort_logged)) {
+        for (;;) {
+            pause();
+        }
+    }
+    dprintf(STDERR_FILENO, "%s\n", message);
+    const char *file = message;
+    for (const char *p = message; *p && *p != ':'; p++) {
+        if (*p == '/') {
+            file = p + 1;
+        }
+    }
+    dprintf(abort_log_fd, "ggml: %s\n", file);
+}
+
+/* Name ggml's failed checks in the crash log open at fd. The hook is process-wide, and
+ * setting it also stops ggml from attaching a debugger to print a backtrace. */
+void whisper_helper_log_aborts_to(int fd) {
+    abort_log_fd = fd;
+    ggml_set_abort_callback(log_abort);
+}
 
 /* Load a model with whisper's default context params and the given use_gpu.
  * The params struct is returned and passed by value, so it never leaves C. */

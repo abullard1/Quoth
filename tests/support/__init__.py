@@ -27,6 +27,7 @@ from tests.support.gtk import (
     accessible_mismatch,
     appearance,
     button,
+    clipboard_text,
     descendants,
     legibility,
     settle,
@@ -34,6 +35,7 @@ from tests.support.gtk import (
     wait_until,
 )
 from tests.support.patches import compile_commands, whisper_source_tree
+from tests.support.portal_service import FakePortal
 from tests.support.threads import join_thread
 
 __all__ = [
@@ -42,6 +44,7 @@ __all__ = [
     "FakeBenchmark",
     "FakeClipboard",
     "FakeModelManager",
+    "FakePortal",
     "FakePortalShortcuts",
     "FakeScheduler",
     "FakeWhisper",
@@ -50,6 +53,7 @@ __all__ = [
     "accessible_mismatch",
     "appearance",
     "button",
+    "clipboard_text",
     "compile_commands",
     "contrast",
     "descendants",
