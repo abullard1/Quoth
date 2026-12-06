@@ -47,9 +47,9 @@ This adds Quoth's signed update remote, and Flathub for the GNOME runtime if it 
 same app, but gets no updates and needs Flathub added first for the GNOME runtime;
 [Check a download](#check-a-download) shows how to check it.
 
-The Flatpak can run commands on the host, for text insertion, and has broad
-device access for GPU and NPU support, so it is not a strong sandbox. It is not
-on Flathub yet.
+The Flatpak can run commands on the host, for text insertion and to open the
+desktop's shortcut settings, and has broad device access for GPU and NPU
+support, so it is not a strong sandbox. It is not on Flathub yet.
 
 ### Arch Linux
 
@@ -122,9 +122,11 @@ laptop keyboards, toggles instead of holding with native keyboard capture.
 Through the shortcuts portal, such a key's release arrives with its press, so
 holding it records nothing: choose **Tap to start and stop** for it. If a portal
 is unavailable, bind the toggle command in your desktop's keyboard settings;
-that shortcut toggles and cannot hold. Some desktops repeat a held shortcut, so
-toggles less than a second apart count as one press. Native keyboard capture
-accepts a single key or a modifier chord (such as `Ctrl+F13`).
+that shortcut toggles and cannot hold. On COSMIC, GNOME, Cinnamon and KDE,
+**Copy command and open settings** copies the command and opens those settings.
+Some desktops repeat a held shortcut, so toggles less than a second apart count
+as one press. Native keyboard capture accepts a single key or a modifier chord
+(such as `Ctrl+F13`).
 
 | Action | Command |
 |---|---|

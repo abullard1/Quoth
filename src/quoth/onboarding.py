@@ -1004,7 +1004,11 @@ class OnboardingAssistant:
             caption = Gtk.Label(label=line.caption)
             caption.add_css_class("dim-label")
             caption.add_css_class("caption")
-            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            row = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=2,
+                tooltip_text=line.note or None,
+            )
             row.append(caption)
             line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             line_box.set_halign(Gtk.Align.CENTER)
@@ -1018,10 +1022,14 @@ class OnboardingAssistant:
         return rows
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
-        """Append a button opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Append a button that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.manual_setup().launchers:
             return None
-        open_btn = Gtk.Button(label="Open keyboard settings", halign=Gtk.Align.CENTER)
+        open_btn = Gtk.Button(
+            label=shortcut_setup.OPEN_SETTINGS_LABEL,
+            tooltip_text=shortcut_setup.COMMAND_NOTE,
+            halign=Gtk.Align.CENTER,
+        )
         open_btn.connect("clicked", self._on_open_keyboard_settings)
         box.append(open_btn)
         return open_btn
@@ -1061,8 +1069,8 @@ class OnboardingAssistant:
                 row.set_visible(line in info.lines)
             if self._portal_manual_open is not None:
                 self._portal_manual_open.set_visible(info.manual)
-            # The status speaks wherever there is a key to test or a line to copy.
-            if not (info.ready or info.lines):
+            # The status speaks wherever there is a key to test or a command to copy.
+            if not (info.ready or info.manual or info.lines):
                 self._show_shortcut_status("")
             elif not self._shortcut_confirmed and (info.ready or info.manual):
                 self._show_shortcut_status("Waiting: press your new key to test it…")
@@ -1084,7 +1092,17 @@ class OnboardingAssistant:
             self._say_shortcut_status("Copied. Follow the steps above to bind it.")
 
     def _on_open_keyboard_settings(self, _btn: Gtk.Button) -> None:
-        if not shortcut_setup.open_keyboard_settings():
+        self._win.get_clipboard().set(shortcut_setup.TOGGLE_COMMAND)
+        if not self._shortcut_confirmed:
+            self._say_shortcut_status(
+                "Command copied. Paste it into the new shortcut, then press your key "
+                "to test it."
+            )
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # The launcher reports seconds later, when the key may already work.
+        if not (self._closed or self._finished or self._shortcut_confirmed):
             self._say_shortcut_status(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def notify_toggle_detected(self) -> None:
