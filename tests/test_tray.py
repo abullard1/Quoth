@@ -14,13 +14,16 @@ import pytest
 from gi.repository import Gio, GLib
 
 from quoth import APP_ID
+from quoth.recording import RecentDictation
 from quoth.tray import (
-    _ID_COPY_LAST,
     _ID_LANG_BASE,
     _ID_LANGUAGE,
     _ID_MODEL,
     _ID_MODEL_BASE,
     _ID_QUIT,
+    _ID_RECENT,
+    _ID_RECENT_BASE,
+    _ID_RECENT_CLEAR,
     _ID_SETTINGS,
     _PULSE,
     _RECORDING_PULSE,
@@ -61,8 +64,9 @@ def _make_menu() -> TrayMenu:
         on_quit=MagicMock(return_value=None),
         update_available=lambda: None,
         view_release=MagicMock(return_value=None),
-        last_dictation_available=lambda: False,
-        copy_last_dictation=MagicMock(return_value=None),
+        recent_dictations=lambda: (),
+        copy_dictation=MagicMock(return_value=None),
+        clear_dictations=MagicMock(return_value=None),
     )
 
 
@@ -172,6 +176,13 @@ def _items(host) -> list:
 def _labels(items) -> list[str]:
     """What a host shows for each item: its label, or its type for a separator."""
     return [props.get("label", props.get("type")) for _id, props, _children in items]
+
+
+def _children(host, label: str) -> list:
+    """The items of the top-level submenu called `label`."""
+    return next(
+        children for _id, props, children in _items(host) if props.get("label") == label
+    )
 
 
 def _event(host, item_id: int, event_id: str):
@@ -359,13 +370,42 @@ class TestMenuModel:
         labels = _labels(_items(host))
         assert labels[labels.index("Settings") + 1] == "Update available (9.9.9)"
 
-    def test_copy_item_appears_once_there_is_a_dictation(self, host):
-        host.menu.last_dictation_available = lambda: True
+    def test_recent_dictations_appear_newest_first_and_copy_their_text(self, host):
+        host.menu.recent_dictations = lambda: (
+            RecentDictation(2, "second"),
+            RecentDictation(1, "first"),
+        )
         labels = _labels(_items(host))
-        assert labels[labels.index("Settings") - 1] == "Copy last dictation"
-        _event(host, _ID_COPY_LAST, "clicked")
-        wait_until(lambda: host.menu.copy_last_dictation.called)
-        host.menu.copy_last_dictation.assert_called_once_with()
+        assert labels[labels.index("Settings") - 1] == "Recent dictations"
+        recent = _children(host, "Recent dictations")
+        assert _labels(recent) == ["second", "first", "separator", "Clear"]
+        _event(host, _ID_RECENT_BASE + 1, "clicked")
+        wait_until(lambda: host.menu.copy_dictation.called)
+        host.menu.copy_dictation.assert_called_once_with("first")
+        _event(host, _ID_RECENT_CLEAR, "clicked")
+        wait_until(lambda: host.menu.clear_dictations.called)
+
+    def test_a_click_on_a_dropped_dictation_copies_nothing(self, host):
+        # A menu opened before newer dictations pushed this one out.
+        host.menu.recent_dictations = lambda: (RecentDictation(7, "newer"),)
+        _event(host, _ID_RECENT_BASE + 2, "clicked")
+        _event(host, _ID_RECENT_CLEAR, "clicked")
+        wait_until(lambda: host.menu.clear_dictations.called)
+        host.menu.copy_dictation.assert_not_called()
+
+    def test_a_preview_is_one_short_line_with_literal_underscores(self, host):
+        long = "a_b first line\nthen " + "word " * 20
+        host.menu.recent_dictations = lambda: (RecentDictation(1, long),)
+        [preview] = _labels(_children(host, "Recent dictations"))[:1]
+        assert preview == "a__b first line then word word word word…"
+        assert len(preview.replace("__", "_")) == 40
+
+    def test_a_click_logs_no_dictation_text(self, host, caplog):
+        caplog.set_level("DEBUG")
+        host.menu.recent_dictations = lambda: (RecentDictation(1, "private words"),)
+        _event(host, _ID_RECENT_BASE + 1, "clicked")
+        wait_until(lambda: host.menu.copy_dictation.called)
+        assert "private words" not in caplog.text
 
     def test_language_submenu_lists_all_with_active_checkmarked(self, host):
         host.menu.get_language = lambda: "de"
@@ -536,6 +576,50 @@ class TestMenuRevision:
         assert host.call(
             *_MENU, "AboutToShow", GLib.Variant("(i)", (_ID_MODEL,))
         ).unpack() == (False,)
+
+    def test_a_host_fetching_one_level_at_a_time_is_told_its_submenu_is_stale(
+        self, host
+    ):
+        # KDE Plasma fetches the top level and each submenu on its own, depth 1.
+        def fetch(item_id):
+            reply = host.call(
+                *_MENU, "GetLayout", GLib.Variant("(iias)", (item_id, 1, []))
+            )
+            return reply.unpack()[1]
+
+        def about_to_show(item_id):
+            return host.call(
+                *_MENU, "AboutToShow", GLib.Variant("(i)", (item_id,))
+            ).unpack()[0]
+
+        host.menu.recent_dictations = lambda: (RecentDictation(1, "first"),)
+        top = fetch(0)
+        recent = next(child for child in top[2] if child[0] == _ID_RECENT)
+        assert recent[2] == []
+        assert [child[1].get("label") for child in fetch(_ID_RECENT)[2]] == [
+            "first",
+            None,
+            "Clear",
+        ]
+        assert not about_to_show(_ID_RECENT)
+
+        host.menu.recent_dictations = lambda: (
+            RecentDictation(2, "second"),
+            RecentDictation(1, "first"),
+        )
+        host.tray.refresh_menu()
+        wait_until(lambda: host.signals)
+        fetch(0)
+        host.tray.refresh_menu()
+        assert len(host.signals) == 1
+        assert about_to_show(_ID_RECENT)
+        fetch(_ID_RECENT)
+        assert not about_to_show(_ID_RECENT)
+
+        host.menu.recent_dictations = lambda: ()
+        host.tray.refresh_menu()
+        wait_until(lambda: len(host.signals) == 2)
+        assert _ID_RECENT not in {child[0] for child in fetch(0)[2]}
 
     def test_about_to_show_group_reports_changed_and_missing_ids(self, host):
         host.call(*_MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
