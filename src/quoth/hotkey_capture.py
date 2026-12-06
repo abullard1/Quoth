@@ -331,7 +331,7 @@ class _HotkeyCapture:
 class _HeldKeys(Gtk.Stack):
     """The prompt's visual: a keyboard until a modifier goes down, then the held keys.
 
-    Each held modifier shows as a pressed keycap in canonical order, and a cap pops in
+    Each held modifier shows as a pressed keycap in canonical order, and a cap slides in
     as its key goes down, so the chord builds on screen before the main key ends it.
     Every view takes the size of the widest chord, so the dialog holds still.
     """
@@ -455,10 +455,8 @@ def _keycap(label: str) -> Gtk.Revealer:
     """
     cap = _cap(label)
     cap.add_css_class("pressed")
-    item = _joined(cap)
-    item.add_css_class("quoth-key-in")
     revealer = Gtk.Revealer(
-        child=item, transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT
+        child=_joined(cap), transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT
     )
     # The Revealer reads only gtk-enable-animations, not the portal's reduced motion.
     if not brand.motion_enabled():

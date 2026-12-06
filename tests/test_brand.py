@@ -207,7 +207,6 @@ def test_reduced_motion_keeps_pressed_state_without_css_animation():
     assert "transform: translateY(4px)" in sheet
     assert ".quoth-keycap, .quoth-keycap.pressed { transition: none; }" in sheet
     assert ".quoth-support:hover image.quoth-heart { animation: none; }" in sheet
-    assert ".quoth-held-keys .quoth-key-in { animation: none; }" in sheet
 
 
 def test_pointer_cursors_follow_live_interactivity_from_the_root(display):
