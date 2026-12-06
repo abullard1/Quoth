@@ -2682,9 +2682,14 @@ class TestRecentDictations:
     def test_the_copy_confirmation_withdraws_itself(self):
         app = _make_app()
         app._notice = MagicMock()
-        with patch("quoth.app.GLib.timeout_add_seconds") as timer:
+        with (
+            patch("quoth.app.GLib.timeout_add_seconds", side_effect=[7, 8]) as timer,
+            patch("quoth.app.GLib.source_remove") as remove,
+        ):
             app._notice_copied()
-        app._notice.assert_called_once_with("quoth-copied", "Dictation copied")
+            app._notice_copied()  # a second copy restarts the countdown
+        remove.assert_called_once_with(7)
+        app._notice.assert_called_with("quoth-copied", "Dictation copied")
         timer.call_args.args[1]()
         app.withdraw_notification.assert_called_once_with("quoth-copied")
 
