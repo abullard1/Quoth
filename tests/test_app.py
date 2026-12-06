@@ -14,10 +14,9 @@ from unittest.mock import MagicMock, call, create_autospec, patch
 import pytest
 from gi.repository import Gio, GLib
 
-from quoth import calibration, ipc
+from quoth import ipc
 from quoth.accel import BackendResolution
 from quoth.benchmark_dialog import BenchmarkDialog
-from quoth.calibration import CellResult
 from quoth.config import Config
 from quoth.downloads import DownloadCoordinator
 from quoth.listener import KeyListener, ListenerState
@@ -2090,13 +2089,8 @@ class TestBenchmarkFetchesNpuEncoders:
     """A benchmark whose model lacks its NPU encoder fetches it before it measures."""
 
     @pytest.fixture(autouse=True)
-    def _npu_online(self, monkeypatch, detected_devices):
+    def _npu(self, detected_devices):
         detected_devices.append("NPU")
-        self.network = MagicMock()
-        self.network.get_network_available.return_value = True
-        monkeypatch.setattr(
-            "quoth.app.Gio.NetworkMonitor.get_default", lambda: self.network
-        )
 
     def _app(self):
         app = _prep_app(device="NPU")
@@ -2106,22 +2100,7 @@ class TestBenchmarkFetchesNpuEncoders:
         app._controller.when_idle.side_effect = self.waiters.append
         return app
 
-    def _skip_reason(self, app):
-        measure = app._controller.calibrate.call_args.kwargs["measure_fn"]
-        with patch(
-            "quoth.calibration.measure",
-            return_value=CellResult(False, skipped=calibration.NOT_DOWNLOADED),
-        ):
-            return measure("small", "NPU", app._model_mgr).skipped
-
-    def test_offline_it_measures_the_rest_at_once_and_says_why(self):
-        self.network.get_network_available.return_value = False
-        app = self._app()
-        assert app._start_benchmark(["small"], ["NPU", "CPU"], *[MagicMock()] * 3)
-        app._downloads.start_or_join.assert_not_called()
-        assert self._skip_reason(app) == calibration.OFFLINE
-
-    def test_online_it_measures_once_the_download_ends(self):
+    def test_it_measures_once_the_download_ends(self):
         app = self._app()
         on_done = MagicMock()
         assert app._start_benchmark(
@@ -2135,7 +2114,7 @@ class TestBenchmarkFetchesNpuEncoders:
         app._downloads.start_or_join.call_args.kwargs["on_done"]()  # files still absent
         app._controller.calibrate.assert_not_called()  # a dictation holds the engine
         self.waiters.pop()()
-        assert self._skip_reason(app) == calibration.DOWNLOAD_FAILED
+        app._controller.calibrate.assert_called_once()
         on_done.assert_not_called()
 
     @pytest.mark.parametrize("download_ended", [False, True])

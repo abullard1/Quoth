@@ -62,16 +62,7 @@ from quoth.about import (
 )
 from quoth.atomic_write import diagnostic
 from quoth.benchmark_dialog import BenchmarkDialog
-from quoth.calibration import (
-    DoneFn,
-    FetchFn,
-    MeasureFn,
-    ProgressFn,
-    Report,
-    measure,
-    measure_unfetched,
-    preparation_note,
-)
+from quoth.calibration import DoneFn, FetchFn, ProgressFn, Report, preparation_note
 from quoth.config import Config
 from quoth.downloads import DownloadCoordinator, EncoderFetch
 from quoth.engine_section import CalibrationBridge, fallback_note
@@ -79,11 +70,7 @@ from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
 from quoth.languages import LANGUAGES, default_from_locale
 from quoth.listener import KeyListener, ListenerState, evdev_available
-from quoth.models import (
-    AVAILABLE_MODELS,
-    ModelManager,
-    model_label,
-)
+from quoth.models import AVAILABLE_MODELS, ModelManager, model_label
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
 from quoth.overlay import WaveformPill
@@ -1474,8 +1461,8 @@ class QuothApp(Adw.Application):
     ) -> bool:
         """Drive the engine over the view's cells, fetching missing NPU encoders first.
 
-        Offline or on a failed fetch, those cells are skipped with the reason. False
-        if the engine is busy; the effective device is re-resolved before the verdict.
+        A cell whose fetch failed is skipped. False if the engine is busy; the
+        effective device is re-resolved before the verdict.
         """
         if self._gate.active:
             # An NPU compile holds the engine, and the run would wait behind it.
@@ -1485,27 +1472,21 @@ class QuothApp(Adw.Application):
             return False
         device, missing = missing_encoders(models, devices, self._model_mgr)
         if not missing:
-            return self._calibrate(models, devices, measure, on_progress, on_done)
-        if not Gio.NetworkMonitor.get_default().get_network_available():
-            logger.warning("Benchmark without NPU encoders for {}: offline", missing)
-            unfetched = measure_unfetched(missing, offline=True)
-            return self._calibrate(models, devices, unfetched, on_progress, on_done)
+            return self._calibrate(models, devices, on_progress, on_done)
 
-        def fetched(failed: list[str]) -> None:
+        def fetched() -> None:
             # A dictation may have taken the engine meanwhile.
-            self._controller.when_idle(lambda: run_after_fetch(failed))
+            self._controller.when_idle(run_after_fetch)
 
-        def run_after_fetch(failed: list[str]) -> None:
+        def run_after_fetch() -> None:
             if self._benchmark_fetch is None or self._benchmark_fetch[0] is not fetch:
                 return  # cancelled while it waited
             self._benchmark_fetch = None
-            unfetched = measure_unfetched(failed, offline=False)
-            self._calibrate(models, devices, unfetched, on_progress, on_done)
+            self._calibrate(models, devices, on_progress, on_done)
 
         logger.info("Benchmark fetching NPU encoders for {} first", missing)
         fetch = EncoderFetch(
             self._downloads,
-            self._model_mgr,
             missing,
             device,
             on_progress=on_fetch,
@@ -1518,18 +1499,16 @@ class QuothApp(Adw.Application):
         self,
         models: list[str],
         devices: list[str],
-        measure_fn: MeasureFn,
         on_progress: ProgressFn,
         on_done: DoneFn,
     ) -> bool:
-        """Start the run, timing each cell with `measure_fn`."""
+        """Start the run over the cells as they stand."""
         return self._controller.calibrate(
             models,
             devices,
             fingerprint(),
             on_progress=on_progress,
             on_done=lambda report: self._benchmark_done(report, on_done),
-            measure_fn=measure_fn,
         )
 
     def _cancel_benchmark(self) -> None:

@@ -59,7 +59,7 @@ class BenchmarkDialog(Adw.Dialog):
         self._models = models
         self._devices = devices
         self._cells = calibration.cell_order(models, devices)
-        self._skipped: set[str] = set()
+        self._skipped = False
         self._cell_status: dict[tuple[str, str], Gtk.Label] = {}
         self._done_count = 0
         self._cancelled = False
@@ -257,7 +257,7 @@ class BenchmarkDialog(Adw.Dialog):
         self._cancelled = False
         self._result_announced = False
         self._done_count = 0
-        self._skipped.clear()
+        self._skipped = False
         for status in self._cell_status.values():
             status.set_label("Waiting")
         self._bar.set_fraction(0.0)
@@ -320,7 +320,7 @@ class BenchmarkDialog(Adw.Dialog):
         """Mark a finished cell with its speed, advance the bar and show the next cell.
 
         The app pushes this once per cell; an attempted cell without a timing reads "No
-        result", and a skipped one says why.
+        result", and a skipped one says its download failed.
         """
         if self._closed:
             return
@@ -329,8 +329,8 @@ class BenchmarkDialog(Adw.Dialog):
         status = self._cell_status.get((model, device))
         if status is not None:
             if result.skipped:
-                status.set_label(result.skipped)
-                self._skipped.add(result.skipped)
+                status.set_label(calibration.SKIPPED_LABEL)
+                self._skipped = True
             elif result.compiled and result.ms is not None:
                 status.set_label(calibration.speed_label(result.ms))
             else:
@@ -362,15 +362,9 @@ class BenchmarkDialog(Adw.Dialog):
             )
         else:
             heading = "Benchmark results"
-            verdict = " ".join(
-                filter(
-                    None,
-                    (
-                        calibration.verdict(won, measured=measured, total=total),
-                        calibration.missing_note(self._skipped),
-                    ),
-                )
-            )
+            verdict = calibration.verdict(won, measured=measured, total=total)
+            if self._skipped:
+                verdict += " " + calibration.MISSING_NOTE
         self._result_heading.set_label(heading)
         self._verdict.set_label(verdict)
         self._result_list.remove_all()

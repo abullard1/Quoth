@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from quoth import downloader
-from quoth.models import ModelManager, model_label
+from quoth.models import model_label
 from quoth.scheduler import guarded
 
 
@@ -250,27 +250,25 @@ class DownloadCoordinator:
 class EncoderFetch:
     """Fetch the NPU encoder each of `models` lacks, one model at a time, from creation.
 
-    `on_progress(model, fraction)` reaches 1.0 once, as the last model ends, and
-    `on_done(failed)` names the models still without one. Main thread only.
+    `on_progress(model, fraction)` reaches 1.0 once, as the last model ends, then
+    `on_done()` runs; a model whose encoder failed stays without one. Main thread
+    only.
     """
 
     def __init__(
         self,
         coordinator: DownloadCoordinator,
-        model_mgr: ModelManager,
         models: list[str],
         device: str,
         *,
         on_progress: Callable[[str, float], None],
-        on_done: Callable[[list[str]], None],
+        on_done: Callable[[], None],
     ):
         self._coordinator = coordinator
-        self._model_mgr = model_mgr
         self._todo = list(models)
         self._device = device
         self._on_progress = on_progress
         self._on_done = on_done
-        self._failed: list[str] = []
         self._subscription: Subscription | None = None
         self._next()
 
@@ -284,7 +282,7 @@ class EncoderFetch:
     def _next(self) -> None:
         if not self._todo:
             self._subscription = None
-            self._on_done(self._failed)
+            self._on_done()
             return
         model = self._todo[0]
         self._subscription = self._coordinator.start_or_join(
@@ -302,11 +300,8 @@ class EncoderFetch:
             self._on_progress(model, progress.downloaded / progress.total)
 
     def _ended(self) -> None:
+        # A failed encoder does not fail its request; the downloader logs it.
         model = self._todo.pop(0)
-        # A failed encoder does not fail its request, so the disk says what arrived.
-        if not self._model_mgr.has_openvino(model):
-            logger.debug("NPU encoder for {} still missing after its download", model)
-            self._failed.append(model)
         if not self._todo:
             self._on_progress(model, 1.0)
         self._next()

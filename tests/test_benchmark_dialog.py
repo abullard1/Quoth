@@ -305,15 +305,16 @@ def test_intro_and_busy_copy_are_accurate_and_non_blocking(display, devices, int
     assert dialog._stack.get_visible_child_name() == "prepare"
 
 
-@pytest.mark.parametrize(
-    "reason",
-    [calibration.NOT_DOWNLOADED, calibration.OFFLINE, calibration.DOWNLOAD_FAILED],
-)
-def test_a_skipped_cell_says_why(display, reason):
+def test_a_skipped_cell_and_the_verdict_say_its_download_failed(display):
     dialog = _dialog(models=["base"], devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
-    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=reason))
-    assert dialog._cell_status[("base", "NPU")].get_label() == reason
+    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=True))
+    assert dialog._cell_status[("base", "NPU")].get_label() == (
+        calibration.SKIPPED_LABEL
+    )
+    dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
+    dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
+    assert dialog._verdict.get_label().endswith(calibration.MISSING_NOTE)
 
 
 def test_npu_encoders_download_before_the_run_measures(display):
@@ -344,16 +345,6 @@ def test_a_joined_download_reports_before_the_run_starts(display):
     dialog = _dialog(devices=["NPU", "CPU"], start=start)
     dialog._on_run()
     assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 60%"
-
-
-def test_the_verdict_says_why_the_npu_went_unmeasured(display):
-    dialog = _dialog(devices=["NPU", "CPU"], start=lambda *_a: True)
-    dialog._on_run()
-    dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=calibration.OFFLINE))
-    dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
-    dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
-    note = calibration.missing_note({calibration.OFFLINE})
-    assert dialog._verdict.get_label().endswith(note)
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):
@@ -422,12 +413,12 @@ def test_short_cell_statuses_stay_on_one_line(display, width):
             12,
             "tiny",
             "NPU",
-            CellResult(False, None, skipped=calibration.NOT_DOWNLOADED),
+            CellResult(False, None, skipped=True),
         )
         dialog.advance(2, 12, "tiny", "GPU", CellResult(True, 357.0))
 
         assert [s.get_label() for s in statuses] == [
-            "Not downloaded",
+            calibration.SKIPPED_LABEL,
             "14× realtime",
             "Measuring…",
         ]

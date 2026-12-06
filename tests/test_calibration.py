@@ -14,7 +14,6 @@ import pytest
 
 from quoth import calibration as cal
 from quoth.calibration import CellResult, Report, measure
-from quoth.models import MODELS_BY_NAME
 from tests.support import FakeModelManager
 
 _FP = "ov=libopenvino.so.2600;dev=NPU/GPU/CPU"
@@ -107,7 +106,7 @@ class TestMeasure:
             FakeModelManager(encoder=False),
             factory=lambda *a, **k: built.append(1) or _FakeCtx(),
         )
-        assert r == CellResult(compiled=False, skipped=cal.NOT_DOWNLOADED)
+        assert r == CellResult(compiled=False, skipped=True)
         assert built == []  # never attempted to build a bogus NPU context
 
     def test_npu_with_encoder_but_runtime_init_failed_is_not_compiled(self):
@@ -308,7 +307,7 @@ class TestRun:
         cal.save(p, Report(_FP, {"small|NPU": CellResult(True, 780.0)}))
         measure, _ = _fake_measure(
             {
-                ("small", "NPU"): CellResult(False, skipped=cal.NOT_DOWNLOADED),
+                ("small", "NPU"): CellResult(False, skipped=True),
                 ("small", "CPU"): CellResult(True, 4800.0),
             }
         )
@@ -322,7 +321,7 @@ class TestRun:
             measure_fn=measure,
             on_progress=lambda d, t, m, dev, r: seen.append(r.skipped),
         )
-        assert seen == [cal.NOT_DOWNLOADED, None]
+        assert seen == [True, False]
         assert report.cells["small|NPU"] == CellResult(True, 780.0)
         assert cal.load(p) == report
 
@@ -488,30 +487,12 @@ class TestMeasuringLabel:
         assert cal.measuring_label("small", "GPU") == "Measuring Small on GPU…"
 
 
-@pytest.mark.parametrize(
-    ("reason", "note"),
-    [
-        (
-            cal.OFFLINE,
-            "The NPU wasn't measured because you're offline. Run the benchmark again"
-            " once you're connected.",
-        ),
-        (
-            cal.DOWNLOAD_FAILED,
-            "The NPU wasn't measured because its encoder couldn't be downloaded. Run"
-            " the benchmark again to download it.",
-        ),
-        (cal.NOT_DOWNLOADED, ""),
-    ],
-)
-def test_the_missing_note_says_why_the_npu_went_unmeasured(reason, note):
-    assert cal.missing_note({reason}) == note
-
-
-def test_the_fetch_line_names_the_encoder_and_its_size():
-    size = MODELS_BY_NAME["small"].encoder_size_mb
-    assert cal.fetching_label("small") == (
-        f"Downloading the NPU encoder for Small ({size} MB)…"
+def test_the_npu_download_copy():
+    assert cal.fetching_label("small") == "Downloading the NPU encoder for Small…"
+    assert cal.SKIPPED_LABEL == "Couldn't download"
+    assert cal.MISSING_NOTE == (
+        "The NPU wasn't measured because its encoder couldn't be downloaded. Run the "
+        "benchmark again to download it."
     )
 
 

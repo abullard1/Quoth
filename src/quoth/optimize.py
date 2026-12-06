@@ -81,7 +81,7 @@ class OptimizePage:
         self._cancelled = False
         self._closed = False
         self._running = False
-        self._skipped: set[str] = set()
+        self._skipped = False
         self._build()
 
     def close(self) -> None:
@@ -198,7 +198,7 @@ class OptimizePage:
     def _start(self) -> None:
         # Reset first: `start` reports before it returns when it joins a download.
         self._cancelled = False
-        self._skipped.clear()
+        self._skipped = False
         self._set_current(calibration.measuring_label(*self._cells[0]))
         if not self._start_run(
             [self._model], self._devices, self._fetching, self._progress, self._done
@@ -231,8 +231,7 @@ class OptimizePage:
     ) -> None:
         if self._cancelled:
             return
-        if result.skipped:
-            self._skipped.add(result.skipped)
+        self._skipped |= result.skipped
         # Glide to the device that just finished, then trickle on toward the next.
         self._bar.glide_to(done / total)
         if done < total:
@@ -278,10 +277,11 @@ class OptimizePage:
             self._field.set_hardware(won[self._model][0])
         else:
             self._field.set_idle()
-        note = calibration.missing_note(self._skipped)
         self._show_result(
             calibration.optimized_line(won, self._model),
-            note or "You can re-run this any time in Settings.",
+            calibration.MISSING_NOTE
+            if self._skipped
+            else "You can re-run this any time in Settings.",
         )
 
     def _show_result(self, title: str, description: str) -> None:

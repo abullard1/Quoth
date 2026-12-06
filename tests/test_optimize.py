@@ -182,15 +182,14 @@ def test_npu_encoders_download_first_and_a_failure_says_what_to_do(display):
     benchmark.on_fetch("small", 1.0)
     assert page._current.get_label() == calibration.measuring_label("small", "NPU")
 
-    failed = calibration.CellResult(False, skipped=calibration.DOWNLOAD_FAILED)
+    failed = calibration.CellResult(False, skipped=True)
     benchmark.on_progress(1, 2, "small", "NPU", failed)
     benchmark.on_progress(2, 2, "small", "CPU", calibration.CellResult(True, 900.0))
     benchmark.finish(
         calibration.Report("fp", {"small|CPU": calibration.CellResult(True, 900.0)})
     )
 
-    note = calibration.missing_note({calibration.DOWNLOAD_FAILED})
-    assert note.strip() in shown_texts(page.content)
+    assert calibration.MISSING_NOTE in shown_texts(page.content)
 
 
 def test_a_skip_during_the_download_leaves_optimize_available(display):
