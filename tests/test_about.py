@@ -58,6 +58,25 @@ def test_a_link_with_no_browser_is_reported_not_raised(caplog):
     assert "https://quoth.dev" in record.getMessage()
 
 
+def test_a_link_opens_from_the_window_it_sits_in(display):
+    # The window is what lets the launcher bring the browser to the front.
+    from gi.repository import Gtk
+
+    window = Gtk.Window()
+    link = Gtk.Button()
+    window.set_child(link)
+    launched = []
+
+    class Launcher:
+        def launch(self, parent, _cancellable, _done):
+            launched.append(parent)
+
+    with patch.object(about.Gtk.UriLauncher, "new", return_value=Launcher()):
+        about.open_uri("https://quoth.dev", link)
+    assert launched == [window]
+    window.destroy()
+
+
 @pytest.mark.parametrize("suggested", [True, False])
 def test_the_native_package_is_offered_only_where_it_restores_the_overlay(
     display, monkeypatch, suggested
