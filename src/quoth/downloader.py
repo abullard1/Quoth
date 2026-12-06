@@ -22,7 +22,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -31,6 +31,7 @@ from loguru import logger
 
 from quoth import atomic_write
 from quoth.models import (
+    MODELS_BY_NAME,
     encoder_bin_name,
     encoder_xml_name,
     ggml_name,
@@ -61,15 +62,18 @@ _PROGRESS_INTERVAL_S = 0.25
 class DownloadProgress:
     """Live download progress for the UI.
 
-    `fraction` spans the whole job (all files, 0..1); `downloaded`, `total` and
+    `fraction` spans the whole job (all files, 0..1) and only moves forward;
+    `remaining` estimates the job's bytes still to come. `downloaded`, `total` and
     `bytes_per_sec` describe the file in flight, in bytes (`total` is 0 when the server
-    sends no Content-Length).
+    sends no Content-Length), and `encoder` says whether it is the NPU encoder.
     """
 
     fraction: float
     downloaded: int
     total: int
     bytes_per_sec: float
+    remaining: int = 0
+    encoder: bool = False
 
 
 class IntegrityError(Exception):
@@ -154,7 +158,11 @@ def download_model(
     models_dir = Path(models_dir)
     cancel = cancel or threading.Event()
     want_encoder = needs_openvino_encoder(device, model)
-    progress = _ProgressSpan(on_progress, 1 + (2 if want_encoder else 0))
+    info = MODELS_BY_NAME[model]
+    files = [(info.ggml_size_mb * 1_000_000, False)]
+    if want_encoder:  # the xml is a few hundred kB, so the bin carries the weight
+        files += [(0, True), (info.encoder_size_mb * 1_000_000, True)]
+    progress = _ProgressSpan(on_progress, files)
     require = _require_verification()
     manifest = _Manifest(ASSETS_TAG, required=require, cancel=cancel)
 
@@ -276,33 +284,61 @@ def _fetch_one(
 
 
 class _ProgressSpan:
-    """A job's progress, mapping each file's bytes onto one overall 0..1 fraction.
+    """A job's progress over its files, in fetch order, weighted by their sizes.
 
-    It emits a `DownloadProgress` with the overall fraction across N files and the
-    current file's bytes and speed.
+    `files` pairs each file's catalogue size in bytes with whether it is the NPU
+    encoder. The sizes are known before any download starts, so a later file's real
+    size never reshapes the bar.
     """
 
     def __init__(
-        self, callback: Callable[[DownloadProgress], None] | None, total_files: int
+        self,
+        callback: Callable[[DownloadProgress], None] | None,
+        files: Sequence[tuple[int, bool]],
     ):
         self._cb = callback
-        self._total_files = total_files
-        self._done_files = 0
+        self._files = files
+        self._total = sum(size for size, _ in files)
+        self._index = 0
+        self._done = 0  # bytes of the files finished
+        self._fraction = 0.0
 
     def step(self, downloaded: int, total: int, bytes_per_sec: float):
         if not self._cb:
             return
+        size, encoder = self._files[self._index]
         file_frac = downloaded / total if total > 0 else 0.0
-        overall = (self._done_files + file_frac) / self._total_files
-        self._cb(DownloadProgress(overall, downloaded, total, bytes_per_sec))
+        done = self._done + file_frac * size
+        self._emit(done, downloaded, total, bytes_per_sec, encoder)
 
     def advance(self):
-        self._done_files += 1
-        if self._cb:
-            self._cb(DownloadProgress(self._done_files / self._total_files, 0, 0, 0.0))
+        self._done += self._files[self._index][0]
+        self._next()
 
     def skip(self):
-        self.advance()
+        # A file already on disk is no part of the job.
+        self._total -= self._files[self._index][0]
+        self._next()
+
+    def _next(self):
+        encoder = self._files[self._index][1]
+        self._index += 1
+        if self._cb:
+            self._emit(self._done, 0, 0, 0.0, encoder)
+
+    def _emit(self, done, downloaded, total, bytes_per_sec, encoder):
+        # A server that ignores a resume restarts its file from zero; the bar holds.
+        self._fraction = max(self._fraction, done / self._total if self._total else 1.0)
+        self._cb(
+            DownloadProgress(
+                self._fraction,
+                downloaded,
+                total,
+                bytes_per_sec,
+                round(self._total * (1 - self._fraction)),
+                encoder,
+            )
+        )
 
 
 # --- network + integrity helpers ---
