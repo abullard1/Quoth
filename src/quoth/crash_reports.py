@@ -120,7 +120,8 @@ def report_native_crash() -> None:
         "mechanism": {"type": "faulthandler", "handled": False},
     }
     context = _crashed_context()
-    if frames := _native_frames(stack, Path(_scrub(context.pop("package")))):
+    package = Path(paths.escaped(_scrub(context.pop("package"))))
+    if frames := _native_frames(stack, package):
         exception["stacktrace"] = {"frames": frames}
     # The cause joins the grouping, since a crash on a thread Python doesn't run (a
     # ggml or driver worker) has no frames of its own: the check ggml failed, from the
@@ -373,7 +374,10 @@ def _user_directory() -> re.Pattern | None:
         user = getpass.getuser()
     except (OSError, KeyError):
         return None
-    return re.compile(rf"(?<!\w){re.escape(user)}(?!\w)") if user else None
+    if not user:
+        return None
+    names = "|".join(re.escape(name) for name in {user, paths.escaped(user)})
+    return re.compile(rf"(?<!\w)(?:{names})(?!\w)")
 
 
 def _scrub(value):
