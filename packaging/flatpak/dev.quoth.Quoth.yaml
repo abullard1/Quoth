@@ -195,7 +195,7 @@ modules:
       # The NPU compiler compiles in LLVM and MLIR, whose notices its package does not carry.
       - install -Dm644 data/licenses/LICENSE.npu-compiler-llvm /app/share/licenses/intel-npu-compiler/LICENSE.llvm
       # NumPy's bundled libquadmath is LGPL-2.1, whose text its wheel does not carry.
-      - install -Dm644 data/licenses/LICENSE.lgpl-2.1 /app/share/licenses/libquadmath/COPYING.LIB
+      - install -Dm644 data/licenses/LICENSE.libquadmath /app/share/licenses/libquadmath/COPYING.LIB
     sources:
       # The app, as the release's git-archive asset. Its sha is filled in only in the
       # published manifest, generated from the released bytes; the .flatpakvalidate
