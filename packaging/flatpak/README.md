@@ -89,8 +89,9 @@ gives the opt-out.
 > protocols a sandboxed paste would use, and RemoteDesktop does not replace the
 > clipboard transaction or its restoration.
 
-**`--share=network`** fetches the selected speech model on first use only, verified
-against a SHA-256 manifest. The only other network uses are off by default: the
+**`--share=network`** fetches a speech model when the user chooses it, and a
+model's NPU encoder when the benchmark needs one, verified against a SHA-256
+manifest. The only other network uses are off by default: the
 update check and error reports (sent to Sentry's EU region, never audio or text).
 
 Everything else is standard: Wayland only (paste needs it), the PipeWire socket
