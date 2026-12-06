@@ -522,7 +522,7 @@ def _download_with_retries(
                 raise  # the caller's boundary logs the final failure once
             logger.warning(
                 "Download of {} failed ({}); retrying in {:.0f}s, giving up after {}"
-                " more without new bytes",
+                " more tries without new bytes",
                 name,
                 failure_reason(e),
                 delay,
