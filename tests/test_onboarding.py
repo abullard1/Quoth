@@ -11,6 +11,8 @@ from unittest.mock import Mock
 import pytest
 
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import (
     FakeBenchmark,
     FakePortalShortcuts,
@@ -125,16 +127,26 @@ def ready_download(assistant, monkeypatch):
 
 _DOWNLOADING = (
     "Almost ready",
-    "Your speech model is still downloading in the background. "
-    "Dictation will be ready when it finishes.",
+    "The speech model is still downloading. You can close this window. "
+    "Quoth will tell you when dictation is ready.",
+    "Close",
+    True,
 )
-_READY = ("You're all set!", "Quoth is ready. Press F13 any time to dictate.")
+_READY = (
+    "You're all set!",
+    "Quoth is ready. Press F13 any time to dictate.",
+    "Start dictating",
+    False,
+)
 
 
-def _ready_copy(assistant) -> tuple[str, str]:
+def _ready_copy(assistant) -> tuple[str, str, str, bool]:
+    """The page's title, description, main button and whether progress shows."""
     return (
         assistant._ready_title.get_label(),
         assistant._ready_description.get_label(),
+        assistant._ready_start.get_label(),
+        assistant._ready_progress.get_visible(),
     )
 
 
@@ -296,6 +308,9 @@ def test_ready_copy_tracks_existing_transfer(ready_download, outcome):
 
     assert _ready_copy(assistant) == _DOWNLOADING
     assert download.call_count == 1
+    progress = DownloadProgress(0.5, 40_000_000, 80_000_000, 1_000_000.0)
+    download.call_args.kwargs["on_progress"](progress)
+    assert _label(assistant._ready_progress, format_download_progress(progress))
 
     download.call_args.kwargs[outcome](*([] if outcome == "on_done" else ["failed"]))
     assert _ready_copy(assistant) == _READY

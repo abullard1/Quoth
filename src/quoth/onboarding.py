@@ -54,10 +54,12 @@ from quoth.backdrop import Backdrop
 from quoth.calibration import DoneFn, ProgressFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from quoth.downloads import DownloadCoordinator, Subscription
 from quoth.listener import keyboard_available
 from quoth.models import MODELS_BY_NAME, ModelManager
 from quoth.optimize import OptimizePage
+from quoth.progress import SmoothProgressBar
 from quoth.recording import RecordingController
 from quoth.resolution import provision_for
 from quoth.scheduler import guarded
@@ -219,6 +221,8 @@ class OnboardingAssistant:
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
+        self._ready_progress: Gtk.Box | None = None
+        self._ready_start: Gtk.Button | None = None
 
         # The Optimize step, built when its page is first constructed.
         self._optimize: OptimizePage | None = None
@@ -1181,7 +1185,25 @@ class OnboardingAssistant:
         description = column.get_last_child()
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
+        # The download's progress, shown while the speech model is still on its way.
+        bar = SmoothProgressBar(motion_enabled=self._motion_enabled)
+        bar.update_property([Gtk.AccessibleProperty.LABEL], ["Download progress"])
+        progress_text = Gtk.Label(label="Downloading…", wrap=True)
+        progress_text.add_css_class("dim-label")
+        progress_text.add_css_class("caption")
+        self._ready_progress = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12
+        )
+        self._ready_progress.append(bar)
+        self._ready_progress.append(progress_text)
+        column.append(self._ready_progress)
         download_subscription = None
+
+        def show_progress(progress: DownloadProgress) -> None:
+            bar.glide_to(progress.fraction)
+            text = format_download_progress(progress)
+            progress_text.set_label(text)
+            bar.update_property([Gtk.AccessibleProperty.DESCRIPTION], [text])
 
         def stop_watching(*_args) -> bool:
             nonlocal download_subscription
@@ -1213,6 +1235,7 @@ class OnboardingAssistant:
         settings_btn.add_css_class("flat")
         start_btn, _set_busy = _busy_button("Start dictating")
         start_btn.add_css_class("suggested-action")
+        self._ready_start = start_btn
 
         def _on_start(_btn: Gtk.Button) -> None:
             settings_btn.set_sensitive(False)
@@ -1250,6 +1273,7 @@ class OnboardingAssistant:
                 download_subscription = self._downloads.start_or_join(
                     model,
                     provision_for(model, self._config.device, self._model_mgr),
+                    on_progress=show_progress,
                     on_done=download_ended,
                     on_error=download_ended,
                 )
@@ -1273,12 +1297,17 @@ class OnboardingAssistant:
             return
         model = self._config.model
         # An NPU download can still be fetching the encoder after the model file lands.
-        if self._downloads.is_downloading(model):
+        downloading = self._downloads.is_downloading(model)
+        self._ready_progress.set_visible(downloading)
+        # Both finish setup; while the model downloads there is nothing to start yet.
+        if not self._finished:
+            self._ready_start.set_label("Close" if downloading else "Start dictating")
+        if downloading:
             # The shortcut waits for the finished page: pressing it now is refused.
             self._ready_title.set_label("Almost ready")
             self._ready_description.set_label(
-                "Your speech model is still downloading in the background. "
-                "Dictation will be ready when it finishes."
+                "The speech model is still downloading. You can close this window. "
+                "Quoth will tell you when dictation is ready."
             )
             return
         if not self._model_mgr.is_downloaded(model):
