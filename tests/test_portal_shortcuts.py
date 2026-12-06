@@ -148,7 +148,7 @@ def test_the_bind_request_names_the_shortcut_on_the_created_session(fake_portal)
     assert shortcuts == [
         (
             SHORTCUT_ID,
-            {"description": "Start or stop dictation", "preferred_trigger": ""},
+            {"description": "Start or stop dictation"},
         )
     ]
     assert parent == ""

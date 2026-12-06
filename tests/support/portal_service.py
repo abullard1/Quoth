@@ -104,7 +104,6 @@ class FakePortal:
         self.failures: dict[str, tuple[str, str]] = {}
         self.calls: list[Call] = []
         self.closed: list[str] = []
-        self.sessions: list[str] = []
         self._clients: list[Gio.DBusConnection] = []
         self._objects: dict[str, list[int]] = {}
         self._register(PATH, "org.freedesktop.DBus.Properties", BACKGROUND, SHORTCUTS)
@@ -188,7 +187,6 @@ class FakePortal:
         token = call.options["session_handle_token"]
         session = f"{PATH}/session/{sender}/{token}"
         self._register(session, _SESSION)
-        self.sessions.append(session)
         self.answer(call, results={"session_handle": GLib.Variant("s", session)})
         return session
 
