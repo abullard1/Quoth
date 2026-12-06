@@ -704,8 +704,30 @@ class TestDownloadRetries:
 
         backoff = _InstantBackoff()
         with pytest.raises(TimeoutError):
-            dl._download_with_retries(always_stall, "f.bin", backoff)
+            # A partial file that never grows is no progress.
+            dl._download_with_retries(always_stall, "f.bin", backoff, have=lambda: 5)
         assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
+
+    def test_a_link_that_keeps_dropping_still_finishes_by_resuming(
+        self, tmp_data_dir, monkeypatch
+    ):
+        # An origin that honours Range but cuts every response after 2 bytes.
+        assert len(_GGML) // 2 > dl._MAX_ATTEMPTS  # more drops than tries allow
+
+        def urlopen(req, timeout=None):
+            start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+            rest = _GGML[start:]
+            headers = {"Content-Length": str(len(rest))}
+            if start:
+                end = len(_GGML) - 1
+                headers["Content-Range"] = f"bytes {start}-{end}/{len(_GGML)}"
+            return _FakeResponse(206 if start else 200, headers, rest[:2])
+
+        monkeypatch.setattr(dl.urllib.request, "urlopen", urlopen)
+        backoff = _InstantBackoff()
+        dest = tmp_data_dir / "f.bin"
+        _fetch("http://x/f", dest, backoff)
+        assert dest.read_bytes() == _GGML
 
     @pytest.mark.parametrize("status", [429, 502, 503, 504])
     def test_temporary_status_waits_its_retry_after(self, tmp_data_dir, origin, status):
