@@ -3,134 +3,226 @@
 
 """Shared presentation for desktop-managed shortcuts and manual toggle setup.
 
-The Settings window and the onboarding page both show this: the `--toggle` command to
-bind by hand, per-desktop steps and settings launchers, and `portal_presentation` for
-the Flatpak's GlobalShortcuts session.
+The Settings window and the onboarding page both show this: how to bind the toggle
+command by hand on each desktop, with its config lines or the launchers that open its
+shortcut settings, and `portal_presentation` for the GlobalShortcuts portal session,
+the hotkey where Quoth can't read the keyboard.
 """
 
 from __future__ import annotations
 
-import subprocess
+import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk
 from loguru import logger
 
 from quoth import APP_ID, environment
+from quoth.hotkey_capture import MODE_LABELS
 from quoth.portal_shortcuts import SHORTCUT_ID
+from quoth.trigger import PUSH_TO_HOLD
 
-# Shown by Settings and onboarding when the keyboard-settings launcher fails.
+# The command bound to a key to toggle dictation, the same in every package. It hands
+# the press to the running instance over D-Bus instead of starting Quoth again, and the
+# packages' service file lets the bus start Quoth when none runs.
+TOGGLE_COMMAND = f"gapplication action {APP_ID} toggle"
+
+# The button and row that copy the toggle command and open the shortcut settings.
+OPEN_SETTINGS_LABEL = "Copy command and open settings"
+
+# Shown by Settings and onboarding when no launcher opens the shortcut settings.
 KEYBOARD_SETTINGS_FAILED_MSG = (
-    "Couldn't open settings: copy the command and bind it manually"
+    "Couldn't open settings. The command is copied: add it as a custom shortcut by "
+    "hand."
 )
 
-# Launchers for each desktop's keyboard-shortcut settings page, run natively, keyed by a
-# `desktop_names()` entry. Desktops with no settings GUI (Sway, Hyprland) and unknown
-# ones get None; the copyable command and steps still guide them.
-_SETTINGS_ARGV: dict[str, list[str]] = {
-    "cosmic": ["cosmic-settings", "keyboard"],
-    "gnome": ["gnome-control-center", "keyboard", "shortcuts"],
-    "kde": ["systemsettings", "kcm_keys"],
-    "plasma": ["systemsettings", "kcm_keys"],
-}
+# What the toggle command does where Quoth isn't running.
+COMMAND_NOTE = "If Quoth isn't running, the command only starts it"
+
+# A launcher that exits with an error this soon never showed a window, so the next one
+# is tried; a later failure is the settings app's own.
+_LAUNCH_GRACE_S = 5.0
 
 
-def toggle_command() -> list[str]:
-    """Return the command a user binds to a key to toggle dictation.
+@dataclass(frozen=True)
+class ConfigLine:
+    """A line to copy into a shortcut setup, captioned with where it goes.
 
-    `flatpak run <id> --toggle` inside a Flatpak, else `quoth --toggle`.
+    `note` says what the line does, where that needs saying.
     """
-    if environment.in_flatpak():
-        return ["flatpak", "run", APP_ID, "--toggle"]
-    return ["quoth", "--toggle"]
+
+    text: str
+    caption: str
+    note: str = ""
 
 
-def toggle_command_str() -> str:
-    """Return `toggle_command()` as a copy-pasteable string."""
-    return " ".join(toggle_command())
+@dataclass(frozen=True)
+class ManualSetup:
+    """Steps for setting a shortcut by hand, and the lines they ask the user to copy.
 
-
-def keyboard_settings_argv() -> list[str] | None:
-    """Return the argv that opens this desktop's keyboard-settings page, or None.
-
-    None when no launcher is known or inside a Flatpak, so the view shows no "Open
-    settings" button; the copyable command and steps stay.
+    `launchers` open the desktop's shortcut settings, deepest page first, where it has
+    a settings app; the command then goes to the clipboard as the settings open.
     """
-    if environment.in_flatpak():
-        return None
-    names = environment.desktop_names()
-    for key, argv in _SETTINGS_ARGV.items():
-        if key in names:
-            return argv
-    return None
+
+    steps: str
+    lines: tuple[ConfigLine, ...] = ()
+    launchers: tuple[tuple[str, ...], ...] = ()
 
 
-def open_keyboard_settings() -> bool:
-    """Open the desktop's keyboard-settings page; return whether it launched.
-
-    Non-blocking, since the settings app outlives us. The caller keeps the copyable
-    command and steps visible either way.
-    """
-    argv = keyboard_settings_argv()
-    if not argv:
-        return False
-    try:
-        subprocess.Popen(
-            argv,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return True
-    except OSError as e:
-        logger.warning("Could not open keyboard settings: {}", e)
-        return False
-
-
-def setup_steps() -> str:
-    """Return short instructions for binding the toggle command on this desktop.
-
-    A config snippet for tiling WMs, a custom-shortcut walkthrough where a settings GUI
-    exists, else a generic line. The view shows the copyable command itself.
-    """
-    names = environment.desktop_names()
-    cmd = toggle_command_str()
-    # Super+Shift+D is free in the stock configs and is not the native default, so a
-    # desktop binding and a native listener never both toggle on one press.
-    if "hyprland" in names:
-        return (
-            "Add to your Hyprland config and reload. In hyprland.lua:\n"
-            f'    hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("{cmd}"))\n'
-            f"In hyprland.conf:\n    bind = SUPER SHIFT, D, exec, {cmd}"
-        )
-    if "sway" in names:
-        return (
-            "Add to your Sway config and reload:\n"
-            f"    bindsym --no-repeat Mod4+Shift+d exec {cmd}"
-        )
-    if keyboard_settings_argv():
-        return (
-            "Open keyboard settings, add a custom shortcut, paste the command shown, "
-            "and press the key you want to use."
-        )
+def _hyprland_lines(
+    lua_action: str, conf_action: str, note: str = ""
+) -> tuple[ConfigLine, ...]:
     return (
-        "In your desktop's keyboard-shortcut settings, add a custom shortcut that runs "
-        "the command shown and assign it a key."
+        ConfigLine(f'hl.bind("SUPER + SHIFT + D", {lua_action})', "hyprland.lua", note),
+        ConfigLine(
+            f"bind = SUPER SHIFT, D, {conf_action}", "hyprland.conf, before 0.57", note
+        ),
     )
 
 
-def _in_key_settings(lead: str) -> str:
-    """Return `lead` and where this desktop sets the portal shortcut's key."""
+# How each desktop binds the toggle command, keyed by a `desktop_names()` entry, first
+# match winning. Hyprland and Sway keep their keys in a config file; Super+Shift+D is
+# free in their stock configs and is not the native default, so a desktop binding and a
+# native listener never both toggle.
+_MANUAL_SETUP: dict[str, ManualSetup] = {
+    "hyprland": ManualSetup(
+        "Add one of these lines to your Hyprland config and reload.",
+        _hyprland_lines(
+            f'hl.dsp.exec_cmd("{TOGGLE_COMMAND}")',
+            f"exec, {TOGGLE_COMMAND}",
+            COMMAND_NOTE,
+        ),
+    ),
+    "sway": ManualSetup(
+        "Add this line to your Sway config and reload.",
+        (
+            ConfigLine(
+                f"bindsym --no-repeat Mod4+Shift+d exec {TOGGLE_COMMAND}",
+                "Sway config",
+                COMMAND_NOTE,
+            ),
+        ),
+    ),
+    "cosmic": ManualSetup(
+        "In Custom shortcuts, under View and customize shortcuts, click Add shortcut. "
+        "Name it Quoth, paste the command and set a key or key combination.",
+        launchers=(
+            # The Custom shortcuts page has a command of its own from COSMIC 1.12;
+            # older versions reject it and open at the Keyboard page instead.
+            ("cosmic-settings", "keyboard", "shortcuts", "custom"),
+            ("cosmic-settings", "keyboard"),
+        ),
+    ),
+    "gnome": ManualSetup(
+        "Click View and Customize Shortcuts, then Custom Shortcuts, then Add Shortcut. "
+        "Paste the command, name it Quoth and set a key or key combination.",
+        # GNOME ignores a page name after the panel's.
+        launchers=(("gnome-control-center", "keyboard"),),
+    ),
+    "x-cinnamon": ManualSetup(
+        "Click Add custom shortcut, name it Quoth and paste the command. Then click "
+        "unassigned under Keyboard bindings and press a key or key combination.",
+        launchers=(("cinnamon-settings", "keyboard", "--tab=shortcuts"),),
+    ),
+    "kde": ManualSetup(
+        "Add a new command or script, paste the command and set a key or key "
+        "combination.",
+        # Plasma 5 names the app systemsettings5.
+        launchers=(("systemsettings", "kcm_keys"), ("systemsettings5", "kcm_keys")),
+    ),
+}
+# Some sessions name Plasma itself rather than KDE.
+_MANUAL_SETUP["plasma"] = _MANUAL_SETUP["kde"]
+
+_ANY_DESKTOP = ManualSetup(
+    "In your desktop's keyboard-shortcut settings, add a custom shortcut that runs the "
+    "command and assign it a key or key combination.",
+    (ConfigLine(TOGGLE_COMMAND, "Custom shortcut", COMMAND_NOTE),),
+)
+
+
+def manual_setup() -> ManualSetup:
+    """Return how to bind the toggle command by hand on this desktop."""
+    names = environment.desktop_names()
+    setup = next(
+        (entry for key, entry in _MANUAL_SETUP.items() if key in names), _ANY_DESKTOP
+    )
+    # The command can't tell a held key from a tap, which is why Settings offers no
+    # input mode here.
+    lead = (
+        f"This shortcut toggles dictation, so {MODE_LABELS[PUSH_TO_HOLD]} isn't "
+        "available with it. "
+    )
+    return ManualSetup(lead + setup.steps, setup.lines, setup.launchers)
+
+
+def open_keyboard_settings(on_failed: Callable[[], None]) -> None:
+    """Open the desktop's shortcut settings at the deepest page it offers.
+
+    Runs on the host, through `flatpak-spawn` inside a Flatpak. Never waits, since the
+    settings app outlives us. A launcher that cannot start or quickly exits with an
+    error gives way to the next; `on_failed` runs on the main loop once none is left.
+    """
+    _launch(list(manual_setup().launchers), on_failed)
+
+
+def _launch(launchers: list[tuple[str, ...]], on_failed: Callable[[], None]) -> None:
+    if not launchers:
+        logger.warning("Could not open the keyboard settings")
+        on_failed()
+        return
+    argv, rest = list(launchers[0]), launchers[1:]
+    try:
+        proc = Gio.Subprocess.new(
+            environment.host_argv(argv),
+            Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+        )
+    except GLib.Error as e:
+        logger.debug("Keyboard settings {} did not start: {}", argv, e.message)
+        _launch(rest, on_failed)
+        return
+    started = time.monotonic()
+
+    def exited(proc: Gio.Subprocess, result: Gio.AsyncResult) -> None:
+        try:
+            proc.wait_check_finish(result)
+        except GLib.Error as e:
+            logger.debug(
+                "Keyboard settings {} exited with an error: {}", argv, e.message
+            )
+            if time.monotonic() - started < _LAUNCH_GRACE_S:
+                _launch(rest, on_failed)
+
+    proc.wait_check_async(None, exited)
+
+
+def _portal_key_setup() -> tuple[str, tuple[ConfigLine, ...]]:
+    """Return where this desktop sets the portal shortcut's key, and lines to add.
+
+    Only Hyprland's portal leaves the key to its config file, so only it has lines.
+    """
     names = environment.desktop_names()
     if "hyprland" in names:
         name = f"{APP_ID}:{SHORTCUT_ID}"
         return (
-            f"{lead} in your Hyprland config, then reload. In hyprland.lua:\n"
-            f'    hl.bind("SUPER + SHIFT + D", hl.dsp.global("{name}"))\n'
-            f"In hyprland.conf:\n    bind = SUPER SHIFT, D, global, {name}"
+            "with one of these lines in your Hyprland config, then reload",
+            _hyprland_lines(f'hl.dsp.global("{name}")', f"global, {name}"),
         )
     if "gnome" in names:
         # GNOME lists portal shortcuts under the app, not in its keyboard settings.
-        return f"{lead} in Settings → Apps → Quoth → Global Shortcuts."
-    return f"{lead} in your desktop's keyboard settings."
+        return "in Settings → Apps → Quoth → Global Shortcuts", ()
+    return "in your desktop's keyboard settings", ()
+
+
+def portal_setup_lines() -> tuple[ConfigLine, ...]:
+    """Return every line `portal_presentation` can show, so a view builds each once."""
+    return manual_setup().lines + _portal_key_setup()[1]
 
 
 @dataclass(frozen=True)
@@ -138,45 +230,80 @@ class PortalPresentation:
     """What a setup view shows for the GlobalShortcuts session's current state.
 
     `action` labels the button that calls `PortalShortcuts.configure`, None for no
-    button, and `can_configure` says whether it is enabled. `manual` shows the toggle
-    command to bind by hand; `ready` means a key is bound.
+    button. `lines` are the lines to show, `manual` means the user binds the toggle
+    command by hand, and `ready` means a key is bound. `key` names that key, empty
+    where the desktop doesn't say.
     """
 
     title: str
     description: str
     action: str | None = None
-    can_configure: bool = False
+    lines: tuple[ConfigLine, ...] = ()
     manual: bool = False
     ready: bool = False
+    key: str = ""
+
+
+# A GTK accelerator standing alone, as in GNOME's "Press <Control><Alt>d".
+_GTK_ACCELERATOR = re.compile(r"(?<!\w)(?:<\w+>)*\w+(?!\w)")
+
+
+def _key_name(description: str) -> str:
+    """Return the key a desktop's trigger description names, as the user reads it.
+
+    GNOME puts GTK accelerators in a sentence, which become GTK's own labels
+    ("Ctrl+Alt+D"); other desktops already send readable text, Hyprland none.
+    """
+    # KDE's Qt names hold words GTK would misread, as "Up" in "Volume Up".
+    if "gnome" not in environment.desktop_names():
+        return description
+    labels = []
+    for accelerator in _GTK_ACCELERATOR.findall(description):
+        # A lone letter is more likely a word, such as "o" in Spanish's "or".
+        if len(accelerator) < 2:
+            continue
+        _ok, key, modifiers = Gtk.accelerator_parse(accelerator)
+        if key:
+            labels.append(Gtk.accelerator_get_label(key, modifiers))
+    return " or ".join(labels) or description
 
 
 def portal_presentation(owner) -> PortalPresentation:
     """Return what a setup view shows for the `PortalShortcuts` session `owner`."""
+    where, lines = _portal_key_setup()
     if owner.status == "ready":
+        name = _key_name(owner.binding)
+        if owner.version >= 2:
+            return PortalPresentation(
+                name or "Your dictation shortcut",
+                "Your desktop manages this shortcut.",
+                action="Change shortcut",
+                ready=True,
+                key=name,
+            )
         return PortalPresentation(
-            owner.binding or "Your dictation shortcut",
-            "Your desktop manages this shortcut."
-            if owner.version >= 2
-            else _in_key_settings("Change this shortcut"),
-            action="Change shortcut" if owner.version >= 2 else None,
-            can_configure=owner.version >= 2,
+            name or "Your dictation shortcut",
+            f"Change this shortcut {where}.",
+            lines=lines,
             ready=True,
+            key=name,
         )
     if owner.status == "needs-key":
+        if owner.version >= 2:
+            return PortalPresentation(
+                "Choose a dictation key",
+                "Your desktop added the shortcut without a key. "
+                f"You can also assign one {where}.",
+                action="Choose a key",
+                lines=lines,
+            )
         return PortalPresentation(
-            "Choose a dictation key",
-            "Your desktop added the shortcut without a key. "
-            + _in_key_settings("You can also assign one")
-            if owner.version >= 2
-            else _in_key_settings("Assign it a key"),
-            action="Choose a key" if owner.version >= 2 else None,
-            can_configure=owner.version >= 2,
+            "Choose a dictation key", f"Assign it a key {where}.", lines=lines
         )
     if owner.status == "unavailable":
+        setup = manual_setup()
         return PortalPresentation(
-            "Bind a dictation key",
-            "Tap your shortcut to start and stop dictation. " + setup_steps(),
-            manual=True,
+            "Bind a dictation key", setup.steps, lines=setup.lines, manual=True
         )
     title, description, action = {
         "checking": (
@@ -210,6 +337,4 @@ def portal_presentation(owner) -> PortalPresentation:
             "Try again",
         ),
     }[owner.status]
-    return PortalPresentation(
-        title, description, action, can_configure=action is not None
-    )
+    return PortalPresentation(title, description, action)

@@ -125,23 +125,6 @@ crash()
     assert "in crash" in stack
 
 
-@pytest.fixture
-def crash_dir(monkeypatch, tmp_path):
-    """Point the crash files at tmp_path, with the hooks restored afterwards."""
-    for name, file in (
-        ("crash_log", "crash.log"),
-        ("previous_crash_log", "crash.prev.log"),
-        ("crash_context", "crash.json"),
-        ("previous_crash_context", "crash.prev.json"),
-    ):
-        monkeypatch.setattr(log, name, tmp_path / file)
-    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
-    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
-    monkeypatch.setattr(log, "_crash_file", None)
-    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
-    return tmp_path
-
-
 # The stack is from the run that just crashed, or has waited in crash.prev.log since an
 # earlier launch for consent to send it; its context travels with it.
 # A crash that saved no context leaves no older one beside its stack.

@@ -49,7 +49,7 @@
 ## How it works
 
 Focus any input field. **Tap your shortcut to start and stop recording**, or choose
-**Hold while you talk** in Settings. Quoth transcribes locally with whisper.cpp and pastes into the focused app.
+**Hold while you talk** in Settings, unless your shortcut runs Quoth's toggle command. Quoth transcribes locally with whisper.cpp and pastes into the focused app.
 
 <p align="center">
   <picture>
@@ -73,7 +73,8 @@ Focus any input field. **Tap your shortcut to start and stop recording**, or cho
 
 Quoth connects to the internet only for:
 
-- **Model downloads** when you choose a speech model.
+- **Model downloads** when you choose a speech model, or when the hardware benchmark
+  needs a model's NPU encoder.
 - **Update checks** (off by default).
 - **Crash reports** (off by default, never containing audio or dictated text; see the [privacy notice](PRIVACY.md)).
 
@@ -204,9 +205,8 @@ Quoth is built with [GTK 4](https://gtk.org),
 [PyGObject](https://gitlab.gnome.org/GNOME/pygobject),
 [GStreamer](https://gstreamer.freedesktop.org),
 [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell),
-[OpenVINO](https://github.com/openvinotoolkit/openvino),
-[ThorVG](https://github.com/thorvg/thorvg) and
-[libportal](https://github.com/flatpak/libportal), on top of whisper.cpp and the
+[OpenVINO](https://github.com/openvinotoolkit/openvino) and
+[ThorVG](https://github.com/thorvg/thorvg), on top of whisper.cpp and the
 Whisper models. It pastes with [wl-clipboard](https://github.com/bugaevc/wl-clipboard),
 [ydotool](https://github.com/ReimuNotMoe/ydotool) and
 [wtype](https://github.com/atx/wtype), and detects speech with

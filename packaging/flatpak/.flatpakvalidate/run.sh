@@ -52,7 +52,6 @@ print("  wrote", dst)
 PY
 cp "$ROOT/packaging/flatpak/"python3-*.yaml "$WORK/"   # runtime + build-only dep includes
 cp "$ROOT/packaging/flatpak/openvino-npu.yaml" "$WORK/"
-cp "$ROOT/packaging/flatpak/pygobject-transfer-full.patch" "$WORK/"
 
 cd "$WORK"
 echo "==> flatpak-builder build + install (org.flatpak.Builder)"

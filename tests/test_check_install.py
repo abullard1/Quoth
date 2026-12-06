@@ -226,6 +226,13 @@ def _fake_install(
         environment / "share/applications/dev.quoth.Quoth.desktop", "[Desktop Entry]\n"
     )
     _write(environment / "share/metainfo/dev.quoth.Quoth.metainfo.xml", "<component/>")
+    # The service file as `make install-data` renders it for this prefix.
+    _command(environment / "bin" / "quoth", "")
+    template = (_ROOT / "data" / "dev.quoth.Quoth.service.in").read_text()
+    _write(
+        environment / "share/dbus-1/services/dev.quoth.Quoth.service",
+        template.replace("@BINDIR@", str(environment / "bin")),
+    )
     _write(
         environment / "share/icons/hicolor/scalable/apps/dev.quoth.Quoth.svg", "<svg/>"
     )
@@ -251,16 +258,15 @@ def _fake_install(
             "openvino/LICENSE",
             "wl-clipboard/COPYING",
             "wl-clipboard/PROTOCOL-NOTICES",
-            "libportal/COPYING",
             "wtype/LICENSE",
             "wtype/PROTOCOL-NOTICES",
             "ydotool/LICENSE",
-            "pygobject/COPYING",
             "intel-npu-driver/LICENSE.md",
             "intel-npu-driver/third-party-programs.txt",
             "intel-npu-compiler/LICENSE",
             "intel-npu-compiler/LICENSE.llvm",
             "level-zero/LICENSE",
+            "libquadmath/COPYING.LIB",
         ):
             _write(environment / "share/licenses" / notice, "license\n")
         # The NPU driver, its loader and its compiler, in the Flatpak's own lib dir.
@@ -297,15 +303,9 @@ def _fake_install(
     _write(site / "certifi" / "__init__.py")
     _write(site / "urllib3" / "__init__.py", '__version__ = "2.8.0"\n')
     shutil.copytree(_FAKE_GI, site / "gi")
-    if channel == "flatpak":
-        # The check requires the Flatpak's own PyGObject, under /app.
-        with (site / "gi" / "__init__.py").open("a") as stream:
-            stream.write(
-                "__file__ = '/app/lib/python3/site-packages/gi/__init__.py'\n"
-                "class _gi: __file__ = '/app/lib/python3/site-packages/gi/_gi.so'\n"
-            )
     sentry_root = package / "_vendor" if channel == "debian" else site
-    sentry_version = "2.73.0" if channel == "arch" else "2.72.0"
+    # Arch may ship a newer SDK than the pin; the .deb and the Flatpak ship the pin.
+    sentry_version = "99.0.0" if channel == "arch" else checker._SENTRY_VERSION
     _write(
         sentry_root / "sentry_sdk" / "__init__.py",
         f'VERSION = "{sentry_version}"\n'
@@ -985,20 +985,6 @@ def test_package_contract_rejects_extra_identity_keys(tmp_path):
     assert "FAIL build identity" in result.stdout
 
 
-@pytest.mark.parametrize("module", ["gi", "_gi"])
-def test_flatpak_rejects_runtime_pygobject(tmp_path, module):
-    python, package = _fake_install(tmp_path, "flatpak")
-    gi_init = package.parent / "gi" / "__init__.py"
-    with gi_init.open("a") as stream:
-        target = "__file__" if module == "gi" else "_gi.__file__"
-        stream.write(f"{target} = '/usr/lib/python3/site-packages/gi/runtime.so'\n")
-
-    result = _run_contract(python, "flatpak")
-
-    assert result.returncode == 1
-    assert "FAIL PyGObject uses bundled ownership fix" in result.stdout
-
-
 @pytest.mark.parametrize(
     ("stdout", "stderr", "returncode", "expected"),
     [
@@ -1444,23 +1430,6 @@ def test_debian_helper_probe_requires_the_bundled_tool(execution_context, tool, 
     assert f"bundled {tool} absent" in detail
 
 
-def test_package_contract_rejects_missing_xdp_session_method(tmp_path):
-    python, package = _fake_install(tmp_path, "flatpak")
-    repository = package.parent / "gi" / "repository" / "__init__.py"
-    repository.write_text(
-        repository.read_text().replace(
-            "configure_shortcuts = configure_shortcuts_finish = close = object()",
-            "configure_shortcuts = configure_shortcuts_finish = object()",
-        )
-    )
-
-    result = _run_contract(python, "flatpak")
-
-    assert result.returncode == 1
-    assert "FAIL Xdp portal API imports" in result.stdout
-    assert "GlobalShortcutsSession.close" in result.stdout
-
-
 def test_package_contract_rejects_unresolved_packaged_dependency(tmp_path):
     python, _package = _fake_install(tmp_path, "debian")
     _command(
@@ -1506,7 +1475,7 @@ _SITE_PACKAGES = (
         ),
         (
             "flatpak",
-            "share/licenses/libportal/COPYING",
+            "share/licenses/ydotool/LICENSE",
             "Flatpak module notices installed",
         ),
         *(
@@ -1514,6 +1483,12 @@ _SITE_PACKAGES = (
             for notice in _FLATPAK_NPU_NOTICES
         ),
         ("flatpak", "share/licenses/quoth/LICENSE.loguru", "Loguru notice"),
+        (
+            "debian",
+            "share/dbus-1/services/dev.quoth.Quoth.service",
+            "D-Bus service file",
+        ),
+        ("arch", "bin/quoth", "D-Bus service file"),
     ],
 )
 def test_package_contract_rejects_missing_installed_resource(
@@ -1541,13 +1516,13 @@ def test_package_contract_rejects_missing_installed_resource(
         (
             "debian",
             "quoth/_vendor/sentry_sdk/__init__.py",
-            'VERSION = "2.73.0"\n',
+            'VERSION = "99.0.0"\n',
             "Sentry SDK version",
         ),
         (
             "arch",
             "quoth/_vendor/sentry_sdk/__init__.py",
-            'VERSION = "2.72.0"\n',
+            f'VERSION = "{checker._SENTRY_VERSION}"\n',
             "no private Sentry SDK copy",
         ),
         (
@@ -1581,6 +1556,20 @@ def test_package_contract_rejects_a_defective_package_file(
 
     assert result.returncode == 1
     assert f"FAIL {label}" in result.stdout
+
+
+def test_package_contract_rejects_a_service_file_for_another_prefix(tmp_path):
+    # A file rendered for /usr would make the bus run a `quoth` this package lacks.
+    python, _package = _fake_install(tmp_path, "flatpak")
+    service = python.parents[1] / "share/dbus-1/services/dev.quoth.Quoth.service"
+    service.write_text(
+        service.read_text().replace(str(python.parent), "/nonexistent/bin")
+    )
+
+    result = _run_contract(python, "flatpak")
+
+    assert result.returncode == 1
+    assert "FAIL D-Bus service file" in result.stdout
 
 
 def test_package_contract_rejects_an_uncompiled_settings_schema(tmp_path):
