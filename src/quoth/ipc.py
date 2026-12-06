@@ -3,7 +3,7 @@
 
 """Quoth's D-Bus surface: reaching the running instance without starting a second app.
 
-`quoth --toggle` serves scripts and existing keybindings. Forwarding the command line
+`quoth --toggle` serves scripts and keybindings that run it. Forwarding the command line
 through GApplication would first import GTK, GStreamer and numpy, a third of a second
 per press, so this module imports only Gio and activates the action through
 `org.freedesktop.Application` directly.
