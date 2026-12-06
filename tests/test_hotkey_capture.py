@@ -101,6 +101,9 @@ def test_the_warning_takes_enter_and_reads_a_new_combination(capture):
     assert capture._dialog.get_child() is warning
     # Enter (evdev 28) activates the focused button instead of becoming the key.
     assert capture._on_key_pressed(None, Gdk.KEY_Return, 36, 0) is False
+    # Shift+Tab (evdev 15) moves back through the buttons.
+    shift = Gdk.ModifierType.SHIFT_MASK
+    assert capture._on_key_pressed(None, Gdk.KEY_ISO_Left_Tab, 23, shift) is False
     capture._on_key_pressed(None, Gdk.KEY_F13, 191, 0)
     assert chosen == ["KEY_F13"]
 

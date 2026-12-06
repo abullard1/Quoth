@@ -43,9 +43,11 @@ _GDK_MODIFIERS = (
     ("SUPER", Gdk.ModifierType.SUPER_MASK),
 )
 # Unmodified, these work the warning's buttons; any other key is a new combination.
+# Shift+Tab arrives as ISO_Left_Tab with Shift held.
 _BUTTON_KEYS = frozenset(
     {
         Gdk.KEY_Tab,
+        Gdk.KEY_ISO_Left_Tab,
         Gdk.KEY_Return,
         Gdk.KEY_KP_Enter,
         Gdk.KEY_space,
@@ -177,7 +179,11 @@ class _HotkeyCapture:
         if keyval == Gdk.KEY_Escape and not self._held_modifiers and unmodified:
             self._dialog.close()
             return True
-        if not self._listening and keyval in _BUTTON_KEYS and unmodified:
+        if (
+            not self._listening
+            and keyval in _BUTTON_KEYS
+            and (unmodified or keyval == Gdk.KEY_ISO_Left_Tab)
+        ):
             return False
         token = token_for_keycode(keycode)
         if token is None:
