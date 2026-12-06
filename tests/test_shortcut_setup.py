@@ -241,8 +241,7 @@ def test_portal_binding_is_desktop_authority(version):
         SimpleNamespace(status="ready", binding="", version=version)
     )
     assert unnamed.title and unnamed.ready
-    assert view.can_configure == (version >= 2)
-    assert bool(view.action) == view.can_configure
+    assert bool(view.action) == (version >= 2)
 
 
 @pytest.mark.parametrize("version", [1, 2])
@@ -254,8 +253,7 @@ def test_portal_shortcut_without_a_key_points_to_the_desktop(monkeypatch, versio
     assert view.title
     assert "your desktop's keyboard settings" in view.description
     assert not view.ready and not view.manual
-    assert view.can_configure == (version >= 2)
-    assert bool(view.action) == view.can_configure
+    assert bool(view.action) == (version >= 2)
 
 
 @pytest.mark.parametrize(
@@ -309,4 +307,4 @@ def test_portal_setup_actions_follow_status(status):
     assert view.manual == (status == "unavailable")
     # Only binding by hand leaves anything to copy on a desktop without config lines.
     assert bool(view.lines) == view.manual
-    assert view.can_configure == (status in {"unbound", "denied", "closed", "error"})
+    assert bool(view.action) == (status in {"unbound", "denied", "closed", "error"})

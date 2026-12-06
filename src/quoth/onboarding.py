@@ -1056,7 +1056,6 @@ class OnboardingAssistant:
             self._portal_shortcut_action.set_visible(info.action is not None)
             if info.action is not None:
                 self._portal_shortcut_action.set_label(info.action)
-            self._portal_shortcut_action.set_sensitive(info.can_configure)
             self._portal_shortcut_modes.set_visible(info.ready)
             for line, row in self._portal_line_rows.items():
                 row.set_visible(line in info.lines)
