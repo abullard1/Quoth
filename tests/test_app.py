@@ -1769,13 +1769,16 @@ class TestRequestToggle:
         app._request_toggle()
 
     def test_a_held_key_is_one_press(self, monkeypatch):
-        # The first repeat after the repeat delay, two close behind, one 0.84 s later.
+        # The first repeat after the repeat delay, two close behind, one 0.84 s later;
+        # then the key is released and pressed again over a second on.
         app = _make_app()
         app._controller.state = RecordingState.IDLE
         for at in (100.0, 100.6, 100.63, 100.66, 101.5):
             self._toggle_at(app, monkeypatch, at)
+        app._controller.state = RecordingState.RECORDING
+        self._toggle_at(app, monkeypatch, 102.6)
         app._controller.start.assert_called_once()
-        app._controller.stop.assert_not_called()
+        app._controller.stop.assert_called_once()
 
     def test_repeats_queued_behind_a_slow_start_are_one_press(self, monkeypatch):
         app = _make_app()
@@ -1795,15 +1798,6 @@ class TestRequestToggle:
         app._request_toggle()
         app._start.assert_called_once()
         app._controller.start.assert_not_called()
-
-    def test_a_press_after_the_key_is_released_counts(self, monkeypatch):
-        app = _make_app()
-        app._controller.state = RecordingState.IDLE
-        self._toggle_at(app, monkeypatch, 100.0)
-        self._toggle_at(app, monkeypatch, 100.6)
-        app._controller.state = RecordingState.RECORDING
-        self._toggle_at(app, monkeypatch, 101.7)
-        app._controller.stop.assert_called_once()
 
 
 class TestScriptCommands:

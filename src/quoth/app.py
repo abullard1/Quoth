@@ -158,7 +158,7 @@ _PASTE_ON_CLIPBOARD = (
 # The notice that the hotkey toggles because the keyboard reports no release.
 _UNHOLDABLE_NOTICE = "quoth-hotkey-hold"
 # A desktop that repeats a held shortcut runs the toggle command on every repeat: the
-# first after its repeat delay, two thirds of a second at most by default, then many a
+# first after its repeat delay, two thirds of a second at most by default, then many per
 # second. A toggle counts only after this long without one, so a held key is one press.
 _TOGGLE_QUIET_S = 1.0
 # The script commands, as `--name` options with their help text.
