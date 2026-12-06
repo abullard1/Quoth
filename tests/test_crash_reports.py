@@ -21,6 +21,7 @@ from quoth import __version__, crash_reports, log
 @pytest.fixture(autouse=True)
 def _fresh_run(monkeypatch):
     monkeypatch.setattr(crash_reports, "_reported", set())
+    monkeypatch.setattr(crash_reports, "_context_warned", False)
     crash_reports._user_directory.cache_clear()
 
 
@@ -394,3 +395,11 @@ def test_a_crash_is_described_by_the_run_that_crashed(report_crash):
 )
 def test_a_native_crash_is_grouped_by_its_cause(stack, cause, report_crash):
     assert report_crash(stack)["fingerprint"] == ["{{ default }}", cause]
+
+
+def test_a_context_that_cannot_be_saved_warns_once(monkeypatch, tmp_path, caplog):
+    caplog.set_level("DEBUG")
+    monkeypatch.setattr(log, "crash_context", tmp_path / "missing" / "crash.json")
+    crash_reports.save_context()
+    crash_reports.save_context()
+    assert [r.levelname for r in caplog.records] == ["WARNING", "DEBUG"]
