@@ -346,3 +346,38 @@ def test_the_saved_context_reads_back_what_quoth_writes(tmp_path, monkeypatch):
     assert written["package"] == os.path.dirname(crash_reports.__file__)
     assert crash_reports._crashed_context() == written
     assert not log.previous_crash_context.exists()
+
+
+@pytest.mark.parametrize(
+    ("stack", "cause"),
+    [
+        ("Fatal Python error: Aborted\n", "Aborted"),
+        (
+            "ggml: ggml.c:12: GGML_ASSERT(x) failed\nFatal Python error: Aborted\n",
+            "ggml.c:12: GGML_ASSERT(x) failed",
+        ),
+        # Two threads failing the same check at once still make one issue.
+        (
+            "ggml: ops.cpp:9: GGML_ASSERT(y) failed\nggml: ops.cpp:9: GGML_ASSERT(y) "
+            "failed\nFatal Python error: Aborted\n",
+            "ops.cpp:9: GGML_ASSERT(y) failed",
+        ),
+    ],
+)
+def test_a_native_crash_is_grouped_by_its_cause(stack, cause, tmp_path, monkeypatch):
+    import sentry_sdk
+
+    sent = []
+    monkeypatch.setattr(
+        sentry_sdk, "capture_event", lambda event, hint: sent.append(event)
+    )
+    monkeypatch.setattr(crash_reports, "_enabled", True)
+    monkeypatch.setattr(log, "previous_crash_log", tmp_path / "crash.prev.log")
+    # The crashed run saved no context, so this run describes it.
+    monkeypatch.setattr(log, "previous_crash_context", tmp_path / "crash.prev.json")
+    log.previous_crash_log.write_text(stack)
+    crash_reports.report_native_crash()
+
+    (event,) = sent
+    assert event["fingerprint"] == ["{{ default }}", cause]
+    assert event["release"] == crash_reports._context()["release"]
