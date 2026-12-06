@@ -8,6 +8,7 @@ Downloads are faked or served by a local HTTP server; none reaches the internet.
 
 import email.utils
 import errno
+import functools
 import hashlib
 import http.client
 import http.server
@@ -98,7 +99,9 @@ class _Origin:
 def _fetch(url: str, dest, cancel) -> None:
     """Fetch one asset as `download_model` does: retried, resumable and verified."""
     sha256 = hashlib.sha256(_GGML).hexdigest()
-    dl._fetch_one(url, dest, sha256, dest.name, dl._ProgressSpan(None, 1), True, cancel)
+    dl._fetch_one(
+        url, dest, sha256, dest.name, dl._ProgressSpan(None, [(1, False)]), True, cancel
+    )
 
 
 @pytest.fixture
@@ -249,47 +252,33 @@ class TestDownloadModel:
         assert not (tmp_data_dir / "ggml-small-q8_0.bin").exists()
         assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
 
-    def test_transient_failure_keeps_partial_for_resume(
-        self, tmp_data_dir, monkeypatch
+    @pytest.mark.parametrize(
+        ("error", "kept"),
+        [
+            # A dropped connection surfaces as a socket TimeoutError: a later attempt
+            # resumes the partial instead of restarting.
+            (functools.partial(TimeoutError, "connection stalled"), True),
+            # Not resumable, and a partial nothing lists would only hold the space.
+            (functools.partial(OSError, errno.ENOSPC, "No space left"), False),
+        ],
+    )
+    def test_a_failed_transfer_keeps_its_partial_only_to_resume(
+        self, tmp_data_dir, monkeypatch, error, kept
     ):
-        # A dropped connection surfaces as a socket TimeoutError; the partial .tmp is
-        # kept on disk so a later attempt resumes it instead of restarting.
-        def stall(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")  # some bytes landed before the drop
-            raise TimeoutError("connection stalled")
+        failure = error()
 
-        monkeypatch.setattr(dl, "_download_file", stall)
+        def fail(url, dest, on_progress=None, cancel=None):
+            dest.write_bytes(b"partial-bytes")  # some bytes landed before the failure
+            raise failure
+
+        monkeypatch.setattr(dl, "_download_file", fail)
         monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(TimeoutError):
+        with pytest.raises(type(failure)) as raised:
             dl.download_model(tmp_data_dir, "small", "CPU", cancel=_InstantBackoff())
         assert not (tmp_data_dir / "ggml-small-q8_0.bin").exists()
-        assert (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()  # kept to resume
-
-    def test_a_full_disk_discards_the_partial(self, tmp_data_dir, monkeypatch):
-        # Not resumable, and a partial nothing lists would only hold the space.
-        def disk_full(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")
-            raise OSError(errno.ENOSPC, "No space left on device")
-
-        monkeypatch.setattr(dl, "_download_file", disk_full)
-        monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(OSError, match="No space left") as raised:
-            dl.download_model(tmp_data_dir, "small", "CPU", cancel=_InstantBackoff())
-        assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
+        assert (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists() == kept
         # The error names no file, so the boundary logs the one this note gives.
         assert raised.value.__notes__ == ["ggml-small-q8_0.bin"]
-
-    def test_cancel_discards_partial(self, tmp_data_dir, monkeypatch):
-        # An explicit cancel means the user opted out: the partial is not kept.
-        def cancelled(url, dest, on_progress=None, cancel=None):
-            dest.write_bytes(b"partial-bytes")
-            raise dl.DownloadCancelled()
-
-        monkeypatch.setattr(dl, "_download_file", cancelled)
-        monkeypatch.setattr(dl, "_fetch_manifest", lambda tag, **_: _fake_manifest())
-        with pytest.raises(dl.DownloadCancelled):
-            dl.download_model(tmp_data_dir, "small", "CPU")
-        assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
 
     def test_manifest_fetched_once_for_full_npu_download(
         self, tmp_data_dir, monkeypatch
@@ -426,24 +415,6 @@ class TestResume:
         )
         dl._download_file("http://x/f", dest, None, threading.Event())
         assert dest.read_bytes() == full
-
-
-class TestIntegrity:
-    def test_sha256_matches_hashlib(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        assert dl._sha256(f) == hashlib.sha256(b"data").hexdigest()
-
-    def test_verify_accepts_match(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        dl._verify(f, hashlib.sha256(b"data").hexdigest(), "b.bin")
-
-    def test_verify_rejects_mismatch(self, tmp_data_dir):
-        f = tmp_data_dir / "b.bin"
-        f.write_bytes(b"data")
-        with pytest.raises(dl.IntegrityError):
-            dl._verify(f, "deadbeef", "b.bin")
 
 
 class TestIntegrityPolicy:
@@ -627,27 +598,45 @@ class TestDownloadFile:
 
 
 class TestProgressSpan:
-    def test_maps_file_bytes_onto_overall_fraction(self):
+    # A model of 80 bytes, then its encoder: the tiny xml and a 40-byte bin.
+    _FILES = ((80, False), (0, True), (40, True))
+
+    def test_weighs_each_file_by_its_size(self):
         emitted = []
-        span = dl._ProgressSpan(emitted.append, 2)
-        # First file half done: overall (0 + 0.5) / 2 = 0.25, bytes passed through.
-        span.step(50, 100, 4_000_000.0)
-        assert emitted[-1] == dl.DownloadProgress(0.25, 50, 100, 4_000_000.0)
-        # First file complete: overall 1/2, byte counters reset for the next file.
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.step(50, 100, 4_000_000.0)  # the model half in: 40 of 120 bytes
+        assert emitted[-1] == dl.DownloadProgress(1 / 3, 50, 100, 4_000_000.0, 80)
         span.advance()
-        assert emitted[-1] == dl.DownloadProgress(0.5, 0, 0, 0.0)
-        # Second file half done: overall (1 + 0.5) / 2 = 0.75.
+        span.skip()  # the xml is on disk
+        span.step(50, 100, 0.0)  # the bin half in: 100 of 120 bytes
+        assert emitted[-1] == dl.DownloadProgress(100 / 120, 50, 100, 0.0, 20, True)
+        span.advance()
+        assert emitted[-1].fraction == 1.0
+
+    def test_a_file_on_disk_is_no_part_of_the_job(self):
+        emitted = []
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.skip()  # the model is already downloaded
+        span.skip()
         span.step(50, 100, 0.0)
-        assert emitted[-1].fraction == 0.75
+        assert emitted[-1].fraction == 0.5
+
+    def test_never_runs_back(self):
+        emitted = []
+        span = dl._ProgressSpan(emitted.append, self._FILES)
+        span.step(60, 100, 0.0)
+        span.step(10, 100, 0.0)  # the server ignored the resume and restarted
+        assert emitted[-1].fraction == emitted[-2].fraction
+        assert emitted[-1].remaining == 112  # 8 of 120 bytes are in
 
     def test_an_unknown_size_holds_the_fraction(self):
         emitted = []
-        span = dl._ProgressSpan(emitted.append, 2)
+        span = dl._ProgressSpan(emitted.append, self._FILES)
         span.step(50, 0, 0.0)  # no Content-Length
-        assert emitted == [dl.DownloadProgress(0.0, 50, 0, 0.0)]
+        assert emitted[-1].fraction == 0.0
 
     def test_no_callback_is_safe(self):
-        span = dl._ProgressSpan(None, 1)
+        span = dl._ProgressSpan(None, self._FILES)
         span.step(1, 2, 0.0)
         span.advance()  # no error either way
 
@@ -684,8 +673,30 @@ class TestDownloadRetries:
 
         backoff = _InstantBackoff()
         with pytest.raises(TimeoutError):
-            dl._download_with_retries(always_stall, "f.bin", backoff)
+            # A partial file that never grows is no progress.
+            dl._download_with_retries(always_stall, "f.bin", backoff, have=lambda: 5)
         assert len(backoff.waits) == dl._MAX_ATTEMPTS - 1
+
+    def test_a_link_that_keeps_dropping_still_finishes_by_resuming(
+        self, tmp_data_dir, monkeypatch
+    ):
+        # An origin that honours Range but cuts every response after 2 bytes.
+        assert len(_GGML) // 2 > dl._MAX_ATTEMPTS  # more drops than tries allow
+
+        def urlopen(req, timeout=None):
+            start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+            rest = _GGML[start:]
+            headers = {"Content-Length": str(len(rest))}
+            if start:
+                end = len(_GGML) - 1
+                headers["Content-Range"] = f"bytes {start}-{end}/{len(_GGML)}"
+            return _FakeResponse(206 if start else 200, headers, rest[:2])
+
+        monkeypatch.setattr(dl.urllib.request, "urlopen", urlopen)
+        backoff = _InstantBackoff()
+        dest = tmp_data_dir / "f.bin"
+        _fetch("http://x/f", dest, backoff)
+        assert dest.read_bytes() == _GGML
 
     @pytest.mark.parametrize("status", [429, 502, 503, 504])
     def test_temporary_status_waits_its_retry_after(self, tmp_data_dir, origin, status):

@@ -25,7 +25,7 @@ The import contract in `pyproject.toml` sorts every module into six tiers (`entr
 - **Appearance**: overlay themes live in `theme.py` (Pill or Orb layouts), while app skins are colour-only and separate (`skin.py` and `brand.py`).
 - **Privacy boundaries**: `crash_reports.py` (opt-in) is the only module permitted to touch `sentry_sdk`, and `log.py` keeps transcript text off disk.
 
-**Flow**: hotkey press/release (native evdev, Flatpak GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
+**Flow**: hotkey press/release (native evdev where Quoth can read the keyboard, else the GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
 
 ## Critical Invariants (DO NOT BREAK)
 
@@ -58,7 +58,6 @@ These guard against crashes, memory corruption and lost dictations.
 - **Paste**: `wl-copy` (wl-clipboard) puts the text on the clipboard, then `ydotool` (kernel `uinput`, needing `/dev/uinput` access; 1.x also needs `ydotoold`, which Quoth starts unless one runs) or `wtype` (the compositor's virtual keyboard) sends Shift+Insert. Neither types text. Native installs try ydotool first; the Flatpak does once the host's `/dev/uinput` is writable.
 - **OpenVINO**: optional; runs the encoder on an Intel NPU. GPU acceleration is Vulkan through GGML.
 - **ThorVG** (`libthorvg`): renders onboarding's Lottie animations, built into `lib/` by `make vendor-thorvg`. Without it the animations draw nothing and onboarding still works.
-- **libportal**: the Flatpak's GlobalShortcuts session and its Background portal request for launch at login; the Flatpak bundles it with GIR support.
 
 ## Development Commands
 

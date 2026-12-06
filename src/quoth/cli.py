@@ -3,7 +3,7 @@
 
 """The `quoth` command.
 
-Kept free of GTK so a keybinding's `quoth --toggle` can hand the toggle to a
+Kept free of GTK so `quoth --toggle` can hand the toggle to a
 running instance over D-Bus and exit before the app's imports are paid; only
 when no instance answers does it load the application, which then either
 becomes the instance or has GIO forward the option to one that appeared.

@@ -24,6 +24,7 @@ from loguru import logger
 from quoth import calibration, paths
 from quoth.accel import BackendResolution, backend_for, resolve_backend
 from quoth.hardware import available_devices, fingerprint
+from quoth.models import needs_openvino_encoder
 
 if TYPE_CHECKING:
     from quoth.models import ModelManager
@@ -84,6 +85,18 @@ def provision_for(model: str, preference: str, model_mgr: ModelManager) -> str:
     if preference == "auto" and "NPU" in available_devices():
         return "NPU"
     return resolve_for(model, preference, model_mgr, assume_encoder=True).device
+
+
+def missing_encoders(
+    models: list[str], devices: list[str], model_mgr: ModelManager
+) -> list[tuple[str, str]]:
+    """Return the `(model, device)` cells that lack the OpenVINO encoder they need."""
+    return [
+        (m, d)
+        for d in devices
+        for m in models
+        if needs_openvino_encoder(d, m) and not model_mgr.has_openvino(m)
+    ]
 
 
 def expects_slow_compile(model: str, device: str) -> bool:

@@ -26,6 +26,7 @@ class ModelInfo:
     name: str
     label: str  # the name the UI shows; `name` stays the file and log identifier
     ggml_size_mb: int  # decimal megabytes, the unit GLib.format_size shows
+    encoder_size_mb: int  # the OpenVINO encoder's two files, likewise
     has_openvino_encoder: bool  # whether an Intel-NPU OpenVINO encoder exists
     supports_translation: bool  # whether Whisper's translate-to-English task works
     description: str
@@ -34,13 +35,14 @@ class ModelInfo:
 # The OpenVINO encoder is the extra asset the NPU path needs. `large-v3-turbo` shares
 # large-v3's encoder and is unusably slow on CPU alone.
 AVAILABLE_MODELS = [
-    ModelInfo("tiny", "Tiny", 44, True, True, "Fastest, lower accuracy"),
-    ModelInfo("base", "Base", 82, True, True, "Balanced speed and accuracy"),
-    ModelInfo("small", "Small", 264, True, True, "Higher accuracy, slower on CPU"),
+    ModelInfo("tiny", "Tiny", 44, 17, True, True, "Fastest, lower accuracy"),
+    ModelInfo("base", "Base", 82, 41, True, True, "Balanced speed and accuracy"),
+    ModelInfo("small", "Small", 264, 177, True, True, "Higher accuracy, slower on CPU"),
     ModelInfo(
         "large-v3-turbo",
         "Turbo",
         874,
+        1275,
         True,
         False,
         "High accuracy; best with a GPU or NPU (large-v3-turbo)",
