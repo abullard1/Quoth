@@ -92,6 +92,11 @@ class PortalShortcuts:
         return self._binding
 
     @property
+    def restore(self) -> bool:
+        """Whether a restart binds again: the desktop holds or held the shortcut."""
+        return self._restore
+
+    @property
     def version(self) -> int:
         """The portal's GlobalShortcuts version, 0 until probed.
 
