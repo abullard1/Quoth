@@ -7,8 +7,8 @@ Clicking "Run" in the Hardware acceleration settings opens this modal, which wal
 Prepare -> Measure -> Result. It is a view only: the engine is
 `RecordingController.calibrate`, reached through the injected `start` and `cancel`
 callbacks; the composition root owns the run and pushes progress and the result back
-through `advance()` and `finish()`. The result copy comes from
-`calibration.speed_label` and `verdict`.
+through `advance()` and `finish()`. The speeds, the verdict and each model's result
+line come from `calibration`.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from loguru import logger
 from quoth import brand, calibration
 from quoth.animation import DotField
 from quoth.calibration import CellResult, DoneFn, ProgressFn, Report
-from quoth.models import model_label
+from quoth.models import AVAILABLE_MODELS, model_label
 
 _OUTER_GUTTER = 24
 
@@ -36,8 +36,9 @@ class BenchmarkDialog(Adw.Dialog):
 
     It is driven by `start(models, devices, on_progress, on_done) -> bool`, which begins
     a run over the cells it displays (False if the engine is busy), and `cancel()`; the
-    app pushes results back through `advance` and `finish`. `models` must be non-empty:
-    the caller (`app._open_benchmark`) guards the "no model installed" case.
+    app pushes results back through `advance` and `finish`. `models` are the downloaded
+    models the run measures, and must be non-empty: the caller (`app._open_benchmark`)
+    guards the "no model installed" case. The result lists every catalogue model.
     """
 
     def __init__(
@@ -315,7 +316,7 @@ class BenchmarkDialog(Adw.Dialog):
             )
 
     def finish(self, report: Report | None) -> None:
-        """Render the verdict and per-model winners when the run ends or is cancelled.
+        """Render the verdict and a row per catalogue model when the run ends.
 
         A `report` of None means the whole run raised, shown as an explicit failure.
         """
@@ -330,7 +331,7 @@ class BenchmarkDialog(Adw.Dialog):
         measured = self._done_count if self._cancelled else total
         if self._cancelled:
             for cell in self._cells[self._done_count :]:
-                self._cell_status[cell].set_label("Not measured")
+                self._cell_status[cell].set_label(calibration.NOT_MEASURED)
         if report is None:
             heading = "Benchmark failed"
             verdict = (
@@ -342,22 +343,9 @@ class BenchmarkDialog(Adw.Dialog):
         self._result_heading.set_label(heading)
         self._verdict.set_label(verdict)
         self._result_list.remove_all()
-        for model in self._models:
-            if model not in won:
-                continue
-            device, ms = won[model]
-            row = Adw.ActionRow(
-                title=model_label(model), subtitle=f"Fastest on your {device}"
-            )
-            star = Gtk.Image.new_from_icon_name("starred-symbolic")
-            star.add_css_class("accent")
-            row.add_prefix(star)
-            speed = Gtk.Label(label=calibration.speed_label(ms))
-            speed.set_wrap(True)
-            speed.add_css_class("dim-label")
-            speed.add_css_class("numeric")
-            row.add_suffix(speed)
-            self._result_list.append(row)
+        if report is not None:
+            for info in AVAILABLE_MODELS:
+                self._result_list.append(self._result_row(info.name, won, measured))
         brand.pointer_cursors(self._result_list)
         self._done.set_label("Close" if report is None else "Done")
         self.set_title("Benchmark failed" if report is None else "Benchmark complete")
@@ -365,6 +353,34 @@ class BenchmarkDialog(Adw.Dialog):
         if not self._result_announced:
             self._verdict.announce(verdict, Gtk.AccessibleAnnouncementPriority.MEDIUM)
             self._result_announced = True
+
+    def _result_row(
+        self, model: str, won: dict[str, tuple[str, float]], measured: int
+    ) -> Gtk.Widget:
+        """Build one model's result row from the first `measured` cells of the run.
+
+        A model that is not downloaded stays in the list, dimmed, so the result never
+        reads as if it failed. The row stays sensitive, as keyboard focus and screen
+        readers skip insensitive rows and would miss the hint.
+        """
+        row = Adw.ActionRow(
+            title=model_label(model),
+            subtitle=calibration.model_result(
+                model, won, self._models, self._devices, measured
+            ),
+        )
+        if model in won:
+            star = Gtk.Image.new_from_icon_name("starred-symbolic")
+            star.add_css_class("accent")
+            row.add_prefix(star)
+            speed = Gtk.Label(label=calibration.speed_label(won[model][1]))
+            speed.set_wrap(True)
+            speed.add_css_class("dim-label")
+            speed.add_css_class("numeric")
+            row.add_suffix(speed)
+        elif model not in self._models:
+            row.add_css_class("dim-label")
+        return row
 
     def _on_closed(self, *_args) -> None:
         """Stop the sweep when the dialog closes mid-run.
