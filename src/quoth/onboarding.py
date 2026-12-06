@@ -86,7 +86,9 @@ _SHORTCUT_ROOMY = "min-width: 760sp and min-height: 680sp"
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
-_READY_MARK_PX = 128
+# The About dialog's size, small enough that the page fits the default window with
+# the download's progress and the support note.
+_READY_MARK_PX = 96
 _PRIVACY_RING_PX = 220
 _PRIVACY_ROOMY = "min-width: 700sp and min-height: 500sp"
 # The copy arriving after the mark lands: each line rises a little as it fades
