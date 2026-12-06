@@ -75,7 +75,7 @@ def register(
     cancellable: Gio.Cancellable,
     done: Callable[[GLib.Error | None], None],
 ) -> None:
-    """Name this unsandboxed process to the portal as `app_id`, first on a `connect`ion.
+    """Name this unsandboxed process `app_id`: the first call on a `connect` connection.
 
     `done` gets None once the portal knows it (also when already named, or when an
     older portal has no registry), else the error.
