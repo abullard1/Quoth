@@ -1747,7 +1747,7 @@ class TestActivation:
             (
                 _spec(PortalShortcuts, status="unavailable", binding=""),
                 None,
-                ("gapplication action dev.quoth.Quoth toggle",),
+                (TOGGLE_COMMAND,),
             ),
         ],
         ids=["portal", "listener", "toggle", "failed-listener", "no-portal"],

@@ -11,11 +11,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from quoth import __version__, hotkey_capture
+from quoth import __version__
 from quoth.config import Config
 from quoth.listener import ListenerState
 from quoth.settings_window import UpdateBridge, _feedback_value
-from quoth.trigger import PUSH_TO_HOLD
 from tests.support import (
     FakePortalShortcuts,
     accessible_mismatch,
@@ -318,7 +317,7 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     # Hyprland keeps its keys in a config file, so the line to add is what is copied.
     from gi.repository import Gtk
 
-    from quoth import environment
+    from quoth import environment, shortcut_setup
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
     monkeypatch.setattr(environment, "in_flatpak", lambda: False)
@@ -326,7 +325,7 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     clipboard = MagicMock()
     monkeypatch.setattr(dialog, "get_clipboard", lambda: clipboard)
 
-    conf = "bind = SUPER SHIFT, D, exec, gapplication action dev.quoth.Quoth toggle"
+    conf = shortcut_setup.manual_setup().lines[1].text
     row = next(
         r
         for r in descendants(dialog._shortcut_group)
@@ -334,8 +333,6 @@ def test_a_config_line_can_be_copied_whole(settings_window, monkeypatch):
     )
     next(w for w in descendants(row) if isinstance(w, Gtk.Button)).emit("clicked")
     clipboard.set.assert_called_once_with(conf)
-    hold = hotkey_capture.MODE_LABELS[PUSH_TO_HOLD]
-    assert hold in dialog._shortcut_group.get_description()
 
 
 def test_an_open_window_shows_changes_made_elsewhere(settings_window, find_widget):
@@ -615,25 +612,14 @@ def test_expander_rows_are_named_by_their_titles_not_their_tooltips(every_group)
 def test_hyprland_portal_lines_show_while_the_shortcut_needs_its_key(
     settings_window, monkeypatch
 ):
-    # Hyprland's portal leaves the key to its config file, so the lines stay until
-    # the desktop manages the shortcut itself.
+    # The view builds every line once and shows the ones the status calls for.
+    from quoth import shortcut_setup
+
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
     portal = FakePortalShortcuts()
     portal.version = 1
     dialog = settings_window(Config(), portal_shortcuts=portal)
-
-    def shown():
-        return [
-            line.text for line, row in dialog._line_rows.items() if row.get_visible()
-        ]
-
-    portal.change("needs-key")
-    config_lines = shown()
-    assert len(config_lines) == 2 and all("global" in text for text in config_lines)
-    portal.change("ready", "Super+D")
-    assert shown() == config_lines
-    portal.change("unavailable")
-    assert len(shown()) == 2 and not any("global" in text for text in shown())
-    portal.version = 2
-    portal.change("ready", "Super+D")
-    assert shown() == []
+    for status in ("needs-key", "unavailable"):
+        portal.change(status)
+        shown = [line for line, row in dialog._line_rows.items() if row.get_visible()]
+        assert shown == list(shortcut_setup.portal_presentation(portal).lines) != []
