@@ -284,26 +284,17 @@ class EngineSection:
         row.set_visible(True)
 
     def _confirm_clear_cache(self) -> None:
-        dialog = Adw.AlertDialog(
-            heading="Clear NPU cache?",
-            body=(
-                "Removes prepared NPU model files to free disk space. Downloaded models and "
-                "benchmark results are kept. The next time a model needs NPU preparation, "
-                "loading it may take longer."
-            ),
+        brand.confirm(
+            self._window,
+            "Clear NPU cache?",
+            "Removes prepared NPU model files to free disk space. Downloaded models and "
+            "benchmark results are kept. The next time a model needs NPU preparation, "
+            "loading it may take longer.",
+            "Clear",
+            self._clear_cache,
         )
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("clear", "Clear")
-        dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_clear_cache_response)
-        dialog.connect("map", brand.pointer_cursors)
-        dialog.present(self._window)
 
-    def _on_clear_cache_response(self, _dialog, response: str) -> None:
-        if response != "clear":
-            return
+    def _clear_cache(self) -> None:
         try:
             cleared = self._cal_bridge.clear_cache()
         except OSError as e:

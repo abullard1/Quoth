@@ -7,7 +7,7 @@ Renders the selected app skin into GTK's Adwaita colour roles plus the brand's o
 classes (keycap, buttons, headlines, artwork pages), and reloads on dark,
 high-contrast and reduced-motion changes. Also holds the pointer-cursor binding and
 the hand-laid status column and action row that onboarding and the benchmark dialog
-share.
+share, and the confirmation Settings asks before a destructive change.
 """
 
 from __future__ import annotations
@@ -478,3 +478,28 @@ def action_row(buttons: list[Gtk.Button]) -> Gtk.Box:
         button.add_css_class("pill")
         row.append(button)
     return row
+
+
+def confirm(
+    window: Gtk.Widget,
+    heading: str,
+    body: str,
+    verb: str,
+    on_confirm: Callable[[], None],
+) -> None:
+    """Ask before a destructive change; `on_confirm` runs only when `verb` is chosen."""
+    response = verb.lower()
+    dialog = Adw.AlertDialog(heading=heading, body=body)
+    dialog.add_response("cancel", "Cancel")
+    dialog.add_response(response, verb)
+    dialog.set_response_appearance(response, Adw.ResponseAppearance.DESTRUCTIVE)
+    dialog.set_default_response("cancel")
+    dialog.set_close_response("cancel")
+
+    def answered(_dialog, answer: str) -> None:
+        if answer == response:
+            on_confirm()
+
+    dialog.connect("response", answered)
+    dialog.connect("map", pointer_cursors)
+    dialog.present(window)

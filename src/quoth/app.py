@@ -1837,7 +1837,7 @@ class QuothApp(Adw.Application):
             on_hotkey_capture=self._set_hotkey_capture,
             theme_bridge=ThemeBridge(
                 presets=list_presets(),
-                user_themes=lambda: list_user_themes(self._user_theme_dir),
+                shelf=lambda: list_user_themes(self._user_theme_dir),
                 current=lambda: identify_theme(self._theme_path, self._user_theme_dir),
                 theme_of=lambda tid: theme_from_id(tid, self._user_theme_dir),
                 live=lambda: self._theme,
@@ -1847,7 +1847,7 @@ class QuothApp(Adw.Application):
             ),
             skin_bridge=SkinBridge(
                 presets=skin.list_presets(),
-                user_skins=self._skins.user_skins,
+                shelf=self._skins.user_skins,
                 current=self._skins.current,
                 skin_of=self._skins.skin_of,
                 apply=self._skins.apply,

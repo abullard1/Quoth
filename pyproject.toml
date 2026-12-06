@@ -190,7 +190,7 @@ layers = [
     # The composition root.
     "app",
     # What the user sees and reads: windows, drawing and their copy, GTK or not.
-    "about : animation : backdrop : benchmark_dialog : brand : download_format : easing : engine_section : hotkey_capture : motion : onboarding : optimize : orb : overlay : overlay_section : pill_render : pill_view : presentation : progress : settings_window : shortcut_setup : skin_section : tray : try_it : typing_setup",
+    "about : animation : backdrop : benchmark_dialog : brand : download_format : easing : engine_section : hotkey_capture : motion : onboarding : optimize : orb : overlay : overlay_section : pill_render : pill_view : presentation : progress : settings_window : shelf_picker : shortcut_setup : skin_section : tray : try_it : typing_setup",
     # GTK-free logic that the views drive.
     "calibration : downloads : prepare : recording : resolution : settings : update_notifier",
     # The OS, the desktop, native libraries and the network.
