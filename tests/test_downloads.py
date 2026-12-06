@@ -441,30 +441,32 @@ class TestEncoderFetch:
         return EncoderFetch(
             _coord(fake),
             [("base", "NPU"), ("small", "NPU")],
-            on_progress=lambda model, fraction: events.append((model, fraction)),
+            on_progress=lambda model, progress: events.append((model, progress)),
             on_done=lambda: events.append(("done", None)),
         )
 
-    def test_progress_never_runs_back_and_ends_once(self):
+    def test_progress_spans_every_encoder_by_size(self):
         fake, events = FakeDownload(), []
         self._fetch(fake, events)
         assert [(c.model, c.device) for c in fake.calls] == [("base", "NPU")]
 
         progress = downloader.DownloadProgress
-        # As the job reports it: the weights already on disk, the xml, then the bin.
-        for job, done, total in [
-            (1 / 3, 0, 0),
-            (2 / 3, 9, 9),
-            (0.8, 4, 10),
-            (1, 10, 10),
-        ]:
-            fake.calls[0].on_progress(progress(job, done, total, 0.0))
+        for job in (0.0, 0.5, 1.0):
+            fake.calls[0].on_progress(progress(job, 0, 0, 0.0))
         fake.calls[0].on_done()
+        fake.calls[1].on_progress(progress(0.0, 0, 0, 0.0))
         fake.calls[1].on_done()
 
-        base = [fraction for model, fraction in events if model == "base"]
-        assert base == sorted(base) and 1.0 not in base  # 1.0 waits for the last
-        assert events[-2:] == [("small", 1.0), ("done", None)]
+        # Base's 41 MB encoder is under a fifth of the 218 MB both encoders weigh.
+        shown = [(model, round(p.fraction, 2)) for model, p in events[:-1]]
+        assert shown == [
+            ("base", 0.0),
+            ("base", 0.09),
+            ("base", 0.19),
+            ("small", 0.19),
+            ("small", 1.0),
+        ]
+        assert events[-1] == ("done", None)
 
     @pytest.mark.parametrize(
         "end",

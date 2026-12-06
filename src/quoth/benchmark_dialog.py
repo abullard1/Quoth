@@ -26,6 +26,8 @@ from loguru import logger
 from quoth import brand, calibration
 from quoth.animation import DotField
 from quoth.calibration import CellResult, Report, StartFn
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from quoth.models import model_label, needs_openvino_encoder
 
 _OUTER_GUTTER = 24
@@ -290,22 +292,22 @@ class BenchmarkDialog(Adw.Dialog):
         self._set_current("Stopping after this measurement…")
         self._cancel()
 
-    def fetching(self, model: str, fraction: float) -> None:
-        """Show `model`'s NPU encoder downloading; 1.0 ends every download."""
+    def fetching(self, model: str, progress: DownloadProgress) -> None:
+        """Show `model`'s NPU encoder downloading; a fraction of 1.0 ends them all."""
         if self._closed or self._cancelled:
             return
         # Nothing is measured while files download.
         for status in self._cell_status.values():
             status.set_label("Waiting")
-        if fraction >= 1.0:
+        if progress.fraction >= 1.0:
             self._bar.set_fraction(0.0)
             self._show_next(0)
             return
         for cell in self._cells:
             if cell[0] == model and needs_openvino_encoder(cell[1], model):
-                self._cell_status[cell].set_label(f"Downloading {fraction:.0%}")
-        self._bar.set_fraction(fraction)
-        self._set_current(calibration.fetching_label(model))
+                self._cell_status[cell].set_label("Downloading")
+        self._bar.set_fraction(progress.fraction)
+        self._set_current(format_download_progress(progress))
 
     def _show_next(self, done: int) -> None:
         cell = self._cells[done]

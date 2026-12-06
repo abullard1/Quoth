@@ -34,6 +34,8 @@ from quoth import brand, calibration
 from quoth.animation import DotField
 from quoth.calibration import CellResult, StartFn
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from quoth.models import model_label
 from quoth.progress import SmoothProgressBar
 
@@ -218,11 +220,11 @@ class OptimizePage:
         # rather than sitting at zero through the long first (compile) measurement.
         self._bar.trickle_to(1 / len(self._cells))
 
-    def _fetching(self, model: str, fraction: float) -> None:
+    def _fetching(self, _model: str, progress: DownloadProgress) -> None:
         if self._cancelled:
             return
-        if fraction < 1.0:
-            self._set_current(calibration.fetching_label(model))
+        if progress.fraction < 1.0:
+            self._set_current(format_download_progress(progress))
         else:
             self._set_current(calibration.measuring_label(*self._cells[0]))
 

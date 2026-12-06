@@ -16,12 +16,12 @@ from __future__ import annotations
 import errno
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from loguru import logger
 
 from quoth import downloader
-from quoth.models import model_label, needs_openvino_encoder
+from quoth.models import MODELS_BY_NAME, model_label, needs_openvino_encoder
 from quoth.scheduler import guarded
 
 
@@ -261,9 +261,9 @@ class DownloadCoordinator:
 class EncoderFetch:
     """Fetch, from creation, the encoder each `(model, device)` cell lacks, one by one.
 
-    `on_progress(model, fraction)` reaches 1.0 once, as the last model ends, then
-    `on_done()` runs; a model whose encoder failed stays without one. Main thread
-    only.
+    `on_progress(model, progress)` reports the file in flight with a fraction across
+    every encoder, weighed by size, that reaches 1.0 as the last model ends; then
+    `on_done()` runs. A model whose encoder failed stays without one. Main thread only.
     """
 
     def __init__(
@@ -271,11 +271,13 @@ class EncoderFetch:
         coordinator: DownloadCoordinator,
         cells: list[tuple[str, str]],
         *,
-        on_progress: Callable[[str, float], None],
+        on_progress: Callable[[str, downloader.DownloadProgress], None],
         on_done: Callable[[], None],
     ):
         self._coordinator = coordinator
         self._todo = list(cells)
+        self._total_mb = sum(_encoder_mb(model) for model, _ in cells)
+        self._ended_mb = 0  # the encoders of the models already ended
         self._on_progress = on_progress
         self._on_done = on_done
         self._subscription: Subscription | None = None
@@ -297,20 +299,23 @@ class EncoderFetch:
         self._subscription = self._coordinator.start_or_join(
             model,
             device,
-            on_progress=lambda p: self._file_progress(model, p),
+            on_progress=lambda p: self._on_progress(model, self._overall(model, p)),
             on_done=self._ended,
             on_error=lambda _message: self._ended(),
         )
 
-    def _file_progress(self, model: str, progress: downloader.DownloadProgress) -> None:
-        # Follow the file in flight: the encoder's bin is nearly all the transfer.
-        # A finished file's last tick is skipped so the bar never runs back.
-        if progress.downloaded < progress.total:
-            self._on_progress(model, progress.downloaded / progress.total)
+    def _overall(self, model: str, progress: downloader.DownloadProgress):
+        done = self._ended_mb + progress.fraction * _encoder_mb(model)
+        return replace(progress, fraction=done / self._total_mb)
 
     def _ended(self) -> None:
         # A failed encoder does not fail its request; the downloader logs it.
         model, _device = self._todo.pop(0)
+        self._ended_mb += _encoder_mb(model)
         if not self._todo:
-            self._on_progress(model, 1.0)
+            self._on_progress(model, downloader.DownloadProgress(1.0, 0, 0, 0.0))
         self._next()
+
+
+def _encoder_mb(model: str) -> int:
+    return MODELS_BY_NAME[model].encoder_size_mb

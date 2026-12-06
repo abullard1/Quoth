@@ -7,6 +7,8 @@ from unittest.mock import Mock
 
 from quoth.calibration import Report
 from quoth.config import Config
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import FakeBenchmark, accessible_mismatch, shown_texts
 
 
@@ -177,9 +179,10 @@ def test_npu_encoders_download_first_and_a_failure_says_what_to_do(display):
     benchmark = FakeBenchmark()
     page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
     page._start()
-    benchmark.on_fetch("small", 0.5)
-    assert page._current.get_label() == calibration.fetching_label("small")
-    benchmark.on_fetch("small", 1.0)
+    progress = DownloadProgress(0.5, 5, 10, 0.0, encoder=True)
+    benchmark.on_fetch("small", progress)
+    assert page._current.get_label() == format_download_progress(progress)
+    benchmark.on_fetch("small", DownloadProgress(1.0, 0, 0, 0.0))
     assert page._current.get_label() == calibration.measuring_label("small", "NPU")
 
     failed = calibration.CellResult(False, skipped=True)
@@ -201,7 +204,7 @@ def test_a_skip_during_the_download_leaves_optimize_available(display):
         cancel=lambda: benchmark.finish(Report("fp", {})),
     )
     page._start()
-    benchmark.on_fetch("small", 0.5)
+    benchmark.on_fetch("small", DownloadProgress(0.5, 5, 10, 0.0))
     page._skip()
     assert page._optimize.get_sensitive()
 
@@ -214,13 +217,12 @@ def test_closing_without_a_run_leaves_other_runs_alone(display):
 
 
 def test_a_download_already_running_shows_at_once_after_a_skip(display):
-    from quoth import calibration
-
     benchmark = FakeBenchmark()
+    progress = DownloadProgress(0.5, 5, 10, 0.0, encoder=True)
 
     def joined(models, devices, on_fetch, on_progress, on_done):
         benchmark(models, devices, on_fetch, on_progress, on_done)
-        on_fetch("small", 0.5)  # catching up with a transfer already running
+        on_fetch("small", progress)  # catching up with a transfer already running
         return True
 
     page = _optimize_page(devices=["NPU", "CPU"], start=joined)
@@ -228,4 +230,4 @@ def test_a_download_already_running_shows_at_once_after_a_skip(display):
     page._skip()
     benchmark.finish(None)
     page._start()
-    assert page._current.get_label() == calibration.fetching_label("small")
+    assert page._current.get_label() == format_download_progress(progress)

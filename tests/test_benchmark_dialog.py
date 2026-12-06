@@ -13,6 +13,8 @@ from gi.repository import Adw, Gdk, Gtk
 
 from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import descendants, join_thread, settle, wait_until
 
 _INTRO = (
@@ -324,13 +326,14 @@ def test_npu_encoders_download_before_the_run_measures(display):
     )
     dialog._on_run()
 
-    dialog.fetching("small", 0.25)
+    progress = DownloadProgress(0.25, 10_000_000, 41_000_000, 0.0, encoder=True)
+    dialog.fetching("small", progress)
     labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
-    assert labels[("small", "NPU")] == "Downloading 25%"
+    assert labels[("small", "NPU")] == "Downloading"
     assert "Measuring…" not in labels.values()
-    assert dialog._current.get_label() == calibration.fetching_label("small")
+    assert dialog._current.get_label() == format_download_progress(progress)
 
-    dialog.fetching("small", 1.0)
+    dialog.fetching("small", DownloadProgress(1.0, 0, 0, 0.0))
     assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
     assert dialog._current.get_label().startswith(
         calibration.measuring_label("base", "NPU")
@@ -339,12 +342,13 @@ def test_npu_encoders_download_before_the_run_measures(display):
 
 def test_a_joined_download_reports_before_the_run_starts(display):
     def start(models, devices, on_fetch, _on_progress, _on_done):
-        on_fetch("base", 0.6)  # catching up with a transfer already running
+        # Catching up with a transfer already running.
+        on_fetch("base", DownloadProgress(0.6, 6, 10, 0.0, encoder=True))
         return True
 
     dialog = _dialog(devices=["NPU", "CPU"], start=start)
     dialog._on_run()
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading 60%"
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading"
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):

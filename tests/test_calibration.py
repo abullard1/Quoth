@@ -488,7 +488,6 @@ class TestMeasuringLabel:
 
 
 def test_the_npu_download_copy():
-    assert cal.fetching_label("small") == "Downloading the NPU encoder for Small…"
     assert cal.SKIPPED_LABEL == "Couldn't download"
     assert cal.MISSING_NOTE == (
         "The NPU wasn't measured because its encoder couldn't be downloaded. Run the "
