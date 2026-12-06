@@ -9,12 +9,13 @@ that takes a new user from "what is this" to their first dictation: Welcome -> T
 model step: the schema's default model starts downloading as onboarding opens, and the
 picker lives in Settings, so the flow never asks a question a new user cannot answer.
 
-The spine is an Adw.NavigationView. The shortcut and ready steps are channel-specific:
-a desktop portal owns the key in supported sandboxes, native channels use evdev, and the
-manual fallback guides binding `quoth --toggle`; an external binding is confirmed live
-when it fires (`notify_toggle_detected`, called by app.py). The one-time uinput
-setup is not a step: once onboarding ends, `typing_setup.TypingSetupDialog` offers it
-where the Flatpak lacks host /dev/uinput access.
+The spine is an Adw.NavigationView. The shortcut and ready steps follow the hotkey's
+source: Quoth's own key listener where it can read the keyboard, else the desktop
+portal's shortcut, whose page guides binding the toggle command where the desktop has no
+portal; an external binding is confirmed live when it fires (`notify_toggle_detected`,
+called by app.py). The one-time uinput setup is not a step: once onboarding ends,
+`typing_setup.TypingSetupDialog` offers it where the Flatpak lacks host /dev/uinput
+access.
 """
 
 from __future__ import annotations
@@ -55,7 +56,6 @@ from quoth.calibration import StartFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
 from quoth.downloads import DownloadCoordinator, Subscription
-from quoth.listener import keyboard_available
 from quoth.models import MODELS_BY_NAME, ModelManager
 from quoth.optimize import OptimizePage
 from quoth.recording import RecordingController
@@ -81,6 +81,7 @@ _INTRO_ASPECT = 492 / 1072
 # The Shortcut page's bigger cap once there is room both ways. Its size names are CSS
 # classes on the column, which brand.py sizes the cap from.
 _SHORTCUT_ROOMY = "min-width: 760sp and min-height: 680sp"
+_SHORTCUT_WIDTH = 840
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
@@ -218,7 +219,7 @@ class OnboardingAssistant:
         self._portal_shortcut_page: Adw.StatusPage | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
         self._portal_shortcut_modes: Gtk.Box | None = None
-        self._portal_manual_command: Gtk.Box | None = None
+        self._portal_line_rows: dict[shortcut_setup.ConfigLine, Gtk.Box] = {}
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
@@ -797,33 +798,23 @@ class OnboardingAssistant:
     def _build_shortcut(self) -> Adw.NavigationPage:
         if self._portal_shortcuts is not None:
             return self._build_shortcut_portal()
-        if keyboard_available(self._config.hotkey):
-            return self._build_shortcut_native()
-        return self._build_shortcut_sandbox()
+        return self._build_shortcut_native()
 
     def _build_shortcut_native(self) -> Adw.NavigationPage:
-        """Build the native shortcut page: the real key presses the cap on screen.
+        """Build the native shortcut page: the real key presses the caps on screen.
 
-        The page acts out the chosen mode (tap or hold), a ring leaving the cap for as
+        The page acts out the chosen mode (tap or hold), a ring leaving the caps for as
         long as dictation would listen.
         """
-        # A boxed keycap, not a ShortcutLabel, which renders US-QWERTY; hotkey_label
-        # follows the user's keymap.
-        self._shortcut_keys = Gtk.Label(
-            label=hotkey_capture.hotkey_label(self._config.hotkey)
-        )
-        self._shortcut_keys.add_css_class("title-1")
-        self._keycap = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self._keycap.add_css_class("quoth-keycap")
-        self._keycap.append(self._shortcut_keys)
-        # The halo fills the overlay and the cap sits inset by its reach, so the
+        self._keycaps = hotkey_capture.Keycaps(self._config.hotkey)
+        # The halo fills the overlay and the caps sit inset by its reach, so the
         # rings have room of their own and never reach the title below.
-        self._keycap.set_margin_start(HALO_REACH_PX)
-        self._keycap.set_margin_end(HALO_REACH_PX)
-        self._keycap.set_margin_top(HALO_REACH_PX)
-        self._keycap.set_margin_bottom(HALO_REACH_PX)
+        self._keycaps.set_margin_start(HALO_REACH_PX)
+        self._keycaps.set_margin_end(HALO_REACH_PX)
+        self._keycaps.set_margin_top(HALO_REACH_PX)
+        self._keycaps.set_margin_bottom(HALO_REACH_PX)
         self._halo = Halo(brand.KEYCAP_CORNER_PX, motion_enabled=self._motion_enabled)
-        cap = Gtk.Overlay(child=self._keycap)
+        cap = Gtk.Overlay(child=self._keycaps)
         cap.add_overlay(self._halo)
         cap.set_margin_top(24 - HALO_REACH_PX)
 
@@ -845,7 +836,12 @@ class OnboardingAssistant:
             lambda *_: hotkey_capture.capture_hotkey(self._win, self._on_hotkey_chosen),
         )
         column.append(change)
-        status = Adw.Clamp(maximum_size=brand.STATUS_WIDTH, child=column)
+        # Wider than the text column, so a shortcut of three or four keys fits one line.
+        status = Adw.Clamp(
+            maximum_size=_SHORTCUT_WIDTH,
+            tightening_threshold=_SHORTCUT_WIDTH,
+            child=column,
+        )
 
         nxt = Gtk.Button(label="Continue")
         nxt.add_css_class("suggested-action")
@@ -887,7 +883,7 @@ class OnboardingAssistant:
         if self._key_down:
             return True  # the key repeating while held
         self._key_down = True
-        self._keycap.add_css_class("pressed")
+        self._keycaps.set_pressed(True)
         self._demo_hotkey(pressed=True)
         return True
 
@@ -897,7 +893,7 @@ class OnboardingAssistant:
         ):
             return
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._demo_hotkey(pressed=False)
 
     def _demo_hotkey(self, pressed: bool) -> None:
@@ -933,7 +929,7 @@ class OnboardingAssistant:
         self._listening = False
         self._halo.stop()
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._shortcut_lead.set_label(
             "Hold it now." if self._config.mode == PUSH_TO_HOLD else "Tap it now."
         )
@@ -970,25 +966,8 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._shortcut_keys.set_label(hotkey_capture.hotkey_label(name))
+        self._keycaps.set_hotkey(name)
         self._reset_shortcut_demo()
-
-    def _build_shortcut_sandbox(self) -> Adw.NavigationPage:
-        status = Adw.StatusPage(
-            title="Bind a key to dictate",
-            description=shortcut_setup.setup_steps(),
-        )
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self._append_command(box)
-        self._append_open_settings(box)
-
-        self._shortcut_status = Gtk.Label(
-            label="Waiting: press your new key to test it…", wrap=True
-        )
-        self._shortcut_status.add_css_class("dim-label")
-        box.append(self._shortcut_status)
-        status.set_child(box)
-        return self._chrome("Shortcut", status, self._skip_and_continue())
 
     def _build_shortcut_portal(self) -> Adw.NavigationPage:
         status = Adw.StatusPage()
@@ -1000,10 +979,12 @@ class OnboardingAssistant:
 
         modes = self._mode_toggles()
         box.append(modes)
-        self._portal_manual_command = self._append_command(box)
+        self._portal_line_rows = self._append_lines(
+            box, shortcut_setup.portal_setup_lines()
+        )
         self._portal_manual_open = self._append_open_settings(box)
 
-        self._shortcut_status = Gtk.Label(wrap=True)
+        self._shortcut_status = Gtk.Label(wrap=True, visible=False)
         self._shortcut_status.add_css_class("dim-label")
         box.append(self._shortcut_status)
         status.set_child(box)
@@ -1015,31 +996,41 @@ class OnboardingAssistant:
         self._refresh_portal_shortcut()
         return self._chrome("Shortcut", status, actions)
 
-    def _append_command(self, box: Gtk.Box) -> Gtk.Box:
-        """Append the toggle command, selectable, beside a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
-        cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        cmd_row.set_halign(Gtk.Align.CENTER)
-        cmd_label = Gtk.Label(label=command, selectable=True)
-        cmd_label.add_css_class("monospace")
-        copy = Gtk.Button(
-            icon_name="edit-copy-symbolic",
-            tooltip_text="Copy command",
-            valign=Gtk.Align.CENTER,
-        )
-        copy.add_css_class("flat")
-        copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy command"])
-        copy.connect("clicked", lambda _button: self._copy_command(command))
-        cmd_row.append(cmd_label)
-        cmd_row.append(copy)
-        box.append(cmd_row)
-        return cmd_row
+    def _append_lines(
+        self, box: Gtk.Box, lines: tuple[shortcut_setup.ConfigLine, ...]
+    ) -> dict[shortcut_setup.ConfigLine, Gtk.Box]:
+        """Append each line, selectable, beside a button that copies it."""
+        rows = {}
+        for line in lines:
+            caption = Gtk.Label(label=line.caption)
+            caption.add_css_class("dim-label")
+            caption.add_css_class("caption")
+            row = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=2,
+                tooltip_text=line.note or None,
+            )
+            row.append(caption)
+            line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            line_box.set_halign(Gtk.Align.CENTER)
+            row.append(line_box)
+            label = Gtk.Label(label=line.text, selectable=True, wrap=True)
+            label.add_css_class("monospace")
+            line_box.append(label)
+            line_box.append(brand.copy_button(line.text, self._copy))
+            box.append(row)
+            rows[line] = row
+        return rows
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
-        """Append a button opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Append a button that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.manual_setup().launchers:
             return None
-        open_btn = Gtk.Button(label="Open keyboard settings", halign=Gtk.Align.CENTER)
+        open_btn = Gtk.Button(
+            label=shortcut_setup.OPEN_SETTINGS_LABEL,
+            tooltip_text=shortcut_setup.COMMAND_NOTE,
+            halign=Gtk.Align.CENTER,
+        )
         open_btn.connect("clicked", self._on_open_keyboard_settings)
         box.append(open_btn)
         return open_btn
@@ -1074,30 +1065,45 @@ class OnboardingAssistant:
             self._portal_shortcut_action.set_visible(info.action is not None)
             if info.action is not None:
                 self._portal_shortcut_action.set_label(info.action)
-            self._portal_shortcut_action.set_sensitive(info.can_configure)
             self._portal_shortcut_modes.set_visible(info.ready)
-            self._portal_manual_command.set_visible(info.manual)
+            for line, row in self._portal_line_rows.items():
+                row.set_visible(line in info.lines)
             if self._portal_manual_open is not None:
                 self._portal_manual_open.set_visible(info.manual)
-            self._shortcut_status.set_visible(info.ready or info.manual)
-            if not self._shortcut_confirmed and (info.ready or info.manual):
-                self._shortcut_status.set_label(
-                    "Waiting: press your new key to test it…"
-                )
+            # The status speaks wherever there is a key to test or a command to copy.
+            if not (info.ready or info.manual or info.lines):
+                self._show_shortcut_status("")
+            elif not self._shortcut_confirmed and (info.ready or info.manual):
+                self._show_shortcut_status("Waiting: press your new key to test it…")
         self._refresh_ready()
+
+    def _show_shortcut_status(self, text: str) -> None:
+        """Show `text` as the shortcut status, hiding the status while it is empty."""
+        self._shortcut_status.set_label(text)
+        self._shortcut_status.set_visible(bool(text))
 
     def _say_shortcut_status(self, text: str) -> None:
         """Show `text` as the shortcut status and read it out, as a toast would be."""
-        self._shortcut_status.set_label(text)
+        self._show_shortcut_status(text)
         self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
-    def _copy_command(self, command: str) -> None:
-        self._win.get_clipboard().set(command)
+    def _copy(self, text: str) -> None:
+        self._win.get_clipboard().set(text)
         if not self._shortcut_confirmed:
-            self._say_shortcut_status("Copied. Now bind it in your keyboard settings.")
+            self._say_shortcut_status("Copied. Follow the steps above to bind it.")
 
     def _on_open_keyboard_settings(self, _btn: Gtk.Button) -> None:
-        if not shortcut_setup.open_keyboard_settings():
+        self._win.get_clipboard().set(shortcut_setup.TOGGLE_COMMAND)
+        if not self._shortcut_confirmed:
+            self._say_shortcut_status(
+                "Command copied. Paste it into the new shortcut, then press your key "
+                "to test it."
+            )
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # The launcher reports seconds later, when the key may already work.
+        if not (self._closed or self._finished or self._shortcut_confirmed):
             self._say_shortcut_status(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def notify_toggle_detected(self) -> None:
@@ -1299,9 +1305,11 @@ class OnboardingAssistant:
         self._ready_title.set_label("You're all set!")
         if self._portal_shortcuts is not None:
             info = shortcut_setup.portal_presentation(self._portal_shortcuts)
-            if info.ready:
-                desc = f"Quoth is ready. Shortcut: {info.title}. Use it any time to dictate."
-            elif info.manual and self._shortcut_confirmed:
+            if info.key:
+                desc = (
+                    f"Quoth is ready. Shortcut: {info.key}. Use it any time to dictate."
+                )
+            elif info.ready or (info.manual and self._shortcut_confirmed):
                 desc = (
                     "Quoth is ready. Press the shortcut you bound to start dictating."
                 )
@@ -1310,16 +1318,9 @@ class OnboardingAssistant:
                     "Quoth is ready. Set up your dictation shortcut in Settings before "
                     "you start."
                 )
-        elif keyboard_available(self._config.hotkey):
+        else:
             key = hotkey_capture.hotkey_label(self._config.hotkey)
             desc = f"Quoth is ready. Press {key} any time to dictate."
-        elif self._shortcut_confirmed:
-            desc = "Quoth is ready. Press the shortcut you bound to start dictating."
-        else:
-            desc = (
-                "Quoth is ready. Set up your dictation shortcut in Settings before you "
-                "start."
-            )
         self._ready_description.set_label(desc)
 
     def _native_overlay_hint(self) -> Gtk.Widget:

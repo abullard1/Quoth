@@ -327,7 +327,8 @@ class _ProgressSpan:
             self._emit(self._done, 0, 0, 0.0, encoder)
 
     def _emit(self, done, downloaded, total, bytes_per_sec, encoder):
-        # A server that ignores a resume restarts its file from zero; the bar holds.
+        # A server that ignores a resume restarts its file from zero: the bar holds,
+        # while the bytes left count what is actually still to come.
         self._fraction = max(self._fraction, done / self._total if self._total else 1.0)
         self._cb(
             DownloadProgress(
@@ -335,7 +336,7 @@ class _ProgressSpan:
                 downloaded,
                 total,
                 bytes_per_sec,
-                round(self._total * (1 - self._fraction)),
+                round(self._total - done),
                 encoder,
             )
         )

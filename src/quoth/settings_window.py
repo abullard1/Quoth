@@ -124,7 +124,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_unsubscribe: Callable[[], None] | None = None
         self._portal_shortcut_row: Adw.ActionRow | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
-        self._manual_shortcut_row: Adw.ActionRow | None = None
+        self._line_rows: dict[shortcut_setup.ConfigLine, Adw.ActionRow] = {}
         self._manual_open_row: Adw.ActionRow | None = None
         # Update surfaces (only built when the app supplies a bridge).
         self._update_bridge = update_bridge
@@ -200,7 +200,8 @@ class SettingsWindow(Adw.PreferencesWindow):
         general = self._add_page("_General", "preferences-system-symbolic")
 
         # Dictation: the key, the model that listens, the microphone it hears through.
-        # The portal owns sandbox shortcuts; native controls follow the live listener.
+        # The portal owns the shortcut where Quoth can't read the keyboard; elsewhere
+        # the controls follow the live listener.
         if self._portal_shortcuts is not None:
             self._build_portal_shortcut_group(dictation)
         else:
@@ -427,20 +428,20 @@ class SettingsWindow(Adw.PreferencesWindow):
 
     def _build_shortcut_group(self, page: Adw.PreferencesPage):
         """Offer a desktop shortcut when native keyboard capture is unavailable."""
+        setup = shortcut_setup.manual_setup()
         group = Adw.PreferencesGroup(
-            title="Dictation shortcut",
-            description=shortcut_setup.setup_steps(),
+            title="Dictation shortcut", description=setup.steps
         )
         self._shortcut_group = group
         page.add(group)
-        self._add_command_row(group)
+        self._add_line_rows(group, setup.lines)
         self._add_open_settings_row(group)
 
     def _build_portal_shortcut_group(self, page: Adw.PreferencesPage) -> None:
         group = Adw.PreferencesGroup(title="Dictation shortcut")
         page.add(group)
 
-        # The desktop describes the binding, as in GNOME's "Press <Super>d".
+        # The title is text from the desktop, which may hold "<" or "&": never markup.
         row = Adw.ActionRow(
             use_markup=False,
             tooltip_text="Once set, works in every app while Quoth is running",
@@ -453,7 +454,9 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_shortcut_action = action
 
         self._add_mode_row(group, "How the shortcut controls recording")
-        self._manual_shortcut_row = self._add_command_row(group)
+        self._line_rows = self._add_line_rows(
+            group, shortcut_setup.portal_setup_lines()
+        )
         self._manual_open_row = self._add_open_settings_row(group)
 
     def _add_mode_row(self, group: Adw.PreferencesGroup, subtitle: str) -> None:
@@ -470,38 +473,40 @@ class SettingsWindow(Adw.PreferencesWindow):
         group.add(mode_row)
         self._mode_row = mode_row
 
-    def _add_command_row(self, group: Adw.PreferencesGroup) -> Adw.ActionRow:
-        """Add the toggle command with a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
-        cmd_row = Adw.ActionRow(
-            title=command,
-            subtitle="Bind this command to a key",
-            tooltip_text="If Quoth isn't running, the command only starts it",
-        )
-        cmd_row.add_css_class("monospace")
-        copy = Gtk.Button(
-            icon_name="edit-copy-symbolic",
-            valign=Gtk.Align.CENTER,
-            tooltip_text="Copy command",
-        )
-        copy.add_css_class("flat")
-        copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy command"])
-        copy.connect("clicked", lambda _button: self._copy_command(command))
-        cmd_row.add_suffix(copy)
-        group.add(cmd_row)
-        return cmd_row
+    def _add_line_rows(
+        self,
+        group: Adw.PreferencesGroup,
+        lines: tuple[shortcut_setup.ConfigLine, ...],
+    ) -> dict[shortcut_setup.ConfigLine, Adw.ActionRow]:
+        """Add a row per line, each with a button that copies it."""
+        rows = {}
+        for line in lines:
+            # A property row: the caption names the line, which is the selectable value.
+            row = Adw.ActionRow(
+                use_markup=False,
+                subtitle_selectable=True,
+                tooltip_text=line.note or None,
+            )
+            # Set once markup is off, or Pango parses any `<` or `&` in the line.
+            row.set_title(line.caption)
+            row.set_subtitle(line.text)
+            row.add_css_class("property")
+            row.add_css_class("monospace")
+            row.add_suffix(brand.copy_button(line.text, self._copy))
+            group.add(row)
+            rows[line] = row
+        return rows
 
     def _add_open_settings_row(
         self, group: Adw.PreferencesGroup
     ) -> Adw.ActionRow | None:
-        """Add a row opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Add a row that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.manual_setup().launchers:
             return None
         open_row = Adw.ActionRow(
-            title="Open keyboard settings",
-            tooltip_text=(
-                "Opens the desktop's keyboard settings, where shortcuts are added"
-            ),
+            title=shortcut_setup.OPEN_SETTINGS_LABEL,
+            subtitle=shortcut_setup.TOGGLE_COMMAND,
+            tooltip_text=shortcut_setup.COMMAND_NOTE,
             activatable=True,
         )
         open_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
@@ -516,18 +521,24 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._portal_shortcut_action.set_visible(info.action is not None)
         if info.action is not None:
             self._portal_shortcut_action.set_label(info.action)
-        self._portal_shortcut_action.set_sensitive(info.can_configure)
         self._mode_row.set_visible(info.ready)
-        self._manual_shortcut_row.set_visible(info.manual)
+        for line, row in self._line_rows.items():
+            row.set_visible(line in info.lines)
         if self._manual_open_row is not None:
             self._manual_open_row.set_visible(info.manual)
 
-    def _copy_command(self, command: str):
-        self.get_clipboard().set(command)
-        self.show_toast("Command copied")
+    def _copy(self, text: str):
+        self.get_clipboard().set(text)
+        self.show_toast("Copied")
 
     def _on_open_keyboard_settings(self, _row):
-        if not shortcut_setup.open_keyboard_settings():
+        self.get_clipboard().set(shortcut_setup.TOGGLE_COMMAND)
+        self.show_toast("Command copied. Paste it into the new shortcut.")
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # The launcher reports seconds later, when this window may have closed.
+        if self.get_visible():
             self.show_toast(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def _build_feedback_group(self, page: Adw.PreferencesPage):

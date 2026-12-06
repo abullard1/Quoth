@@ -22,6 +22,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -69,7 +70,7 @@ from quoth.engine_section import CalibrationBridge, fallback_note
 from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
 from quoth.languages import LANGUAGES, default_from_locale
-from quoth.listener import KeyListener, ListenerState, evdev_available
+from quoth.listener import KeyListener, ListenerState, keyboard_available
 from quoth.models import AVAILABLE_MODELS, ModelManager, model_label
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
@@ -97,6 +98,7 @@ from quoth.resolution import (
 from quoth.scheduler import GLibScheduler
 from quoth.settings import ModelSwitcher
 from quoth.settings_window import SettingsWindow, UpdateBridge, UsageInfo
+from quoth.shortcut_setup import TOGGLE_COMMAND
 from quoth.skin_runtime import SkinRuntime
 from quoth.skin_section import SkinBridge
 from quoth.sound import SoundPlayer
@@ -157,6 +159,10 @@ _PASTE_ON_CLIPBOARD = (
 )
 # The notice that the hotkey toggles because the keyboard reports no release.
 _UNHOLDABLE_NOTICE = "quoth-hotkey-hold"
+# A desktop that repeats a held shortcut runs the toggle command on every repeat: the
+# first after its repeat delay, two thirds of a second at most by default, then many per
+# second. A toggle counts only after this long without one, so a held key is one press.
+_TOGGLE_QUIET_S = 1.0
 # The script commands, as `--name` options with their help text.
 _SCRIPT_COMMANDS = {
     "start": "Start dictation",
@@ -185,7 +191,7 @@ class QuothApp(Adw.Application):
             "25 seconds, or the command line is wrong; and with 2 when it is not "
             "running or there is no session bus.\n\n"
             "Examples:\n"
-            "  quoth --toggle      Bind this to a desktop shortcut\n"
+            "  quoth --toggle      Toggle dictation, starting Quoth if needed\n"
             "  quoth --background  Add this to your startup programs\n"
             "  quoth --status      Print idle, recording or transcribing\n\n"
             f"Scripting and settings: {SCRIPTING_URL}\n"
@@ -306,6 +312,8 @@ class QuothApp(Adw.Application):
         self._controller: RecordingController | None = None
         self._listener: KeyListener | None = None
         self._shutting_down = False
+        # When the last toggle arrived, whether or not it counted.
+        self._last_toggle_at = float("-inf")
         # Devices whose fallback was announced; once per launch is enough.
         self._noted_fallbacks: set[str] = set()
         self._portal_shortcuts: PortalShortcuts | None = None
@@ -360,8 +368,8 @@ class QuothApp(Adw.Application):
         self._config.seed("language", default_from_locale())
         _log_native_discovery()
         for name, activate in (
-            # The hotkey's action. `quoth --toggle` reaches it over D-Bus (see ipc.py)
-            # or, failing that, through do_command_line; both route the same way.
+            # The hotkey's action. The shortcut command and `quoth --toggle` reach it
+            # over D-Bus, the latter falling back to do_command_line; both route alike.
             ("toggle", lambda *_: self._request_toggle()),
             # Exported parameterless over D-Bus, as GNOME's app menu and Background Apps
             # require to quit through it; otherwise they close windows or kill Quoth.
@@ -491,8 +499,13 @@ class QuothApp(Adw.Application):
             notify=self._notify_preparing,
             withdraw=lambda: self.withdraw_notification("quoth-preparing"),
         )
-        # The Flatpak's hotkey source, once the engine its presses drive exists.
-        if environment.in_flatpak():
+        # The hotkey, once the engine its presses drive exists: Quoth reads the keyboard
+        # itself where it can, and elsewhere asks the desktop's shortcut portal. Where
+        # the desktop has none, the setup views offer the toggle command.
+        if not keyboard_available():
+            logger.info(
+                "No readable input device; asking the desktop's shortcut portal"
+            )
             self._portal_shortcuts = PortalShortcuts(
                 lambda: self._on_hotkey(True),
                 lambda: self._on_hotkey(False),
@@ -675,7 +688,10 @@ class QuothApp(Adw.Application):
                 device,
                 outcome.name,
             )
-        elif self._portal_shortcuts is not None:
+        elif (
+            self._portal_shortcuts is not None
+            and self._portal_shortcuts.status != "unavailable"
+        ):
             logger.success(
                 "Quoth ready ({}): desktop shortcut {} ({})",
                 self._device,
@@ -694,22 +710,18 @@ class QuothApp(Adw.Application):
             )
         else:
             logger.success(
-                "Quoth ready ({}): dictate with `quoth --toggle` (bind it to a key)",
+                "Quoth ready ({}): dictate with `{}` (bind it to a key)",
                 self._device,
+                TOGGLE_COMMAND,
             )
 
     def _start_listener(self):
-        """Start native key capture; Flatpak's shortcut session has its own owner."""
+        """Start native key capture, unless the portal's shortcut is the hotkey."""
         if (
             self._shutting_down
             or self._portal_shortcuts is not None
             or self._listener is not None
         ):
-            return
-        if not evdev_available():
-            logger.warning(
-                "evdev hotkey listener unavailable; dictate with `quoth --toggle`"
-            )
             return
         try:
             candidate = KeyListener(
@@ -814,13 +826,10 @@ class QuothApp(Adw.Application):
             ):
                 self._notify_shortcut_setup()
             return
-        if status not in {"ready", "needs-key", "denied", "closed", "unbound"}:
-            return
-        # The desktop keeps a shortcut it accepted without a key, and binding a known
-        # shortcut again opens no dialog, so launch re-binds it too.
-        enabled = status in {"ready", "needs-key"}
-        if self._config.portal_shortcut_enabled != enabled:
-            self._config.portal_shortcut_enabled = enabled
+        # The next launch binds again what this session would bind on a restart.
+        restore = self._portal_shortcuts.restore
+        if self._config.portal_shortcut_enabled != restore:
+            self._config.portal_shortcut_enabled = restore
 
     def _on_portal_lost(self):
         # Onboarding shows the session's state itself.
@@ -839,10 +848,11 @@ class QuothApp(Adw.Application):
         )
 
     def _on_hotkey(self, pressed: bool, mode: str | None = None) -> None:
-        """Act on a press or release from a hotkey, `--toggle` or a script command.
+        """Act on a press or release from a hotkey, the toggle action or a script.
 
-        `--toggle` and scripts tap in any mode. While onboarding a press confirms the
-        shortcut, and while transcribing it cancels; otherwise `hotkey_action` decides.
+        The toggle action and scripts tap in any mode. While onboarding a press confirms
+        the shortcut, and while transcribing it cancels; otherwise `hotkey_action`
+        decides.
         """
         if self._shutting_down:
             return
@@ -896,15 +906,23 @@ class QuothApp(Adw.Application):
         """Handle a toggle from outside, such as a keybinding or `gapplication action`.
 
         Once Quoth has started it is a hotkey tap; before that, it is what starts Quoth.
-        Runs on the main thread either way.
+        A toggle within `_TOGGLE_QUIET_S` of the last is a held key's repeat and does
+        nothing. Runs on the main thread.
         """
-        if self._controller is None:
-            # Started quietly: a window would take focus from the field to dictate into.
-            logger.debug("IPC: toggle before start, starting")
-            self._start()
-        else:
-            logger.debug("IPC: toggle received")
-            self._on_hotkey(True, TAP_TO_TOGGLE)
+        try:
+            if time.monotonic() - self._last_toggle_at < _TOGGLE_QUIET_S:
+                logger.debug("IPC: toggle ignored as a repeat")
+            elif self._controller is None:
+                # Started quietly: a window would take focus from the field to
+                # dictate into.
+                logger.debug("IPC: toggle before start, starting")
+                self._start()
+            else:
+                logger.debug("IPC: toggle received")
+                self._on_hotkey(True, TAP_TO_TOGGLE)
+        finally:
+            # Timed from when this toggle is done: repeats queue behind a slow start.
+            self._last_toggle_at = time.monotonic()
 
     def _script_state(self) -> RecordingState:
         """Return the state scripts see.
@@ -1556,6 +1574,8 @@ class QuothApp(Adw.Application):
         Settings is the dialog's parent and where the benchmarked status then shows.
         """
         self.withdraw_notification("quoth-calibrate")
+        # The notification can outlive Quoth, and its button then bus-starts one.
+        self._start()
         self._show_settings()
         # Running onboarding comes forward instead; it has its own Optimize step.
         if self._settings_window is not None:

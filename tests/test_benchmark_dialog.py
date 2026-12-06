@@ -26,6 +26,15 @@ _BUSY = "Quoth is busy. Wait for the current operation to finish, then try again
 _RESULT_HEADING = "Benchmark results"
 
 
+def _result_rows(dialog):
+    """Return each result row as `(title, subtitle, dimmed)`."""
+    return [
+        (row.get_title(), row.get_subtitle(), row.has_css_class("dim-label"))
+        for row in descendants(dialog._result_list)
+        if isinstance(row, Adw.ActionRow)
+    ]
+
+
 def _dialog(
     *,
     models=None,
@@ -259,13 +268,6 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         start=lambda *_args: True,
         motion_enabled=False,
     )
-    report = Report(
-        "fp",
-        {
-            "base|GPU": CellResult(True, 20.0),
-            "small|GPU": CellResult(True, 30.0),
-        },
-    )
 
     try:
         window.present()
@@ -277,7 +279,8 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         wait_until(lambda: dialog.get_child().get_height() > prepare_height)
         measure_height = dialog.get_child().get_height()
 
-        dialog.finish(report)
+        # A failed run lists no models, so its result stage is the shortest.
+        dialog.finish(None)
         wait_until(lambda: dialog.get_child().get_height() < measure_height)
         result_height = dialog.get_child().get_height()
 
@@ -380,7 +383,7 @@ def test_completed_untimed_cell_differs_from_unattempted_cell(display):
     cancelled.assert_called_once_with()
     assert dialog._cell_status[("base", "NPU")].get_label() == "No result"
     assert dialog._cell_status[("base", "GPU")].get_label() == speed_label(10.0)
-    assert dialog._cell_status[("base", "CPU")].get_label() == "Not measured"
+    assert dialog._cell_status[("base", "CPU")].get_label() == calibration.NOT_MEASURED
     assert dialog._verdict.get_label().startswith("Based on 2 of 3 measurements. ")
     assert _RESULT_HEADING in [
         widget.get_label()
@@ -474,7 +477,6 @@ def test_zero_winner_result_uses_neutral_heading(display):
         "The benchmark didn't finish. Quoth will use a safe default."
     )
     assert dialog._field.state == "idle"
-    assert dialog._result_list.get_first_child() is None
 
 
 def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(display):
@@ -494,30 +496,57 @@ def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(displa
 def test_result_rows_name_each_models_fastest_device_and_speed(display):
     dialog = _dialog(models=["base", "small"], devices=["NPU", "GPU", "CPU"])
 
-    dialog.finish(
-        Report(
-            "fp",
-            {
-                "base|NPU": CellResult(True, 20.0),
-                "base|GPU": CellResult(True, 25.0),
-                "small|NPU": CellResult(True, 50.0),
-                "small|GPU": CellResult(True, 40.0),
-            },
-        )
+    report = Report(
+        "fp",
+        {
+            "base|NPU": CellResult(True, 20.0),
+            "base|GPU": CellResult(True, 25.0),
+            "small|NPU": CellResult(True, 50.0),
+            "small|GPU": CellResult(True, 40.0),
+        },
     )
+    dialog.finish(report)
 
-    rows = [
-        (row.get_title(), row.get_subtitle())
-        for row in descendants(dialog._result_list)
-        if isinstance(row, Adw.ActionRow)
-    ]
     speeds = [
         widget.get_label()
         for widget in descendants(dialog._result_list)
         if isinstance(widget, Gtk.Label) and widget.get_label().endswith("realtime")
     ]
-    assert rows == [("Base", "Fastest on your NPU"), ("Small", "Fastest on your GPU")]
+    won = calibration.winners(report)
+    assert _result_rows(dialog) == [
+        (
+            title,
+            calibration.model_result(m, won, ["base", "small"], dialog._devices, 6),
+            dim,
+        )
+        for m, title, dim in [
+            ("tiny", "Tiny", True),
+            ("base", "Base", False),
+            ("small", "Small", False),
+            ("turbo", "Turbo", True),
+        ]
+    ]
     assert speeds == ["250× realtime", "125× realtime"]
+
+
+def test_result_rows_tell_a_failed_model_from_one_the_cancel_cut_short(display):
+    dialog = _dialog(
+        models=["tiny", "base", "small"],
+        devices=["GPU", "CPU"],
+        start=lambda *_args: True,
+    )
+
+    dialog._on_run()
+    for done, (model, device) in enumerate(dialog._cells[:3], start=1):
+        dialog.advance(done, 6, model, device, CellResult(False))
+    dialog._on_cancel()
+    dialog.finish(Report("fp", {}))
+
+    # The rows describe the three cells the cancel let run.
+    assert [row[1] for row in _result_rows(dialog)] == [
+        calibration.model_result(m, {}, dialog._models, dialog._devices, 3)
+        for m in ("tiny", "base", "small", "turbo")
+    ]
 
 
 def test_whole_run_failure_has_a_terminal_result_and_close_action(display):

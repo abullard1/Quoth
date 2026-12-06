@@ -658,6 +658,7 @@ class TestProgressSpan:
         span.step(60, 100, 0.0)
         span.step(10, 100, 0.0)  # the server ignored the resume and restarted
         assert emitted[-1].fraction == emitted[-2].fraction
+        assert emitted[-1].remaining == 112  # 8 of 120 bytes are in
 
     def test_an_unknown_size_holds_the_fraction(self):
         emitted = []

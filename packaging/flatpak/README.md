@@ -11,18 +11,14 @@ reuses the shared `Makefile` engine; see the manifest header.
 
 ## Shortcut
 
-Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it. The
-Flatpak bundles libportal and its Python GIR bindings; native packages keep evdev
-and do not require libportal. The user sets the shortcut up once and Quoth
-registers it again on each launch; if it is denied or removed, they retry in
-Settings. The desktop owns the binding; Quoth offers tap and hold modes.
-
-The bundle carries PyGObject 3.56.3 with a patch for a double free in
-full-transfer pointer arrays; with the runtime's own PyGObject, Quoth crashes
-when libportal returns assigned shortcuts.
+Quoth uses the Wayland GlobalShortcuts portal when the desktop provides it;
+native packages use it only where they can't read the keyboard. The user sets
+the shortcut up once and Quoth registers it again on each launch; if it is
+denied or removed, they retry in Settings. The desktop owns the binding; Quoth
+offers tap and hold modes.
 
 Without the portal, the user binds the toggle command in the desktop's keyboard
-settings; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
+settings. It runs on the host, so the host needs GLib's `gapplication`; see [Shortcuts and commands](../../SUPPORT.md#shortcuts-and-commands).
 
 ## Build & validate locally
 
@@ -41,8 +37,8 @@ packaging/flatpak/.flatpakvalidate/lint.sh
 
 `python3-deps.yaml` holds the runtime wheels (numpy, loguru, sentry-sdk with its
 urllib3 and certifi) and `python3-build-deps.yaml` the build-only hatchling, which
-`cleanup: ['*']` removes. pycairo comes from the runtime and PyGObject is its own
-module, so the quoth wheel installs `--no-deps`; evdev is left out, since Flatpak
+`cleanup: ['*']` removes. PyGObject and pycairo come from the runtime, so the
+quoth wheel installs `--no-deps`; evdev is left out, since Flatpak
 hotkeys use the portal. After a dependency change in `pyproject.toml`, regenerate
 both with the **upstream** `flatpak-pip-generator` (from
 `flatpak/flatpak-builder-tools`, not the PyPI fork of the same name), then restore
@@ -62,8 +58,8 @@ names (whisper.cpp, gtk4-layer-shell, ThorVG, spirv-headers, wl-clipboard, ydoto
 OpenVINO, Level Zero, the Intel NPU driver and sentry-sdk). `scripts/sync_pins.sh`
 propagates them into this manifest and its modules, and `scripts/sync_pins.sh --check`
 guards drift and app-version parity. Do not hand-edit those URLs or hashes here; edit
-`pins.sh` and run `sync_pins.sh`. Other Flatpak-only sources, such as libportal and
-wtype, keep their pins directly in the manifest.
+`pins.sh` and run `sync_pins.sh`. Other Flatpak-only sources, such as wtype, keep
+their pins directly in the manifest.
 
 ## Permissions
 
@@ -83,11 +79,11 @@ gives the opt-out.
 > [!WARNING]
 > **`--talk-name=org.freedesktop.Flatpak`** allows arbitrary command execution on
 > the host as the user. Quoth uses it for its bundled clipboard and typing
-> helpers, the host permission check and the typing setup, but nothing limits it
-> to those commands, so the sandbox is not a security boundary against host
-> access. It is needed because COSMIC filters the clipboard and virtual-keyboard
-> protocols a sandboxed paste would use, and RemoteDesktop does not replace the
-> clipboard transaction or its restoration.
+> helpers, the host permission check, the typing setup and opening the desktop's
+> shortcut settings, but nothing limits it to those commands, so the sandbox is
+> not a security boundary against host access. It is needed because COSMIC filters
+> the clipboard and virtual-keyboard protocols a sandboxed paste would use, and
+> RemoteDesktop does not replace the clipboard transaction or its restoration.
 
 **`--share=network`** fetches a speech model when the user chooses it, with its
 NPU encoder where Quoth uses the NPU, and a missing encoder when the benchmark

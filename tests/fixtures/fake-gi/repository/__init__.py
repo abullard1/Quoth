@@ -85,34 +85,3 @@ class _SchemaSource:
 
 class Gio:
     SettingsSchemaSource = _SchemaSource
-
-
-class _Portal:
-    initable_new = create_global_shortcuts_session = object()
-    create_global_shortcuts_session_finish = object()
-    request_background = request_background_finish = object()
-
-
-class _GlobalShortcut:
-    new = object()
-
-
-class _GlobalShortcutAssigned:
-    get_shortcut_id = get_trigger_description = object()
-
-
-class _GlobalShortcutsSession:
-    get_session = bind_shortcuts = bind_shortcuts_finish = object()
-    configure_shortcuts = configure_shortcuts_finish = close = object()
-
-
-class _Session:
-    close = object()
-
-
-class Xdp:
-    Portal = _Portal
-    GlobalShortcut = _GlobalShortcut
-    GlobalShortcutAssigned = _GlobalShortcutAssigned
-    GlobalShortcutsSession = _GlobalShortcutsSession
-    Session = _Session
