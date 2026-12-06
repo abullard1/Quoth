@@ -11,7 +11,7 @@
 # via OpenVINO; no OpenVINO GPU plugin is shipped.
 
 pkgname=quoth
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Offline, private, instant voice dictation for Linux (Wayland; GPU via Vulkan, Intel NPU via OpenVINO)"
 arch=('x86_64')   # compiles a native Vulkan + OpenVINO libwhisper.so

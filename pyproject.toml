@@ -1,6 +1,6 @@
 [project]
 name = "quoth"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline, private, instant voice dictation for Linux"
 readme = "README.md"
 # Classic table form (not the PEP 639 SPDX string / license-files array): the .deb

@@ -1,6 +1,6 @@
 pkgbase = quoth-git
 	pkgdesc = Offline, private, instant voice dictation for Linux (Wayland; GPU via Vulkan, Intel NPU via OpenVINO) (git)
-	pkgver = 0.1.0.r0.g0000000
+	pkgver = 0.2.0.r0.g0000000
 	pkgrel = 1
 	url = https://quoth.dev
 	install = quoth.install
@@ -49,7 +49,7 @@ pkgbase = quoth-git
 	optdepends = vulkan-intel: GPU acceleration on Intel graphics
 	optdepends = nvidia-utils: GPU acceleration on NVIDIA graphics
 	optdepends = gnome-shell-extension-appindicator: tray icon on GNOME
-	provides = quoth=0.1.0.r0.g0000000
+	provides = quoth=0.2.0.r0.g0000000
 	conflicts = quoth
 	options = !debug
 	source = quoth::git+https://github.com/abullard1/Quoth.git

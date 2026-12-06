@@ -16,6 +16,7 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
+from quoth import __version__
 from scripts import package_sbom
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +77,7 @@ def test_the_bill_has_cyclonedx_required_fields(tmp_path, channel):
     assert document["metadata"]["component"] == {
         "type": "application",
         "name": "quoth",
-        "version": "0.1.0",
+        "version": __version__,
     }
     names = [component["name"] for component in document["components"]]
     assert names == sorted(set(names))
