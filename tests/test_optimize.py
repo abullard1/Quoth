@@ -195,6 +195,19 @@ def test_npu_encoders_download_first_and_a_failure_says_what_to_do(display):
     assert calibration.MISSING_NOTE in shown_texts(page.content)
 
 
+def test_a_download_before_the_run_owns_the_bar_and_caption(display):
+    benchmark = FakeBenchmark()
+    page = _optimize_page(devices=["NPU", "CPU"], start=benchmark)
+    page._start()
+    benchmark.on_fetch("small", DownloadProgress(0.25, 5, 20, 0.0))
+    assert page._bar.get_fraction() == 0.25
+    assert "Measuring how fast each device runs." not in shown_texts(page.content)
+
+    benchmark.on_fetch("small", DownloadProgress(1.0, 0, 0, 0.0))
+    assert "Measuring how fast each device runs." in shown_texts(page.content)
+    assert page._bar.get_fraction() < 0.5  # creeping toward the first device anew
+
+
 def test_a_skip_during_the_download_leaves_optimize_available(display):
     # Cancelling a download ends the run at once, inside the skip.
     benchmark = FakeBenchmark()

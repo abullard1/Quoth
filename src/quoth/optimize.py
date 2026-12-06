@@ -41,6 +41,7 @@ from quoth.progress import SmoothProgressBar
 
 # The widest the dot field grows; the text stays at the status column's width.
 _FIELD_WIDTH = 720
+_MEASURING = "Measuring how fast each device runs."
 
 
 def _under_field(column: Gtk.Box) -> None:
@@ -84,6 +85,7 @@ class OptimizePage:
         self._closed = False
         self._running = False
         self._skipped = False
+        self._downloading = False  # a download the run waits for owns the bar
         self._build()
 
     def close(self) -> None:
@@ -169,12 +171,10 @@ class OptimizePage:
         self._bar.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Benchmark progress"]
         )
-        helper = Gtk.Label(
-            label="Measuring how fast each device runs.", halign=Gtk.Align.CENTER
-        )
-        helper.add_css_class("dim-label")
-        helper.add_css_class("caption")
-        for widget in (self._current, self._bar, helper):
+        self._helper = Gtk.Label(label=_MEASURING, halign=Gtk.Align.CENTER)
+        self._helper.add_css_class("dim-label")
+        self._helper.add_css_class("caption")
+        for widget in (self._current, self._bar, self._helper):
             box.append(widget)
         skip = Gtk.Button(label="Skip")
         skip.connect("clicked", lambda *_: self._skip())
@@ -201,7 +201,8 @@ class OptimizePage:
         # Reset first: `start` reports before it returns when it joins a download.
         self._cancelled = False
         self._skipped = False
-        self._set_current(calibration.measuring_label(*self._cells[0]))
+        self._downloading = False
+        self._measure()
         if not self._start_run(
             [self._model], self._devices, self._fetching, self._progress, self._done
         ):
@@ -216,17 +217,31 @@ class OptimizePage:
         self._on_lock(True)
         self._field.set_busy()
         self._stack.set_visible_child_name("running")
+        if not self._downloading:
+            self._creep()
+
+    def _measure(self) -> None:
+        self._helper.set_label(_MEASURING)
+        self._set_current(calibration.measuring_label(*self._cells[0]))
+
+    def _creep(self) -> None:
         # Progress only lands between devices, so creep toward the first milestone
         # rather than sitting at zero through the long first (compile) measurement.
         self._bar.trickle_to(1 / len(self._cells))
 
     def _fetching(self, _model: str, progress: DownloadProgress) -> None:
+        # A download comes first and owns the bar; the run then starts it afresh.
         if self._cancelled:
             return
-        if progress.fraction < 1.0:
+        self._downloading = progress.fraction < 1.0
+        if self._downloading:
+            self._helper.set_label("The benchmark starts when the download finishes.")
+            self._bar.glide_to(progress.fraction)
             self._set_current(format_download_progress(progress))
         else:
-            self._set_current(calibration.measuring_label(*self._cells[0]))
+            self._measure()
+            self._bar.reset()
+            self._creep()
 
     def _progress(
         self, done: int, total: int, _model: str, _device: str, result: CellResult
