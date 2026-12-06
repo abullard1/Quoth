@@ -65,6 +65,7 @@ def _make_menu() -> TrayMenu:
         update_available=lambda: None,
         view_release=MagicMock(return_value=None),
         recent_dictations=lambda: (),
+        keeps_dictations=lambda: True,
         copy_dictation=MagicMock(return_value=None),
         clear_dictations=MagicMock(return_value=None),
     )
@@ -356,6 +357,7 @@ class TestMenuModel:
             "Language",
             "Model",
             "separator",
+            "Recent dictations",
             "Settings",
             "About Quoth",
             "separator",
@@ -384,6 +386,15 @@ class TestMenuModel:
         host.menu.copy_dictation.assert_called_once_with("first")
         _event(host, _ID_RECENT_CLEAR, "clicked")
         wait_until(lambda: host.menu.clear_dictations.called)
+
+    def test_recent_dictations_says_when_there_are_none_yet(self, host):
+        [(_id, props, _none)] = _children(host, "Recent dictations")
+        assert props["label"] == "No recent dictations"
+        assert props["enabled"] is False
+
+    def test_recent_dictations_is_gone_when_none_are_kept(self, host):
+        host.menu.keeps_dictations = lambda: False
+        assert "Recent dictations" not in _labels(_items(host))
 
     def test_a_click_on_a_dropped_dictation_copies_nothing(self, host):
         # A menu opened before newer dictations pushed this one out.
@@ -439,7 +450,11 @@ class TestMenuModel:
             for _id, props, children in _items(host)
             if children
         }
-        assert parents == {"Language": "submenu", "Model": "submenu"}
+        assert parents == {
+            "Language": "submenu",
+            "Model": "submenu",
+            "Recent dictations": "submenu",
+        }
 
     def test_separators_typed_and_disabled(self, host):
         separators = [p for _id, p, _children in _items(host) if "label" not in p]
@@ -619,7 +634,7 @@ class TestMenuRevision:
         host.menu.recent_dictations = lambda: ()
         host.tray.refresh_menu()
         wait_until(lambda: len(host.signals) == 2)
-        assert _ID_RECENT not in {child[0] for child in fetch(0)[2]}
+        assert about_to_show(_ID_RECENT)
 
     def test_about_to_show_group_reports_changed_and_missing_ids(self, host):
         host.call(*_MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
