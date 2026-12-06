@@ -529,7 +529,7 @@ def test_portal_shortcut_refreshes_and_binding_change_requires_reconfirmation(
 
     assert assistant._portal_shortcut_page.get_title() == "Checking shortcut support"
     assert not any(row.get_visible() for row in assistant._portal_line_rows.values())
-    assert not hasattr(assistant, "_keycap")
+    assert not hasattr(assistant, "_keycaps")
     assert portal.configure_calls == 0
 
     portal.change("unbound")
@@ -892,6 +892,26 @@ def test_the_shortcut_page_names_the_modes_as_settings_does(assistant):
     ]
 
 
+def test_a_long_dictation_key_wraps_inside_the_narrowest_window(assistant):
+    from gi.repository import Gtk
+
+    from quoth.onboarding import _MIN_WIDTH
+
+    # Five keys: every modifier and the key.
+    assistant._config.hotkey = "CTRL+ALT+SHIFT+SUPER+KEY_BACKSPACE"
+    assistant._build_shortcut_native()
+    assert assistant._keycaps.measure(Gtk.Orientation.HORIZONTAL, -1)[0] < _MIN_WIDTH
+
+
+def _caps_pressed(assistant) -> set[bool]:
+    caps = descendants(assistant._keycaps)
+    return {
+        "pressed" in cap.get_css_classes()
+        for cap in caps
+        if "quoth-keycap" in cap.get_css_classes()
+    }
+
+
 class TestShortcutDemo:
     @pytest.fixture
     def press(self, assistant):
@@ -940,9 +960,9 @@ class TestShortcutDemo:
     def test_hold_listens_until_the_key_is_let_go(self, assistant, press):
         assistant._config.mode = "push-to-hold"
         assert press(True).startswith("Listening")
-        assert "pressed" in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {True}
         assert press(False).startswith("That's it")
-        assert "pressed" not in assistant._keycap.get_css_classes()
+        assert _caps_pressed(assistant) == {False}
 
 
 def test_skipped_calibration_keeps_its_page_locked_until_it_lands(assistant_factory):

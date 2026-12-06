@@ -113,11 +113,15 @@ _BRAND_RULES = (
     ".quoth-keycap.pressed { box-shadow: 0 2px 0 alpha(currentColor, 0.12);"
     "  transform: translateY(4px); transition: box-shadow 34ms, transform 34ms; }"
     # The Shortcut page's sizes, set on its column by the window breakpoints.
-    ".compact .quoth-keycap { padding: 12px 28px; }"
-    ".compact .quoth-keycap > label { font-size: 15pt; }"
-    ".roomy .quoth-keycap { padding: 26px 60px; }"
-    ".roomy .quoth-keycap > label { font-size: 34pt; }"
+    ".compact .quoth-keycap { padding: 12px 20px; }"
+    ".compact .quoth-keycap > label, .quoth-held-keys .quoth-keycap > label {"
+    "  font-size: 15pt; }"
+    # Four keys or more take a size smaller, so they still fit one line.
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap { padding: 26px 60px; }"
+    ".roomy .quoth-keycaps:not(.long) .quoth-keycap > label { font-size: 34pt; }"
     "box.roomy > label.title-1 { font-size: 26pt; }"
+    # The capture dialog's held keys: smaller caps.
+    ".quoth-held-keys .quoth-keycap { padding: 8px 16px; }"
     # The About hero: smoke fading into the dialog, the mark in full bone. Adwaita
     # paints a dialog's sheet in the window background, not @dialog_bg_color.
     "box.quoth-fade { background: linear-gradient(to bottom,"
@@ -276,6 +280,11 @@ def apply_skin(skin: Skin) -> None:
     global _SKIN
     _SKIN = skin
     _reload()
+
+
+def motion_enabled() -> bool:
+    """Whether decorative motion runs; off when the system asks for reduced motion."""
+    return _MOTION_ENABLED
 
 
 def set_motion_enabled(enabled: bool) -> None:

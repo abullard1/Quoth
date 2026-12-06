@@ -81,6 +81,7 @@ _INTRO_ASPECT = 492 / 1072
 # The Shortcut page's bigger cap once there is room both ways. Its size names are CSS
 # classes on the column, which brand.py sizes the cap from.
 _SHORTCUT_ROOMY = "min-width: 760sp and min-height: 680sp"
+_SHORTCUT_WIDTH = 840
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
@@ -797,28 +798,20 @@ class OnboardingAssistant:
         return self._build_shortcut_native()
 
     def _build_shortcut_native(self) -> Adw.NavigationPage:
-        """Build the native shortcut page: the real key presses the cap on screen.
+        """Build the native shortcut page: the real key presses the caps on screen.
 
-        The page acts out the chosen mode (tap or hold), a ring leaving the cap for as
+        The page acts out the chosen mode (tap or hold), a ring leaving the caps for as
         long as dictation would listen.
         """
-        # A boxed keycap, not a ShortcutLabel, which renders US-QWERTY; hotkey_label
-        # follows the user's keymap.
-        self._shortcut_keys = Gtk.Label(
-            label=hotkey_capture.hotkey_label(self._config.hotkey)
-        )
-        self._shortcut_keys.add_css_class("title-1")
-        self._keycap = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self._keycap.add_css_class("quoth-keycap")
-        self._keycap.append(self._shortcut_keys)
-        # The halo fills the overlay and the cap sits inset by its reach, so the
+        self._keycaps = hotkey_capture.Keycaps(self._config.hotkey)
+        # The halo fills the overlay and the caps sit inset by its reach, so the
         # rings have room of their own and never reach the title below.
-        self._keycap.set_margin_start(HALO_REACH_PX)
-        self._keycap.set_margin_end(HALO_REACH_PX)
-        self._keycap.set_margin_top(HALO_REACH_PX)
-        self._keycap.set_margin_bottom(HALO_REACH_PX)
+        self._keycaps.set_margin_start(HALO_REACH_PX)
+        self._keycaps.set_margin_end(HALO_REACH_PX)
+        self._keycaps.set_margin_top(HALO_REACH_PX)
+        self._keycaps.set_margin_bottom(HALO_REACH_PX)
         self._halo = Halo(brand.KEYCAP_CORNER_PX, motion_enabled=self._motion_enabled)
-        cap = Gtk.Overlay(child=self._keycap)
+        cap = Gtk.Overlay(child=self._keycaps)
         cap.add_overlay(self._halo)
         cap.set_margin_top(24 - HALO_REACH_PX)
 
@@ -840,7 +833,12 @@ class OnboardingAssistant:
             lambda *_: hotkey_capture.capture_hotkey(self._win, self._on_hotkey_chosen),
         )
         column.append(change)
-        status = Adw.Clamp(maximum_size=brand.STATUS_WIDTH, child=column)
+        # Wider than the text column, so a shortcut of three or four keys fits one line.
+        status = Adw.Clamp(
+            maximum_size=_SHORTCUT_WIDTH,
+            tightening_threshold=_SHORTCUT_WIDTH,
+            child=column,
+        )
 
         nxt = Gtk.Button(label="Continue")
         nxt.add_css_class("suggested-action")
@@ -882,7 +880,7 @@ class OnboardingAssistant:
         if self._key_down:
             return True  # the key repeating while held
         self._key_down = True
-        self._keycap.add_css_class("pressed")
+        self._keycaps.set_pressed(True)
         self._demo_hotkey(pressed=True)
         return True
 
@@ -892,7 +890,7 @@ class OnboardingAssistant:
         ):
             return
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._demo_hotkey(pressed=False)
 
     def _demo_hotkey(self, pressed: bool) -> None:
@@ -928,7 +926,7 @@ class OnboardingAssistant:
         self._listening = False
         self._halo.stop()
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._shortcut_lead.set_label(
             "Hold it now." if self._config.mode == PUSH_TO_HOLD else "Tap it now."
         )
@@ -965,7 +963,7 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._shortcut_keys.set_label(hotkey_capture.hotkey_label(name))
+        self._keycaps.set_hotkey(name)
         self._reset_shortcut_demo()
 
     def _build_shortcut_portal(self) -> Adw.NavigationPage:
