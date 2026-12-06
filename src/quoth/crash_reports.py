@@ -55,6 +55,7 @@ _enabled = False
 _reported: set[tuple] = set()
 _device: str | None = None
 _openvino_active: bool | None = None
+_context_warned = False
 
 
 def set_enabled(enabled: bool) -> None:
@@ -158,7 +159,6 @@ def _options() -> dict:
         "dsn": DSN,
         "release": release,
         "environment": environment,
-        "send_default_pii": False,
         "include_local_variables": False,
         "include_source_context": False,
         "server_name": "",
@@ -244,10 +244,15 @@ def _run_tags() -> dict[str, str]:
 
 def save_context() -> None:
     """Keep this run's release and tags beside crash.log, for a native crash."""
+    global _context_warned
     try:
         log.crash_context.write_text(json.dumps(_context()))
     except OSError as e:
-        logger.debug("Crash context not saved ({})", e)
+        # Every device or context change saves again, so a full disk warns once.
+        (logger.debug if _context_warned else logger.warning)(
+            "Crash context not saved ({})", e
+        )
+        _context_warned = True
 
 
 def _context() -> dict:

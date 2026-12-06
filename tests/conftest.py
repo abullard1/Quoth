@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -336,6 +337,23 @@ def _fail_on_glib_warnings():
     yield
     if _glib_warnings:
         pytest.fail("GLib logged:" + "".join(_glib_warnings), pytrace=False)
+
+
+@pytest.fixture
+def crash_dir(monkeypatch, tmp_path):
+    """Point the crash files at tmp_path, with the hooks restored afterwards."""
+    for name, file in (
+        ("crash_log", "crash.log"),
+        ("previous_crash_log", "crash.prev.log"),
+        ("crash_context", "crash.json"),
+        ("previous_crash_context", "crash.prev.json"),
+    ):
+        monkeypatch.setattr(quoth.log, name, tmp_path / file)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(quoth.log, "_crash_file", None)
+    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    return tmp_path
 
 
 @pytest.fixture
