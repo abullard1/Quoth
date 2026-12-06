@@ -12,7 +12,7 @@ import sys
 from unittest.mock import MagicMock, call, create_autospec, patch
 
 import pytest
-from gi.repository import Gio, GLib
+from gi.repository import Gdk, Gio, GLib
 
 from quoth import ipc
 from quoth.accel import BackendResolution
@@ -1415,6 +1415,7 @@ def _stub_start(monkeypatch, app):
     )
     # Real settings would keep `_start`'s handler past the test.
     monkeypatch.setattr(Config, "connect_changed", MagicMock())
+    monkeypatch.setattr(Gdk.Display, "get_default", MagicMock())
 
 
 class TestActivation:
@@ -1583,7 +1584,7 @@ class TestActivation:
         # Without a tray (GNOME without AppIndicator) the window is the only sign.
         app = _make_app()
         calls = []
-        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._start = MagicMock(side_effect=lambda: calls.append("start") or True)
         app.get_active_window = MagicMock(return_value=None)
         app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
         app.do_activate()
@@ -1594,6 +1595,34 @@ class TestActivation:
         app._register_icons = MagicMock()
         app._start()
         app._register_icons.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "launch",
+        [
+            lambda app: app.do_activate(),
+            lambda app: app.do_command_line(_command_line("settings")),
+        ],
+        ids=["activate", "settings"],
+    )
+    def test_a_start_without_a_display_quits_and_says_why(
+        self, monkeypatch, caplog, launch
+    ):
+        # Started outside the desktop session, as by D-Bus before the session shared
+        # its environment, nothing can show.
+        caplog.set_level("WARNING")
+        app = _make_app()
+        _stub_start(monkeypatch, app)
+        monkeypatch.setattr(Gdk.Display, "get_default", lambda: None)
+        app._notice = MagicMock()
+        app.quit = MagicMock()
+        app.get_active_window = MagicMock(return_value=None)
+        app._show_settings = MagicMock()
+        launch(app)
+        app.quit.assert_called_once_with()
+        app._notice.assert_called_once()
+        assert [r.levelname for r in caplog.records] == ["CRITICAL"]
+        app._register_icons.assert_not_called()
+        app._show_settings.assert_not_called()
 
     def test_a_background_launch_starts_without_a_window(self):
         app = _make_app()
@@ -1698,7 +1727,7 @@ class TestActivation:
     def test_settings_on_first_launch_starts_then_opens_settings(self):
         app = _make_app()
         calls = []
-        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._start = MagicMock(side_effect=lambda: calls.append("start") or True)
         app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
         app.do_command_line(_command_line("settings"))
         assert calls == ["start", "settings"]
@@ -1716,7 +1745,7 @@ class TestActivation:
         # A notification left from an earlier session can start Quoth through the bus.
         app = _make_app()
         calls = []
-        app._start = MagicMock(side_effect=lambda: calls.append("start"))
+        app._start = MagicMock(side_effect=lambda: calls.append("start") or True)
         app._show_settings = MagicMock(side_effect=lambda: calls.append("settings"))
         app._settings_window = None
         app._on_run_benchmark(None, None)

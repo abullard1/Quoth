@@ -284,6 +284,13 @@ headset's own microphone once it connects. That microphone works only in the
 headset's call profile, which drops playback to call quality, so choose
 another microphone to keep the headphones in high-quality playback.
 
+If Quoth says it couldn't start because it couldn't reach your display, it was
+usually started outside your desktop session: by D-Bus or systemd, before the
+session shared its environment with them. Most desktops share it themselves. On Sway, keep the
+default config's `include /etc/sway/config.d/*` line, through which your
+distribution shares it, or add
+[the import from Sway's wiki](https://github.com/swaywm/sway/wiki#systemd-and-dbus-activation-environments).
+
 Model downloads, the update check and error reports follow the `https_proxy`
 environment variable, not your desktop's proxy settings. Behind a proxy, set it
 before starting Quoth; for the Flatpak, run
