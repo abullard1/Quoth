@@ -305,7 +305,8 @@ def _fake_install(
                 "class _gi: __file__ = '/app/lib/python3/site-packages/gi/_gi.so'\n"
             )
     sentry_root = package / "_vendor" if channel == "debian" else site
-    sentry_version = "2.73.0" if channel == "arch" else "2.72.0"
+    # Arch may ship a newer SDK than the pin; the .deb and the Flatpak ship the pin.
+    sentry_version = "99.0.0" if channel == "arch" else checker._SENTRY_VERSION
     _write(
         sentry_root / "sentry_sdk" / "__init__.py",
         f'VERSION = "{sentry_version}"\n'
@@ -1541,13 +1542,13 @@ def test_package_contract_rejects_missing_installed_resource(
         (
             "debian",
             "quoth/_vendor/sentry_sdk/__init__.py",
-            'VERSION = "2.73.0"\n',
+            'VERSION = "99.0.0"\n',
             "Sentry SDK version",
         ),
         (
             "arch",
             "quoth/_vendor/sentry_sdk/__init__.py",
-            'VERSION = "2.72.0"\n',
+            f'VERSION = "{checker._SENTRY_VERSION}"\n',
             "no private Sentry SDK copy",
         ),
         (

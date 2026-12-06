@@ -23,7 +23,7 @@ license=('GPL-3.0-or-later AND MIT AND Apache-2.0 AND ISC AND BSD-3-Clause AND F
 options=(!debug)
 _srcname="quoth-$pkgver"
 # Pinned native sources: kept in sync with packaging/pins.sh by scripts/sync_pins.sh.
-_sentryver="2.72.0"
+_sentryver="3.0.2"
 _whispertag="v1.9.5"   # floor is 1.8.1: 1.8.0 broke iGPU Vulkan
 _whispersha="ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720"
 # OpenVINO runtime for the NPU encoder. We extract files (not pip-install), so
