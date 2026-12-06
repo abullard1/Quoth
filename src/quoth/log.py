@@ -265,6 +265,11 @@ def _log_unraisable(unraisable):
     )
 
 
+def crash_fd() -> int | None:
+    """Return the open crash log's descriptor, for native code to write to, or None."""
+    return _crash_file.fileno() if _crash_file else None
+
+
 def install_crash_hooks() -> None:
     """Log what would otherwise hit stderr, and keep Python stacks for native crashes.
 
