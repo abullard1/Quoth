@@ -12,12 +12,16 @@ from contextlib import contextmanager
 from tests.support.colour import contrast
 
 
-def descendants(root):
-    """Every widget below `root`, depth first."""
+def descendants(root, *, shown: bool = False):
+    """Every widget below `root`, depth first; with `shown`, none a parent hides.
+
+    A hidden widget and a stack's hidden pages count as hidden, with all below them.
+    """
     child = root.get_first_child()
     while child is not None:
-        yield child
-        yield from descendants(child)
+        if not shown or (child.get_visible() and child.get_child_visible()):
+            yield child
+            yield from descendants(child, shown=shown)
         child = child.get_next_sibling()
 
 
@@ -55,10 +59,11 @@ def button(root, label: str):
 
 
 def shown_texts(widget) -> list[str]:
-    """What the labels under `widget` display, after any markup parsing."""
+    """What the labels under `widget` show, markup parsed, leaving out hidden ones."""
     from gi.repository import Gtk
 
-    return [w.get_text() for w in descendants(widget) if isinstance(w, Gtk.Label)]
+    labels = descendants(widget, shown=True)
+    return [w.get_text() for w in labels if isinstance(w, Gtk.Label)]
 
 
 def settle() -> None:
@@ -83,6 +88,16 @@ def wait_until(predicate, timeout: float = 3.0) -> None:
             return
         assert time.monotonic() < deadline, "timed out waiting on the main loop"
         time.sleep(0.005)
+
+
+def clipboard_text(widget) -> str | None:
+    """Return the text on `widget`'s clipboard, read through the main loop."""
+    result = []
+    widget.get_clipboard().read_text_async(
+        None, lambda clip, res: result.append(clip.read_text_finish(res))
+    )
+    wait_until(lambda: result)
+    return result[0]
 
 
 @contextmanager

@@ -41,14 +41,7 @@ static void log_abort(const char *message) {
             file = p + 1;
         }
     }
-    char line[2304];
-    int n = snprintf(line, sizeof(line), "ggml: %s\n", file);
-    if (n > (int)sizeof(line) - 1) {
-        n = sizeof(line) - 1;
-    }
-    if (n > 0) {
-        (void)!write(abort_log_fd, line, n);
-    }
+    dprintf(abort_log_fd, "ggml: %s\n", file);
 }
 
 /* Name ggml's failed checks in the crash log open at fd. The hook is process-wide, and

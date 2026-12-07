@@ -54,24 +54,27 @@ class EtaEstimator:
             else _EMA_WEIGHT * progress.bytes_per_sec + (1 - _EMA_WEIGHT) * self._rate
         )
         self._samples += 1
-        remaining = progress.total - progress.downloaded
-        if self._samples < _MIN_SAMPLES or remaining <= 0 or self._rate <= 0:
+        if self._samples < _MIN_SAMPLES or progress.remaining <= 0 or self._rate <= 0:
             return None
-        return format_eta(remaining / self._rate)
+        return format_eta(progress.remaining / self._rate)
 
 
 def format_download_progress(progress: DownloadProgress) -> str:
-    """Return progress text, e.g. "12.3 MB of 466.0 MB (42%), 4.1 MB/s".
+    """Return a line on the file in flight.
 
-    It degrades gracefully: "Downloading…" before the first bytes, and "12.3 MB,
-    4.1 MB/s" once bytes flow without a known total (the server sent no
-    Content-Length).
+    For example "Speech model: 12.3 MB of 82.0 MB (15%), 4.1 MB/s". The percentage is
+    that file's own, so it agrees with the sizes beside it; the bar shows the whole
+    job. It degrades gracefully: "Downloading…" before the first bytes, and "Speech
+    model: 12.3 MB, 4.1 MB/s" once bytes flow without a known total (the server sent
+    no Content-Length).
     """
     if progress.downloaded == 0:
         return "Downloading…"
+    part = "NPU encoder" if progress.encoder else "Speech model"
     downloaded = GLib.format_size(progress.downloaded)
     speed = f"{GLib.format_size(int(progress.bytes_per_sec))}/s"
     if progress.total > 0:
-        pct = round(progress.fraction * 100)
-        return f"{downloaded} of {GLib.format_size(progress.total)} ({pct}%), {speed}"
-    return f"{downloaded}, {speed}"
+        pct = round(progress.downloaded / progress.total * 100)
+        size = GLib.format_size(progress.total)
+        return f"{part}: {downloaded} of {size} ({pct}%), {speed}"
+    return f"{part}: {downloaded}, {speed}"

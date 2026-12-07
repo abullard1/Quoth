@@ -6,7 +6,7 @@
 # NPU/OpenVINO rationale.
 
 pkgname=quoth-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.2.0.r0.g0000000
 pkgrel=1
 pkgdesc="Offline, private, instant voice dictation for Linux (Wayland; GPU via Vulkan, Intel NPU via OpenVINO) (git)"
 arch=('x86_64')
@@ -15,7 +15,7 @@ url="https://quoth.dev"
 license=('GPL-3.0-or-later AND MIT AND Apache-2.0 AND ISC AND BSD-3-Clause AND FTL AND MPL-2.0')
 options=(!debug)   # no -debug package: Arch's debuginfod covers official packages only
 # Pinned native sources, kept in sync with packaging/pins.sh by scripts/sync_pins.sh.
-_sentryver="2.72.0"
+_sentryver="3.0.2"
 _whispertag="v1.9.5"   # floor is 1.8.1; 1.8.0 broke iGPU Vulkan
 _whispersha="ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720"
 # OpenVINO runtime for the NPU encoder; files extracted, so Python tag is moot.

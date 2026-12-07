@@ -3,7 +3,7 @@
 
 """Quoth: private voice dictation for Linux."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 APP_ID = "dev.quoth.Quoth"
 # Where the in-app support links send users who want to fund development.
 SUPPORT_URL = "https://buymeacoffee.com/samuelbullard"
@@ -87,7 +87,7 @@ _ctypes.CDLL("libgcc_s.so.1", mode=_ctypes.RTLD_GLOBAL)
 
 # What discovery found, for app startup to log once the sinks exist. Nothing
 # is logged here: log.py's sinks and filters do not exist yet. Importing the package
-# must stay cheap, as the keybinding's `quoth --toggle` pays for it on every press.
+# must stay cheap, as `quoth --toggle` pays for it on every call.
 TYPELIB_DIR = _typelib_dir
 LAYER_SHELL_LIB = _loaded_layer_shell
 OPENVINO_LIB = _loaded_openvino

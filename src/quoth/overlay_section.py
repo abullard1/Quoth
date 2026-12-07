@@ -14,7 +14,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from quoth import brand, paths
 from quoth.atomic_write import diagnostic
@@ -29,6 +29,7 @@ from quoth.pill_view import (
     orb_seed,
 )
 from quoth.scheduler import guarded
+from quoth.shelf_picker import ShelfPicker, id_label
 from quoth.theme import Theme
 
 # Stands for "theme.toml matches no known theme". It is a state the picker reports,
@@ -54,12 +55,6 @@ _TIER_CSS: Gtk.CssProvider | None = None
 # ever reaches it, and only then is the preview drawn at anything but 1:1.
 _PREVIEW_MAX_W = 420
 _PREVIEW_CYCLE_MS = 4000
-_FALLBACK_LABEL_MAX = 60
-
-
-def _display_label(value: str) -> str:
-    cleaned = "".join(ch if ch.isprintable() else " " for ch in value).strip()
-    return cleaned[:_FALLBACK_LABEL_MAX].rstrip() or "Unnamed theme"
 
 
 def _tier_chip(tier: str) -> Gtk.Label:
@@ -83,56 +78,11 @@ def _preview_height(theme: Theme) -> int:
 def _theme_label(name: str) -> str:
     """Return the fallback picker label for a theme id, such as 'Catppuccin Mocha'.
 
-    A [meta] name, when the file carries one, wins over this in `_theme_texts`.
+    A [meta] name, when the file carries one, wins over this in the picker's rows.
     """
     if name == _CUSTOM_THEME:
         return "Custom (theme.toml)"
-    return _display_label(name.removeprefix("user:").replace("-", " ").title())
-
-
-def _shelf_divider_row() -> Gtk.ListBoxRow:
-    """Build the caption row separating shipped presets from the user's shelf.
-
-    A plain row, not an ActionRow, so it reads as a heading rather than a peer row.
-    """
-    label = Gtk.Label(label="Your themes", xalign=0)
-    label.add_css_class("caption-heading")
-    label.add_css_class("dim-label")
-    label.set_margin_top(14)
-    label.set_margin_bottom(4)
-    label.set_margin_start(12)
-    row = Gtk.ListBoxRow()
-    row.set_child(label)
-    row.set_activatable(False)
-    row.set_selectable(False)
-    row.set_focusable(False)
-    return row
-
-
-def _theme_texts(theme_id: str, theme: Theme) -> tuple[str, str | None]:
-    """Return a theme row's title and subtitle.
-
-    The title is the theme's [meta] name over the filename-derived label, and the
-    subtitle credits the author. The loader caps and sanitises these strings and the
-    rows render with markup off, so a shared theme file cannot spoof or restyle the
-    picker.
-    """
-    title = theme.meta.name or _theme_label(theme_id)
-    subtitle = f"by {theme.meta.author}" if theme.meta.author else None
-    return title, subtitle
-
-
-def _theme_action(picked: str, on_disk: str | None) -> str:
-    """Return what clicking the `picked` row does: "apply", "confirm" or "ignore".
-
-    `on_disk` is the theme id theme.toml holds, None when the file is the user's own.
-    Only that case prompts, since the copy replaces the whole file.
-    """
-    if picked == on_disk:
-        return "ignore"  # already applied
-    if on_disk is None:
-        return "confirm"
-    return "apply"
+    return id_label(name, "Unnamed theme")
 
 
 @dataclass
@@ -146,7 +96,7 @@ class ThemeBridge:
 
     presets: list[str]  # bundled preset names, in picker order
     # The 'user:<stem>' ids of the user themes directory, re-read on every render.
-    user_themes: Callable[[], list[str]]
+    shelf: Callable[[], list[str]]
     # The applied theme id: "default" when there is no file, None for the user's own.
     current: Callable[[], str | None]
     theme_of: Callable[[str], Theme]  # any picker id parsed, for drawing it
@@ -174,17 +124,26 @@ class OverlaySection:
     ):
         self._config = config
         self._theme_bridge = theme_bridge
-        self._toast = toast
         self._motion_enabled = motion_enabled  # mirrors the system preference
-        self._window: Adw.PreferencesWindow | None = None
-        self._theme_expander: Adw.ExpanderRow | None = None
-        self._import_button: Gtk.Button | None = None
-        self._import_cancellable: Gio.Cancellable | None = None
-        self._theme_rows: dict[str, Adw.ActionRow] = {}
+        self._picker = ShelfPicker(
+            "theme",
+            theme_bridge,
+            replace=(
+                "Replace your theme?",
+                "Your theme.toml has changes that aren't in any bundled theme. "
+                "Applying {label} replaces the whole file, including any geometry, "
+                "position and animation you set.",
+            ),
+            presets=theme_bridge.presets,
+            read=self._read_theme,
+            label=_theme_label,
+            decorate=self._decorate_theme_row,
+            refresh=self._render_theme_rows,
+            toast=toast,
+        )
         self._theme_orbs: list[OrbView] = []  # one per row, for reduced-motion sync
         # A rebuilt row continues its own orb only while its palette is unchanged.
         self._orb_cache: dict[str, tuple[int, object]] = {}
-        self._shelf_divider: Gtk.ListBoxRow | None = None
         self._orb_switch: Gtk.Switch | None = None
         self._preview_group: Adw.PreferencesGroup | None = None
         self._theme_preview: PillView | OrbView | None = None
@@ -198,8 +157,7 @@ class OverlaySection:
         Clicking a row applies that theme through the bridge, which also restyles the
         overlay. `window` parents the confirm dialogs.
         """
-        self._window = window
-        self._apply_css()
+        self._apply_css(window)
         # The preview gets its own group above the selector: a PreferencesGroup packs
         # non-row widgets below its rows, so in the selector's group the expander would
         # push it down on open.
@@ -229,38 +187,21 @@ class OverlaySection:
 
         selector_group = Adw.PreferencesGroup()
         page.add(selector_group)
-        self._theme_expander = Adw.ExpanderRow(
-            title="Overlay theme",
-            tooltip_text=(
-                "A theme sets the overlay's colors and can set its font, shape and motion"
-            ),
+        selector_group.add(
+            self._picker.build(
+                window,
+                title="Overlay theme",
+                tooltip=(
+                    "A theme sets the overlay's colors and can set its font, shape and "
+                    "motion"
+                ),
+            )
         )
-        # Named by its title: an expander row has no name of its own, and GTK
-        # would otherwise take its tooltip.
-        self._theme_expander.update_property(
-            [Gtk.AccessibleProperty.LABEL], [self._theme_expander.get_title()]
-        )
-        # The subtitle can carry a custom theme's own [meta] name; arbitrary file
-        # content renders as text here, never as Pango styling.
-        self._theme_expander.set_use_markup(False)
-        self._import_button = Gtk.Button(label="Import…", valign=Gtk.Align.CENTER)
-        self._import_button.set_tooltip_text(
-            "Adds a .toml theme to this list without applying it"
-        )
-        # The label child names the button through a relation that outranks the
-        # label property, so a screen reader would hear only "Import…".
-        self._import_button.reset_relation(Gtk.AccessibleRelation.LABELLED_BY)
-        self._import_button.update_property(
-            [Gtk.AccessibleProperty.LABEL], ["Import theme"]
-        )
-        self._import_button.connect("clicked", self._on_import_clicked)
-        self._theme_expander.add_suffix(self._import_button)
-        selector_group.add(self._theme_expander)
         self._render_theme_rows()
         self._build_orb_overlay_row(selector_group)
         self._sync_preview_cycle(self._preview_motion_enabled())
 
-    def _apply_css(self) -> None:
+    def _apply_css(self, window: Adw.PreferencesWindow) -> None:
         """Install the maturity-chip style once for the process.
 
         The chip is a pill-shaped tag beside a pre-stable feature's control, drawn in
@@ -279,7 +220,7 @@ class OverlaySection:
             "  background-color: alpha(@warning_bg_color, 0.2); color: @warning_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
-            self._window.get_display() or Gdk.Display.get_default(),
+            window.get_display() or Gdk.Display.get_default(),
             _TIER_CSS,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
@@ -361,177 +302,37 @@ class OverlaySection:
         # The cycle timer holds a reference to the window; drop it on close or it
         # outlives the window and keeps firing.
         self._sync_preview_cycle(False)
-        if self._import_cancellable is not None:
-            self._import_cancellable.cancel()
-            self._import_cancellable = None
-        self._window = None
+        self._picker.close()
 
     def _update_group_description(self) -> None:
         if self._preview_group is not None:
             self._preview_group.set_description(self._theme_bridge.load_error() or "")
 
-    def _on_import_clicked(self, button: Gtk.Button) -> None:
-        if self._import_cancellable is not None or self._window is None:
-            return
-        button.set_sensitive(False)
-        window = self._window
-        cancellable = Gio.Cancellable()
-        self._import_cancellable = cancellable
-        theme_filter = Gtk.FileFilter()
-        theme_filter.set_name("Overlay themes (*.toml)")
-        theme_filter.add_pattern("*.toml")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(theme_filter)
-        dialog = Gtk.FileDialog(title="Import theme", filters=filters)
-        dialog.set_default_filter(theme_filter)
-        dialog.open(
-            window,
-            cancellable,
-            lambda chooser, result: self._on_import_file_chosen(
-                chooser, result, window, cancellable
-            ),
-        )
-
-    def _on_import_file_chosen(
-        self,
-        dialog: Gtk.FileDialog,
-        result,
-        window: Adw.PreferencesWindow,
-        cancellable: Gio.Cancellable,
-    ) -> None:
-        error: GLib.Error | None = None
-        try:
-            file = dialog.open_finish(result)
-        except GLib.Error as exc:
-            file = None
-            error = exc
-
-        if self._window is not window or self._import_cancellable is not cancellable:
-            return
-        self._import_cancellable = None
-        self._import_button.set_sensitive(True)
-
-        if error is not None:
-            if any(
-                error.matches(domain, code)
-                for domain, code in (
-                    (Gtk.DialogError.quark(), Gtk.DialogError.CANCELLED),
-                    (Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED),
-                    (Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED),
-                )
-            ):
-                return
-            logger.error("Could not choose theme file: {}", error)
-            self._toast("Couldn't open the theme file")
-            return
-
-        path = file.get_path()
-        if path is None:
-            # The scheme alone: a remote URI names the account and the host.
-            logger.warning(
-                "Rejected theme import: a {} location has no local path",
-                file.get_uri_scheme(),
-            )
-            self._toast("Choose a local theme file")
-            return
-        try:
-            theme_id = self._theme_bridge.import_file(Path(path))
-        except ValueError as exc:
-            logger.warning("Rejected theme import {}: {}", path, exc)
-            self._toast(str(exc))
-            return
-        except OSError as exc:
-            logger.error("Could not import theme file {}: {}", path, exc)
-            self._render_theme_rows()
-            self._theme_expander.set_expanded(True)
-            self._toast("Couldn't confirm the import. Check the theme list.")
-            return
-
-        self._render_theme_rows()
-        if row := self._theme_rows.get(theme_id):
-
-            def focus_imported_row() -> bool:
-                if (
-                    self._window is window
-                    and self._theme_rows.get(theme_id) is row
-                    and row.get_mapped()
-                ):
-                    row.grab_focus()
-                return False
-
-            map_handler: int | None = None
-
-            def focus_after_map(_row=None) -> None:
-                nonlocal map_handler
-                if map_handler is not None:
-                    row.disconnect(map_handler)
-                    map_handler = None
-                GLib.idle_add(focus_imported_row)
-
-            if row.get_mapped():
-                focus_after_map()
-            else:
-                map_handler = row.connect("map", focus_after_map)
-        self._theme_expander.set_expanded(True)
-        self._toast("Theme imported. Select it to apply.")
-
     def _render_theme_rows(self) -> None:
         """Rebuild every theme row and the expander subtitle from the file on disk.
 
-        It may run from a row's own `activated` handler, since rebuilding emits no
-        `activated`. `on_disk` is read once, so every row and the subtitle agree.
+        `on_disk` is read once, so every row and the subtitle agree.
         """
         on_disk = self._theme_bridge.current()
         self._update_group_description()
         self._theme_orbs.clear()
-        for row in self._theme_rows.values():
-            self._theme_expander.remove(row)
-        self._theme_rows.clear()
-        if self._shelf_divider is not None:
-            self._theme_expander.remove(self._shelf_divider)
-            self._shelf_divider = None
-        # Bundled presets first, then the user's themes beneath a divider that exists
-        # only while a shelf theme has a row. The shelf is re-listed per render, so new
-        # files appear on the next theme event or reopen without a directory monitor.
-        user_themes = self._theme_bridge.user_themes()
-        for theme_id in self._theme_bridge.presets:
-            row = self._build_theme_row(theme_id, on_disk)
-            if row is None:
-                continue
-            self._theme_expander.add_row(row)
-            self._theme_rows[theme_id] = row
-        for theme_id in user_themes:
-            row = self._build_theme_row(theme_id, on_disk)
-            if row is None:
-                continue
-            if self._shelf_divider is None:
-                self._shelf_divider = _shelf_divider_row()
-                self._theme_expander.add_row(self._shelf_divider)
-            self._theme_expander.add_row(row)
-            self._theme_rows[theme_id] = row
+        on_disk = self._picker.fill(on_disk)
+        rows, expander = self._picker.rows, self._picker.expander
         self._orb_cache = {
             theme_id: cached
             for theme_id, cached in self._orb_cache.items()
-            if theme_id in self._theme_rows
+            if theme_id in rows
         }
-        if on_disk not in self._theme_rows:
-            on_disk = None
-        # A shelf file can change after identification. Only surviving rows can
-        # identify the active copy; otherwise show its own metadata as Custom.
+        # The user's own file shows its own metadata as Custom.
         if on_disk is None and (live_name := self._theme_bridge.live().meta.name):
-            self._theme_expander.set_subtitle(f"{live_name} (theme.toml)")
+            expander.set_subtitle(f"{live_name} (theme.toml)")
         else:
-            self._theme_expander.set_subtitle(_theme_label(on_disk or _CUSTOM_THEME))
-        brand.pointer_cursors(self._theme_expander)
+            expander.set_subtitle(_theme_label(on_disk or _CUSTOM_THEME))
+        brand.pointer_cursors(expander)
 
-    def _build_theme_row(self, name: str, on_disk: str | None) -> Adw.ActionRow | None:
-        """Build one theme row, or return None when the theme cannot be read.
-
-        The active row gets the marker and is not activatable, so a stray click cannot
-        rewrite theme.toml with what it already holds.
-        """
+    def _read_theme(self, name: str) -> Theme | None:
         try:
-            theme = self._theme_bridge.theme_of(name)
+            return self._theme_bridge.theme_of(name)
         except (ValueError, OSError) as exc:
             logger.warning(
                 "Could not preview theme {} ({}: {})",
@@ -540,16 +341,10 @@ class OverlaySection:
                 diagnostic(paths.tilde(str(exc))),
             )
             return None
-        title, subtitle = _theme_texts(name, theme)
-        row = Adw.ActionRow(title=title)
-        # Theme names and credits are arbitrary file content; markup stays off so
-        # they render as text, never as Pango styling.
-        row.set_use_markup(False)
-        if subtitle:
-            row.set_subtitle(subtitle)
+
+    def _decorate_theme_row(self, row: Adw.ActionRow, name: str, theme: Theme) -> None:
         if theme.meta.description:
             row.set_tooltip_text(theme.meta.description)
-        selected = name == on_disk
         # The palette as a drifting orb, drawn from the theme's own colours, so the big
         # preview can stay on what is applied.
         seed = orb_seed(theme)
@@ -562,20 +357,6 @@ class OverlaySection:
         orb.set_valign(Gtk.Align.CENTER)
         self._theme_orbs.append(orb)
         row.add_prefix(orb)
-        if selected:
-            check = Gtk.Image(
-                icon_name="object-select-symbolic",
-                accessible_role=Gtk.AccessibleRole.PRESENTATION,
-            )
-            check.add_css_class("dim-label")
-            row.add_suffix(check)
-            # A list box overwrites its rows' selected state, so the name carries it.
-            row.reset_relation(Gtk.AccessibleRelation.LABELLED_BY)
-            row.update_property([Gtk.AccessibleProperty.LABEL], [f"{title} Active"])
-            return row
-        row.set_activatable(True)
-        row.connect("activated", lambda _r, n=name: self._on_theme_selected(n))
-        return row
 
     def _make_theme_preview(self):
         """Build the live preview of the selected overlay renderer: the pill or the orb.
@@ -667,9 +448,9 @@ class OverlaySection:
 
     def refresh_theme(self) -> None:
         """Re-render after theme.toml changes, from an apply or a hand edit."""
-        if self._theme_expander is None:
+        if self._picker.expander is None:
             return
-        self._render_theme_rows()  # rebuilt orbs inherit motion via _build_theme_row
+        self._render_theme_rows()  # rebuilt orbs inherit motion via _decorate_theme_row
         self._sync_preview_to_live()
 
     def set_motion_enabled(self, enabled: bool) -> None:
@@ -686,56 +467,3 @@ class OverlaySection:
         self._sync_preview_cycle(preview_motion)
         for orb in self._theme_orbs:
             orb.set_motion_enabled(enabled)
-
-    def _on_theme_selected(self, name: str) -> None:
-        action = _theme_action(name, self._theme_bridge.current())
-        if action == "confirm":
-            self._confirm_theme_overwrite(name)
-        elif action == "apply":
-            self._apply_theme(name)
-
-    def _confirm_theme_overwrite(self, name: str) -> None:
-        """Ask before copying `name` over a theme.toml that matches no known theme.
-
-        Palette-only presets carry no geometry or animation, so those revert to stock.
-        """
-        window = self._window
-        if window is None:
-            return
-        dialog = Adw.AlertDialog(
-            heading="Replace your theme?",
-            body=(
-                f"Your theme.toml has changes that aren't in any bundled theme. "
-                f"Applying {_theme_label(name)} replaces the whole file, including "
-                f"any geometry, position and animation you set."
-            ),
-        )
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("replace", "Replace")
-        dialog.set_response_appearance("replace", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_theme_overwrite_response, name, window)
-        dialog.connect("map", brand.pointer_cursors)
-        dialog.present(window)
-
-    def _on_theme_overwrite_response(
-        self,
-        _dialog,
-        response: str,
-        name: str,
-        window: Adw.PreferencesWindow,
-    ) -> None:
-        if response == "replace" and self._window is window:
-            self._apply_theme(name)
-
-    def _apply_theme(self, name: str) -> None:
-        try:
-            self._theme_bridge.apply(name)
-        except ValueError as exc:
-            logger.warning("Could not apply theme {}: {}", diagnostic(name), exc)
-            self._toast(str(exc))
-        except OSError as exc:
-            logger.error("Could not apply theme {}: {}", diagnostic(name), exc)
-            self._toast("Couldn't confirm the change. Check the selected theme.")
-        self._render_theme_rows()  # to the truth on disk, applied or not

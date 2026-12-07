@@ -11,8 +11,10 @@ from unittest.mock import Mock
 import pytest
 from gi.repository import Adw, Gdk, Gtk
 
-from quoth import brand
+from quoth import brand, calibration
 from quoth.calibration import CellResult, Report, speed_label
+from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from tests.support import descendants, join_thread, settle, wait_until
 
 _INTRO = (
@@ -22,6 +24,15 @@ _INTRO = (
 _NPU_NOTE = " First-time NPU preparation can take longer."
 _BUSY = "Quoth is busy. Wait for the current operation to finish, then try again."
 _RESULT_HEADING = "Benchmark results"
+
+
+def _result_rows(dialog):
+    """Return each result row as `(title, subtitle, dimmed)`."""
+    return [
+        (row.get_title(), row.get_subtitle(), row.has_css_class("dim-label"))
+        for row in descendants(dialog._result_list)
+        if isinstance(row, Adw.ActionRow)
+    ]
 
 
 def _dialog(
@@ -56,26 +67,18 @@ def standard_text_dpi(display):
         settle()
 
 
-def _assert_action_reachable(dialog, action_row):
-    adjustment = dialog._scroller.get_vadjustment()
-    assert adjustment.get_page_size() > 0
-    assert adjustment.get_upper() >= adjustment.get_page_size()
-
-    def at_bottom():
-        target = adjustment.get_upper() - adjustment.get_page_size()
-        adjustment.set_value(target)
+def _assert_vertically_in_view(widget, dialog):
+    def in_view():
+        success, bounds = widget.compute_bounds(dialog)
         return (
-            adjustment.get_value() == pytest.approx(target)
-            and action_row.compute_bounds(dialog._scroller)[1].get_y()
-            < dialog._scroller.get_height()
+            success
+            and bounds.get_height() > 0
+            and bounds.get_y() >= 0
+            and bounds.get_y() + bounds.get_height() <= dialog.get_height()
         )
 
-    wait_until(at_bottom)
-    success, bounds = action_row.compute_bounds(dialog._scroller)
-    assert success
-    assert bounds.get_height() > 0
-    assert bounds.get_y() < dialog._scroller.get_height()
-    assert bounds.get_y() + bounds.get_height() > 0
+    # Waits out the slide-up of a narrow dialog, which opens as a bottom sheet.
+    wait_until(in_view)
 
 
 def _assert_horizontally_contained(widget, dialog):
@@ -99,10 +102,12 @@ def test_live_change_updates_stack_and_field(display):
 
     dialog.set_motion_enabled(False)
     assert dialog._stack.get_transition_duration() == 0
+    assert dialog._actions.get_transition_duration() == 0
     assert not dialog._field._motion
 
     dialog.set_motion_enabled(True)
     assert dialog._stack.get_transition_duration() == duration
+    assert dialog._actions.get_transition_duration() == duration
     assert dialog._field._motion
 
 
@@ -129,7 +134,7 @@ def test_stages_share_one_clamped_scroll_layout(display):
     [(900, None, False), (420, None, True), (510, "24pt", True)],
     ids=("wide", "narrow", "narrow-large-font"),
 )
-def test_every_stage_stays_contained_and_reachable(
+def test_every_stage_stays_contained_with_its_actions_in_view(
     display, standard_text_dpi, parent_width, font_size, narrow
 ):
     provider = Gtk.CssProvider()
@@ -239,8 +244,7 @@ def test_every_stage_stays_contained_and_reachable(
             for label in descendants(visible):
                 if isinstance(label, Gtk.Label) and label.get_label():
                     _assert_horizontally_contained(label, dialog)
-            _assert_action_reachable(dialog, dialog._action_rows[index])
-            dialog._scroller.get_vadjustment().set_value(0)
+            _assert_vertically_in_view(dialog._action_rows[index], dialog)
     finally:
         dialog.force_close()
         window.destroy()
@@ -257,13 +261,6 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         start=lambda *_args: True,
         motion_enabled=False,
     )
-    report = Report(
-        "fp",
-        {
-            "base|GPU": CellResult(True, 20.0),
-            "small|GPU": CellResult(True, 30.0),
-        },
-    )
 
     try:
         window.present()
@@ -275,7 +272,8 @@ def test_dialog_tracks_the_visible_stages_natural_height(display, standard_text_
         wait_until(lambda: dialog.get_child().get_height() > prepare_height)
         measure_height = dialog.get_child().get_height()
 
-        dialog.finish(report)
+        # A failed run lists no models, so its result stage is the shortest.
+        dialog.finish(None)
         wait_until(lambda: dialog.get_child().get_height() < measure_height)
         result_height = dialog.get_child().get_height()
 
@@ -305,11 +303,48 @@ def test_intro_and_busy_copy_are_accurate_and_non_blocking(display, devices, int
     assert dialog._stack.get_visible_child_name() == "prepare"
 
 
-def test_a_cell_skipped_for_missing_files_says_so(display):
+def test_a_skipped_cell_and_the_verdict_say_its_download_failed(display):
     dialog = _dialog(models=["base"], devices=["NPU", "CPU"], start=lambda *_a: True)
     dialog._on_run()
     dialog.advance(1, 2, "base", "NPU", CellResult(False, skipped=True))
-    assert dialog._cell_status[("base", "NPU")].get_label() == "Not downloaded"
+    assert dialog._cell_status[("base", "NPU")].get_label() == (
+        calibration.SKIPPED_LABEL
+    )
+    dialog.advance(2, 2, "base", "CPU", CellResult(True, 900.0))
+    dialog.finish(Report("fp", {"base|CPU": CellResult(True, 900.0)}))
+    assert dialog._verdict.get_label().endswith(calibration.MISSING_NOTE)
+
+
+def test_npu_encoders_download_before_the_run_measures(display):
+    # Base has its encoder; Small's downloads before anything is measured.
+    dialog = _dialog(
+        models=["base", "small"], devices=["NPU", "CPU"], start=lambda *_a: True
+    )
+    dialog._on_run()
+
+    progress = DownloadProgress(0.25, 10_000_000, 41_000_000, 0.0, encoder=True)
+    dialog.fetching("small", progress)
+    labels = {cell: s.get_label() for cell, s in dialog._cell_status.items()}
+    assert labels[("small", "NPU")] == "Downloading"
+    assert "Measuring…" not in labels.values()
+    assert dialog._current.get_label() == format_download_progress(progress)
+
+    dialog.fetching("small", DownloadProgress(1.0, 0, 0, 0.0))
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Measuring…"
+    assert dialog._current.get_label().startswith(
+        calibration.measuring_label("base", "NPU")
+    )
+
+
+def test_a_joined_download_reports_before_the_run_starts(display):
+    def start(models, devices, on_fetch, _on_progress, _on_done):
+        # Catching up with a transfer already running.
+        on_fetch("base", DownloadProgress(0.6, 6, 10, 0.0, encoder=True))
+        return True
+
+    dialog = _dialog(devices=["NPU", "CPU"], start=start)
+    dialog._on_run()
+    assert dialog._cell_status[("base", "NPU")].get_label() == "Downloading"
 
 
 def test_completed_untimed_cell_differs_from_unattempted_cell(display):
@@ -341,7 +376,7 @@ def test_completed_untimed_cell_differs_from_unattempted_cell(display):
     cancelled.assert_called_once_with()
     assert dialog._cell_status[("base", "NPU")].get_label() == "No result"
     assert dialog._cell_status[("base", "GPU")].get_label() == speed_label(10.0)
-    assert dialog._cell_status[("base", "CPU")].get_label() == "Not measured"
+    assert dialog._cell_status[("base", "CPU")].get_label() == calibration.NOT_MEASURED
     assert dialog._verdict.get_label().startswith("Based on 2 of 3 measurements. ")
     assert _RESULT_HEADING in [
         widget.get_label()
@@ -377,7 +412,7 @@ def test_short_cell_statuses_stay_on_one_line(display, width):
         dialog.advance(2, 12, "tiny", "GPU", CellResult(True, 357.0))
 
         assert [s.get_label() for s in statuses] == [
-            "Not downloaded",
+            calibration.SKIPPED_LABEL,
             "14× realtime",
             "Measuring…",
         ]
@@ -435,7 +470,6 @@ def test_zero_winner_result_uses_neutral_heading(display):
         "The benchmark didn't finish. Quoth will use a safe default."
     )
     assert dialog._field.state == "idle"
-    assert dialog._result_list.get_first_child() is None
 
 
 def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(display):
@@ -455,30 +489,57 @@ def test_cancelled_zero_winner_result_is_not_reported_as_a_worker_failure(displa
 def test_result_rows_name_each_models_fastest_device_and_speed(display):
     dialog = _dialog(models=["base", "small"], devices=["NPU", "GPU", "CPU"])
 
-    dialog.finish(
-        Report(
-            "fp",
-            {
-                "base|NPU": CellResult(True, 20.0),
-                "base|GPU": CellResult(True, 25.0),
-                "small|NPU": CellResult(True, 50.0),
-                "small|GPU": CellResult(True, 40.0),
-            },
-        )
+    report = Report(
+        "fp",
+        {
+            "base|NPU": CellResult(True, 20.0),
+            "base|GPU": CellResult(True, 25.0),
+            "small|NPU": CellResult(True, 50.0),
+            "small|GPU": CellResult(True, 40.0),
+        },
     )
+    dialog.finish(report)
 
-    rows = [
-        (row.get_title(), row.get_subtitle())
-        for row in descendants(dialog._result_list)
-        if isinstance(row, Adw.ActionRow)
-    ]
     speeds = [
         widget.get_label()
         for widget in descendants(dialog._result_list)
         if isinstance(widget, Gtk.Label) and widget.get_label().endswith("realtime")
     ]
-    assert rows == [("Base", "Fastest on your NPU"), ("Small", "Fastest on your GPU")]
+    won = calibration.winners(report)
+    assert _result_rows(dialog) == [
+        (
+            title,
+            calibration.model_result(m, won, ["base", "small"], dialog._devices, 6),
+            dim,
+        )
+        for m, title, dim in [
+            ("tiny", "Tiny", True),
+            ("base", "Base", False),
+            ("small", "Small", False),
+            ("turbo", "Turbo", True),
+        ]
+    ]
     assert speeds == ["250× realtime", "125× realtime"]
+
+
+def test_result_rows_tell_a_failed_model_from_one_the_cancel_cut_short(display):
+    dialog = _dialog(
+        models=["tiny", "base", "small"],
+        devices=["GPU", "CPU"],
+        start=lambda *_args: True,
+    )
+
+    dialog._on_run()
+    for done, (model, device) in enumerate(dialog._cells[:3], start=1):
+        dialog.advance(done, 6, model, device, CellResult(False))
+    dialog._on_cancel()
+    dialog.finish(Report("fp", {}))
+
+    # The rows describe the three cells the cancel let run.
+    assert [row[1] for row in _result_rows(dialog)] == [
+        calibration.model_result(m, {}, dialog._models, dialog._devices, 3)
+        for m in ("tiny", "base", "small", "turbo")
+    ]
 
 
 def test_whole_run_failure_has_a_terminal_result_and_close_action(display):
@@ -534,7 +595,7 @@ def test_controller_worker_failure_reaches_dialog_through_glib_and_app_bridge(
     def broken_measure(*_args):
         raise RuntimeError("the engine failed mid-run")
 
-    def start(models, devices, on_progress, on_done):
+    def start(models, devices, _on_fetch, on_progress, on_done):
         return controller.calibrate(
             models,
             devices,

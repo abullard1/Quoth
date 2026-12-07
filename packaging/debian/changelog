@@ -1,3 +1,16 @@
+quoth (0.2.0) unstable; urgency=medium
+
+  * New upstream release: shortcut capture shows each held key, the
+    desktop's shortcuts portal where Quoth can't read the keyboard, recent
+    dictations in the tray, a hardware benchmark that measures every model,
+    and fixes for the idle overlay, the NPU under decimal-comma locales and
+    model downloads.
+  * Depend on libglib2.0-bin for gapplication, which the desktop shortcut
+    command runs, and install a D-Bus service file so a call starts Quoth.
+  * Bundle Sentry SDK 3.0.2 for opt-in error reports.
+
+ -- Samuel Ruairí Bullard <samuel.ruairi.bullard@gmail.com>  Sun, 06 Dec 2026 00:00:00 +0000
+
 quoth (0.1.0) unstable; urgency=medium
 
   * Initial .deb packaging. Wraps the shared Makefile engine: Vulkan

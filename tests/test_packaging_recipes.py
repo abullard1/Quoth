@@ -261,10 +261,9 @@ def test_flatpak_installs_bundled_tool_licenses():
 
     for path in (
         "/app/share/licenses/wl-clipboard/COPYING",
-        "/app/share/licenses/libportal/COPYING",
         "/app/share/licenses/wtype/LICENSE",
         "/app/share/licenses/ydotool/LICENSE",
-        "/app/share/licenses/pygobject/COPYING",
+        "/app/share/licenses/libquadmath/COPYING.LIB",
     ):
         assert path in manifest
 

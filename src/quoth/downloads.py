@@ -7,7 +7,8 @@
 single-flight over it, so a second request for a model already downloading joins the
 running transfer instead of racing it on the same partial file. The worker's callbacks
 arrive through the injected scheduler, so the coordinator's state lives on the main
-thread and needs no lock.
+thread and needs no lock. `EncoderFetch` queues NPU encoders through it for the
+benchmark.
 """
 
 from __future__ import annotations
@@ -15,12 +16,12 @@ from __future__ import annotations
 import errno
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from loguru import logger
 
 from quoth import downloader
-from quoth.models import model_label
+from quoth.models import MODELS_BY_NAME, model_label, needs_openvino_encoder
 from quoth.scheduler import guarded
 
 
@@ -118,6 +119,7 @@ class _Transfer:
     """
 
     model: str
+    device: str
     cancel: threading.Event = field(default_factory=threading.Event)
     subscribers: list[_Subscriber] = field(default_factory=list)
     progress: downloader.DownloadProgress | None = None
@@ -147,7 +149,7 @@ class DownloadCoordinator:
     the disk rather than replaying an old result. A request that arrives while a
     cancelled worker unwinds starts afresh after it, so the dying worker's cleanup
     never deletes a live partial file. The first requester's device decides whether
-    the NPU encoder is fetched.
+    the NPU encoder is fetched; a joiner that needs it skipped downloads it after.
     """
 
     def __init__(self, models_dir, scheduler, *, download=download_async):
@@ -187,13 +189,13 @@ class DownloadCoordinator:
     def _start(self, model: str, subscribers: list[_Subscriber]) -> None:
         # Subscribers are in place before the worker starts: its first callback may
         # arrive at once.
-        transfer = _Transfer(model, subscribers=subscribers)
+        transfer = _Transfer(model, subscribers[0].device, subscribers=subscribers)
         self._transfers[model] = transfer
         try:
             transfer.thread = self._download(
                 self._models_dir,
                 model,
-                subscribers[0].device,
+                transfer.device,
                 self._scheduler,
                 on_progress=lambda p: self._on_progress(transfer, p),
                 on_done=lambda: self._end(transfer, "on_done"),
@@ -231,16 +233,95 @@ class DownloadCoordinator:
         """Forget the transfer whose worker ended and tell whoever is still waiting.
 
         After a cancel (`callback` None) the waiting are only requests that arrived
-        while it unwound, and they get a fresh transfer.
+        while it unwound, and they get a fresh transfer. So does a joiner whose device
+        needs the NPU encoder a finished transfer skipped; it skips what is on disk.
         """
         if self._transfers.get(transfer.model) is transfer:
             del self._transfers[transfer.model]
         waiting, transfer.subscribers = transfer.subscribers, []
         if callback is None:
-            if waiting:
-                self._start(transfer.model, waiting)
-            return
+            again, waiting = waiting, []
+        elif callback == "on_done" and not needs_openvino_encoder(
+            transfer.device, transfer.model
+        ):
+            again = [
+                s for s in waiting if needs_openvino_encoder(s.device, transfer.model)
+            ]
+            waiting = [s for s in waiting if s not in again]
+        else:
+            again = []
+        if again:
+            self._start(transfer.model, again)
         for s in waiting:
             fn = getattr(s, callback)
             if fn:
                 guarded(fn)(*args)
+
+
+class EncoderFetch:
+    """Fetch, from creation, the encoder each `(model, device)` cell lacks, one by one.
+
+    `on_progress(model, progress)` reports the file in flight with a fraction across
+    every encoder, weighed by size, that reaches 1.0 as the last model ends; then
+    `on_done()` runs. A model whose encoder failed stays without one. Main thread only.
+    """
+
+    def __init__(
+        self,
+        coordinator: DownloadCoordinator,
+        cells: list[tuple[str, str]],
+        *,
+        on_progress: Callable[[str, downloader.DownloadProgress], None],
+        on_done: Callable[[], None],
+    ):
+        self._coordinator = coordinator
+        self._todo = list(cells)
+        self._total_mb = sum(_encoder_mb(model) for model, _ in cells)
+        self._ended_mb = 0  # the encoders of the models already ended
+        self._fraction = 0.0
+        self._on_progress = on_progress
+        self._on_done = on_done
+        self._subscription: Subscription | None = None
+        self._next()
+
+    def cancel(self) -> None:
+        """Stop, and call nothing more."""
+        self._todo.clear()
+        if self._subscription is not None:
+            self._subscription.cancel()
+            self._subscription = None
+
+    def _next(self) -> None:
+        if not self._todo:
+            self._subscription = None
+            self._on_done()
+            return
+        model, device = self._todo[0]
+        self._subscription = self._coordinator.start_or_join(
+            model,
+            device,
+            on_progress=lambda p: self._progress(model, p),
+            on_done=self._ended,
+            on_error=lambda _message: self._ended(),
+        )
+
+    def _progress(self, model: str, progress: downloader.DownloadProgress) -> None:
+        # Only `_ended` ends the fetch: a joined transfer that skipped the encoder
+        # finishes, then starts again for it from zero.
+        if progress.fraction >= 1.0:
+            return
+        done = self._ended_mb + progress.fraction * _encoder_mb(model)
+        self._fraction = max(self._fraction, done / self._total_mb)
+        self._on_progress(model, replace(progress, fraction=self._fraction))
+
+    def _ended(self) -> None:
+        # A failed encoder does not fail its request; the downloader logs it.
+        model, _device = self._todo.pop(0)
+        self._ended_mb += _encoder_mb(model)
+        if not self._todo:
+            self._on_progress(model, downloader.DownloadProgress(1.0, 0, 0, 0.0))
+        self._next()
+
+
+def _encoder_mb(model: str) -> int:
+    return MODELS_BY_NAME[model].encoder_size_mb

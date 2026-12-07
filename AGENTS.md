@@ -25,7 +25,7 @@ The import contract in `pyproject.toml` sorts every module into six tiers (`entr
 - **Appearance**: overlay themes live in `theme.py` (Pill or Orb layouts), while app skins are colour-only and separate (`skin.py` and `brand.py`).
 - **Privacy boundaries**: `crash_reports.py` (opt-in) is the only module permitted to touch `sentry_sdk`, and `log.py` keeps transcript text off disk.
 
-**Flow**: hotkey press/release (native evdev, Flatpak GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
+**Flow**: hotkey press/release (native evdev where Quoth can read the keyboard, else the GlobalShortcuts portal, or `quoth` CLI / D-Bus) → shared trigger rule → `RecordingController` → `AudioPipeline` (PulseAudio/PipeWire float32 16 kHz mono) → `whisper.cpp` on a background thread (cancellable) → clipboard paste (`wl-copy` + `Shift+Insert` via `ydotool` or `wtype`).
 
 ## Critical Invariants (DO NOT BREAK)
 
@@ -58,11 +58,10 @@ These guard against crashes, memory corruption and lost dictations.
 - **Paste**: `wl-copy` (wl-clipboard) puts the text on the clipboard, then `ydotool` (kernel `uinput`, needing `/dev/uinput` access; 1.x also needs `ydotoold`, which Quoth starts unless one runs) or `wtype` (the compositor's virtual keyboard) sends Shift+Insert. Neither types text. Native installs try ydotool first; the Flatpak does once the host's `/dev/uinput` is writable.
 - **OpenVINO**: optional; runs the encoder on an Intel NPU. GPU acceleration is Vulkan through GGML.
 - **ThorVG** (`libthorvg`): renders onboarding's Lottie animations, built into `lib/` by `make vendor-thorvg`. Without it the animations draw nothing and onboarding still works.
-- **libportal**: the Flatpak's GlobalShortcuts session and its Background portal request for launch at login; the Flatpak bundles it with GIR support.
 
 ## Development Commands
 
-Run `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run lint-imports` after code changes (plus `uv run zizmor .` when a workflow changes, and `uv run quoth --help` when CLI flags change):
+Run `make test`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run lint-imports` after code changes (plus `uv run zizmor .` when a workflow changes, and `uv run quoth --help` when CLI flags change):
 
 ```bash
 uv run quoth                       # Run the app
@@ -70,9 +69,8 @@ uv run quoth -s                    # Open the Settings window
 uv run quoth -q                    # Quit running instance
 uv run quoth -t                    # Toggle dictation, starting Quoth if needed
 uv run quoth --status              # Print the running instance's state (also --start/--stop/--cancel)
-uv run pytest                      # Run the test suite (skips widget tests without a display)
-dbus-run-session -- xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=test \
-  uv run --locked --group icons pytest -ra --cov=quoth  # The headless suite as CI runs it
+make test                          # The whole suite as CI runs it, in a container, so no window opens
+uv run pytest tests/test_x.py      # A quick run of one module; on a desktop its widget tests open windows
 uv run ruff check .                # Lint (matches CI)
 uv run ruff format --check .       # Check formatting (matches CI)
 uv run lint-imports                # Enforce the layered import contract

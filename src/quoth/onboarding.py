@@ -9,12 +9,13 @@ that takes a new user from "what is this" to their first dictation: Welcome -> T
 model step: the schema's default model starts downloading as onboarding opens, and the
 picker lives in Settings, so the flow never asks a question a new user cannot answer.
 
-The spine is an Adw.NavigationView. The shortcut and ready steps are channel-specific:
-a desktop portal owns the key in supported sandboxes, native channels use evdev, and the
-manual fallback guides binding `quoth --toggle`; an external binding is confirmed live
-when it fires (`notify_toggle_detected`, called by app.py). The one-time uinput
-setup is not a step: once onboarding ends, `typing_setup.TypingSetupDialog` offers it
-where the Flatpak lacks host /dev/uinput access.
+The spine is an Adw.NavigationView. The shortcut and ready steps follow the hotkey's
+source: Quoth's own key listener where it can read the keyboard, else the desktop
+portal's shortcut, whose page guides binding the toggle command where the desktop has no
+portal; an external binding is confirmed live when it fires (`notify_toggle_detected`,
+called by app.py). The one-time uinput setup is not a step: once onboarding ends,
+`typing_setup.TypingSetupDialog` offers it where the Flatpak lacks host /dev/uinput
+access.
 """
 
 from __future__ import annotations
@@ -51,13 +52,14 @@ from quoth.animation import (
     Ripple,
 )
 from quoth.backdrop import Backdrop
-from quoth.calibration import DoneFn, ProgressFn
+from quoth.calibration import StartFn
 from quoth.config import Config
 from quoth.download_format import format_download_progress
+from quoth.downloader import DownloadProgress
 from quoth.downloads import DownloadCoordinator, Subscription
-from quoth.listener import keyboard_available
 from quoth.models import MODELS_BY_NAME, ModelManager
 from quoth.optimize import OptimizePage
+from quoth.progress import SmoothProgressBar
 from quoth.recording import RecordingController
 from quoth.resolution import provision_for
 from quoth.scheduler import guarded
@@ -81,10 +83,13 @@ _INTRO_ASPECT = 492 / 1072
 # The Shortcut page's bigger cap once there is room both ways. Its size names are CSS
 # classes on the column, which brand.py sizes the cap from.
 _SHORTCUT_ROOMY = "min-width: 760sp and min-height: 680sp"
+_SHORTCUT_WIDTH = 840
 # The Ready page's mark: the loader clip draws the Q by frame 27 of 191 and holds
 # it to frame 66 before undrawing; stopping at 36 rests on the finished mark.
 _READY_MARK_END = 36 / 191
-_READY_MARK_PX = 128
+# The About dialog's size, small enough that the page fits the default window with
+# the download's progress and the support note.
+_READY_MARK_PX = 96
 _PRIVACY_RING_PX = 220
 _PRIVACY_ROOMY = "min-width: 700sp and min-height: 500sp"
 # The copy arriving after the mark lands: each line rises a little as it fades
@@ -158,7 +163,8 @@ class OnboardingAssistant:
     activation asynchronously; `on_ready` is invoked on the main thread when the app is
     fully live, and the window closes then. `on_open_settings` backs the "Customize in
     Settings" button. The Try it and Optimize steps run on the app's `engine`, the
-    benchmark through `start_benchmark` like the benchmark dialog's.
+    benchmark through `start_benchmark` and `cancel_benchmark` like the benchmark
+    dialog's.
     """
 
     def __init__(
@@ -173,7 +179,8 @@ class OnboardingAssistant:
         motion_enabled: bool = True,
         *,
         engine: RecordingController,
-        start_benchmark: Callable[[list[str], list[str], ProgressFn, DoneFn], bool],
+        start_benchmark: StartFn,
+        cancel_benchmark: Callable[[], None],
         portal_shortcuts=None,
     ):
         self._model_mgr = model_mgr
@@ -184,6 +191,7 @@ class OnboardingAssistant:
         self._motion_enabled = motion_enabled
         self._engine = engine
         self._start_benchmark = start_benchmark
+        self._cancel_benchmark = cancel_benchmark
         self._finished = False
         self._closed = False
         self._portal_shortcuts = portal_shortcuts
@@ -203,6 +211,7 @@ class OnboardingAssistant:
         self._privacy: Breakwater | None = None
         self._ready_mark: AnimationView | None = None
         self._ready_ripple: Ripple | None = None
+        self._ready_bar: SmoothProgressBar | None = None
 
         # The native shortcut page's demo: the key held, and dictation listening.
         self._key_down = False
@@ -215,10 +224,12 @@ class OnboardingAssistant:
         self._portal_shortcut_page: Adw.StatusPage | None = None
         self._portal_shortcut_action: Gtk.Button | None = None
         self._portal_shortcut_modes: Gtk.Box | None = None
-        self._portal_manual_command: Gtk.Box | None = None
+        self._portal_line_rows: dict[shortcut_setup.ConfigLine, Gtk.Box] = {}
         self._portal_manual_open: Gtk.Button | None = None
         self._ready_title: Gtk.Label | None = None
         self._ready_description: Gtk.Label | None = None
+        self._ready_progress: Gtk.Box | None = None
+        self._ready_start: Gtk.Button | None = None
 
         # The Optimize step, built when its page is first constructed.
         self._optimize: OptimizePage | None = None
@@ -290,6 +301,11 @@ class OnboardingAssistant:
         """
         if self._closed:
             return False
+        # The ready page's X is its Close: the page says the window can go while the
+        # model downloads, so finishing keeps Quoth up to complete it.
+        last = f"step-{len(self._builders) - 1}"
+        if self._nav.get_visible_page().get_tag() == last:
+            self._finish()
         self._closed = True
         if not self._finished:
             # Without the hold activation takes, the app quits once this window goes.
@@ -342,6 +358,8 @@ class OnboardingAssistant:
             self._ready_ripple.set_motion_enabled(enabled)
         if self._ready_mark is not None:
             self._ready_mark.set_motion_enabled(enabled)
+        if self._ready_bar is not None:
+            self._ready_bar.set_motion_enabled(enabled)
         if self._intro is not None:
             self._intro.set_motion_enabled(enabled)
         if not enabled:
@@ -427,7 +445,7 @@ class OnboardingAssistant:
         actions: list[Gtk.Button] | Gtk.Widget,
         breakpoints: tuple[Adw.Breakpoint, ...] = (),
     ) -> Adw.NavigationPage:
-        """Wrap a page's content and actions in one scrollable area under a header.
+        """Scroll a page's content between a header and its actions, which stay in view.
 
         `actions` is a list of buttons or a widget of the page's own. Each page owns its
         `breakpoints` so they follow its allocation, not the window's.
@@ -438,14 +456,11 @@ class OnboardingAssistant:
         toolbar.add_top_bar(header)
         scroller = Gtk.ScrolledWindow(vexpand=True)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(content)
+        toolbar.set_content(scroller)
         if isinstance(actions, list):
             actions = brand.action_row(actions)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content.set_vexpand(True)
-        body.append(content)
-        body.append(actions)
-        scroller.set_child(body)
-        toolbar.set_content(scroller)
+        toolbar.add_bottom_bar(actions)
         brand.pointer_cursors(toolbar)
         if not breakpoints:
             return Adw.NavigationPage(child=toolbar, title=title)
@@ -518,7 +533,7 @@ class OnboardingAssistant:
         site.add_css_class("pill")
         site.add_css_class("quoth-cta")
         site.add_css_class("quoth-ghost")
-        site.connect("clicked", lambda _b: open_uri(WEBSITE_URL))
+        site.connect("clicked", lambda b: open_uri(WEBSITE_URL, b))
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         actions.set_halign(Gtk.Align.CENTER)
         actions.append(start)
@@ -782,7 +797,7 @@ class OnboardingAssistant:
             self._config,
             self._devices,
             start=self._start_benchmark,
-            cancel=self._engine.cancel_calibration,
+            cancel=self._cancel_benchmark,
             on_advance=self._advance,
             # Earlier steps can use the engine only once the run has ended.
             on_lock=lambda locked: page.set_can_pop(not locked),
@@ -794,33 +809,23 @@ class OnboardingAssistant:
     def _build_shortcut(self) -> Adw.NavigationPage:
         if self._portal_shortcuts is not None:
             return self._build_shortcut_portal()
-        if keyboard_available(self._config.hotkey):
-            return self._build_shortcut_native()
-        return self._build_shortcut_sandbox()
+        return self._build_shortcut_native()
 
     def _build_shortcut_native(self) -> Adw.NavigationPage:
-        """Build the native shortcut page: the real key presses the cap on screen.
+        """Build the native shortcut page: the real key presses the caps on screen.
 
-        The page acts out the chosen mode (tap or hold), a ring leaving the cap for as
+        The page acts out the chosen mode (tap or hold), a ring leaving the caps for as
         long as dictation would listen.
         """
-        # A boxed keycap, not a ShortcutLabel, which renders US-QWERTY; hotkey_label
-        # follows the user's keymap.
-        self._shortcut_keys = Gtk.Label(
-            label=hotkey_capture.hotkey_label(self._config.hotkey)
-        )
-        self._shortcut_keys.add_css_class("title-1")
-        self._keycap = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self._keycap.add_css_class("quoth-keycap")
-        self._keycap.append(self._shortcut_keys)
-        # The halo fills the overlay and the cap sits inset by its reach, so the
+        self._keycaps = hotkey_capture.Keycaps(self._config.hotkey)
+        # The halo fills the overlay and the caps sit inset by its reach, so the
         # rings have room of their own and never reach the title below.
-        self._keycap.set_margin_start(HALO_REACH_PX)
-        self._keycap.set_margin_end(HALO_REACH_PX)
-        self._keycap.set_margin_top(HALO_REACH_PX)
-        self._keycap.set_margin_bottom(HALO_REACH_PX)
+        self._keycaps.set_margin_start(HALO_REACH_PX)
+        self._keycaps.set_margin_end(HALO_REACH_PX)
+        self._keycaps.set_margin_top(HALO_REACH_PX)
+        self._keycaps.set_margin_bottom(HALO_REACH_PX)
         self._halo = Halo(brand.KEYCAP_CORNER_PX, motion_enabled=self._motion_enabled)
-        cap = Gtk.Overlay(child=self._keycap)
+        cap = Gtk.Overlay(child=self._keycaps)
         cap.add_overlay(self._halo)
         cap.set_margin_top(24 - HALO_REACH_PX)
 
@@ -842,7 +847,12 @@ class OnboardingAssistant:
             lambda *_: hotkey_capture.capture_hotkey(self._win, self._on_hotkey_chosen),
         )
         column.append(change)
-        status = Adw.Clamp(maximum_size=brand.STATUS_WIDTH, child=column)
+        # Wider than the text column, so a shortcut of three or four keys fits one line.
+        status = Adw.Clamp(
+            maximum_size=_SHORTCUT_WIDTH,
+            tightening_threshold=_SHORTCUT_WIDTH,
+            child=column,
+        )
 
         nxt = Gtk.Button(label="Continue")
         nxt.add_css_class("suggested-action")
@@ -884,7 +894,7 @@ class OnboardingAssistant:
         if self._key_down:
             return True  # the key repeating while held
         self._key_down = True
-        self._keycap.add_css_class("pressed")
+        self._keycaps.set_pressed(True)
         self._demo_hotkey(pressed=True)
         return True
 
@@ -894,7 +904,7 @@ class OnboardingAssistant:
         ):
             return
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._demo_hotkey(pressed=False)
 
     def _demo_hotkey(self, pressed: bool) -> None:
@@ -930,7 +940,7 @@ class OnboardingAssistant:
         self._listening = False
         self._halo.stop()
         self._key_down = False
-        self._keycap.remove_css_class("pressed")
+        self._keycaps.set_pressed(False)
         self._shortcut_lead.set_label(
             "Hold it now." if self._config.mode == PUSH_TO_HOLD else "Tap it now."
         )
@@ -967,25 +977,8 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._shortcut_keys.set_label(hotkey_capture.hotkey_label(name))
+        self._keycaps.set_hotkey(name)
         self._reset_shortcut_demo()
-
-    def _build_shortcut_sandbox(self) -> Adw.NavigationPage:
-        status = Adw.StatusPage(
-            title="Bind a key to dictate",
-            description=shortcut_setup.setup_steps(),
-        )
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self._append_command(box)
-        self._append_open_settings(box)
-
-        self._shortcut_status = Gtk.Label(
-            label="Waiting: press your new key to test it…", wrap=True
-        )
-        self._shortcut_status.add_css_class("dim-label")
-        box.append(self._shortcut_status)
-        status.set_child(box)
-        return self._chrome("Shortcut", status, self._skip_and_continue())
 
     def _build_shortcut_portal(self) -> Adw.NavigationPage:
         status = Adw.StatusPage()
@@ -997,10 +990,12 @@ class OnboardingAssistant:
 
         modes = self._mode_toggles()
         box.append(modes)
-        self._portal_manual_command = self._append_command(box)
+        self._portal_line_rows = self._append_lines(
+            box, shortcut_setup.portal_setup_lines()
+        )
         self._portal_manual_open = self._append_open_settings(box)
 
-        self._shortcut_status = Gtk.Label(wrap=True)
+        self._shortcut_status = Gtk.Label(wrap=True, visible=False)
         self._shortcut_status.add_css_class("dim-label")
         box.append(self._shortcut_status)
         status.set_child(box)
@@ -1012,31 +1007,41 @@ class OnboardingAssistant:
         self._refresh_portal_shortcut()
         return self._chrome("Shortcut", status, actions)
 
-    def _append_command(self, box: Gtk.Box) -> Gtk.Box:
-        """Append the toggle command, selectable, beside a button that copies it."""
-        command = shortcut_setup.toggle_command_str()
-        cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        cmd_row.set_halign(Gtk.Align.CENTER)
-        cmd_label = Gtk.Label(label=command, selectable=True)
-        cmd_label.add_css_class("monospace")
-        copy = Gtk.Button(
-            icon_name="edit-copy-symbolic",
-            tooltip_text="Copy command",
-            valign=Gtk.Align.CENTER,
-        )
-        copy.add_css_class("flat")
-        copy.update_property([Gtk.AccessibleProperty.LABEL], ["Copy command"])
-        copy.connect("clicked", lambda _button: self._copy_command(command))
-        cmd_row.append(cmd_label)
-        cmd_row.append(copy)
-        box.append(cmd_row)
-        return cmd_row
+    def _append_lines(
+        self, box: Gtk.Box, lines: tuple[shortcut_setup.ConfigLine, ...]
+    ) -> dict[shortcut_setup.ConfigLine, Gtk.Box]:
+        """Append each line, selectable, beside a button that copies it."""
+        rows = {}
+        for line in lines:
+            caption = Gtk.Label(label=line.caption)
+            caption.add_css_class("dim-label")
+            caption.add_css_class("caption")
+            row = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL,
+                spacing=2,
+                tooltip_text=line.note or None,
+            )
+            row.append(caption)
+            line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            line_box.set_halign(Gtk.Align.CENTER)
+            row.append(line_box)
+            label = Gtk.Label(label=line.text, selectable=True, wrap=True)
+            label.add_css_class("monospace")
+            line_box.append(label)
+            line_box.append(brand.copy_button(line.text, self._copy))
+            box.append(row)
+            rows[line] = row
+        return rows
 
     def _append_open_settings(self, box: Gtk.Box) -> Gtk.Button | None:
-        """Append a button opening the desktop's keyboard settings, where it has any."""
-        if not shortcut_setup.keyboard_settings_argv():
+        """Append a button that copies the command and opens the shortcut settings."""
+        if not shortcut_setup.manual_setup().launchers:
             return None
-        open_btn = Gtk.Button(label="Open keyboard settings", halign=Gtk.Align.CENTER)
+        open_btn = Gtk.Button(
+            label=shortcut_setup.OPEN_SETTINGS_LABEL,
+            tooltip_text=shortcut_setup.COMMAND_NOTE,
+            halign=Gtk.Align.CENTER,
+        )
         open_btn.connect("clicked", self._on_open_keyboard_settings)
         box.append(open_btn)
         return open_btn
@@ -1071,30 +1076,45 @@ class OnboardingAssistant:
             self._portal_shortcut_action.set_visible(info.action is not None)
             if info.action is not None:
                 self._portal_shortcut_action.set_label(info.action)
-            self._portal_shortcut_action.set_sensitive(info.can_configure)
             self._portal_shortcut_modes.set_visible(info.ready)
-            self._portal_manual_command.set_visible(info.manual)
+            for line, row in self._portal_line_rows.items():
+                row.set_visible(line in info.lines)
             if self._portal_manual_open is not None:
                 self._portal_manual_open.set_visible(info.manual)
-            self._shortcut_status.set_visible(info.ready or info.manual)
-            if not self._shortcut_confirmed and (info.ready or info.manual):
-                self._shortcut_status.set_label(
-                    "Waiting: press your new key to test it…"
-                )
+            # The status speaks wherever there is a key to test or a command to copy.
+            if not (info.ready or info.manual or info.lines):
+                self._show_shortcut_status("")
+            elif not self._shortcut_confirmed and (info.ready or info.manual):
+                self._show_shortcut_status("Waiting: press your new key to test it…")
         self._refresh_ready()
+
+    def _show_shortcut_status(self, text: str) -> None:
+        """Show `text` as the shortcut status, hiding the status while it is empty."""
+        self._shortcut_status.set_label(text)
+        self._shortcut_status.set_visible(bool(text))
 
     def _say_shortcut_status(self, text: str) -> None:
         """Show `text` as the shortcut status and read it out, as a toast would be."""
-        self._shortcut_status.set_label(text)
+        self._show_shortcut_status(text)
         self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
 
-    def _copy_command(self, command: str) -> None:
-        self._win.get_clipboard().set(command)
+    def _copy(self, text: str) -> None:
+        self._win.get_clipboard().set(text)
         if not self._shortcut_confirmed:
-            self._say_shortcut_status("Copied. Now bind it in your keyboard settings.")
+            self._say_shortcut_status("Copied. Follow the steps above to bind it.")
 
     def _on_open_keyboard_settings(self, _btn: Gtk.Button) -> None:
-        if not shortcut_setup.open_keyboard_settings():
+        self._win.get_clipboard().set(shortcut_setup.TOGGLE_COMMAND)
+        if not self._shortcut_confirmed:
+            self._say_shortcut_status(
+                "Command copied. Paste it into the new shortcut, then press your key "
+                "to test it."
+            )
+        shortcut_setup.open_keyboard_settings(self._on_keyboard_settings_failed)
+
+    def _on_keyboard_settings_failed(self) -> None:
+        # The launcher reports seconds later, when the key may already work.
+        if not (self._closed or self._finished or self._shortcut_confirmed):
             self._say_shortcut_status(shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG)
 
     def notify_toggle_detected(self) -> None:
@@ -1133,7 +1153,7 @@ class OnboardingAssistant:
             activatable=True,
         )
         notice.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
-        notice.connect("activated", lambda _r: open_uri(PRIVACY_URL))
+        notice.connect("activated", lambda r: open_uri(PRIVACY_URL, r))
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         rows.add_css_class("boxed-list")
         rows.append(row)
@@ -1178,32 +1198,42 @@ class OnboardingAssistant:
         emblem = Gtk.Overlay(child=ripple)
         emblem.add_overlay(mark)
         column = brand.status_column(emblem, "You're all set!", "")
+        # The longest status page: centred, it keeps its air when the window has
+        # room, and its own margins stay small so the support note fits by default.
+        column.set_margin_top(12)
+        column.set_margin_bottom(12)
         description = column.get_last_child()
         self._ready_title = description.get_prev_sibling()
         self._ready_description = description
-        download_note = Gtk.Label(
-            label=(
-                "Your speech model is still downloading in the background. "
-                "Dictation will be ready when it finishes."
-            ),
-            wrap=True,
-            justify=Gtk.Justification.CENTER,
-            visible=False,
+        # The download's progress, shown while the speech model is still on its way.
+        bar = self._ready_bar = SmoothProgressBar(motion_enabled=self._motion_enabled)
+        bar.update_property([Gtk.AccessibleProperty.LABEL], ["Download progress"])
+        progress_text = Gtk.Label(label="Downloading…", wrap=True)
+        progress_text.add_css_class("dim-label")
+        progress_text.add_css_class("caption")
+        self._ready_progress = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12
         )
-        download_note.add_css_class("dim-label")
-        column.insert_child_after(download_note, description.get_prev_sibling())
+        self._ready_progress.append(bar)
+        self._ready_progress.append(progress_text)
+        column.append(self._ready_progress)
         download_subscription = None
 
-        def clear_download_note(*_args) -> bool:
+        def show_progress(progress: DownloadProgress) -> None:
+            bar.glide_to(progress.fraction)
+            text = format_download_progress(progress)
+            progress_text.set_label(text)
+            bar.update_property([Gtk.AccessibleProperty.DESCRIPTION], [text])
+
+        def stop_watching(*_args) -> bool:
             nonlocal download_subscription
             if download_subscription is not None:
                 download_subscription.cancel()
                 download_subscription = None
-            download_note.set_visible(False)
             return False
 
-        def download_failed(_message: str) -> None:
-            clear_download_note()
+        def download_ended(*_args) -> None:
+            stop_watching()
             self._refresh_ready()
 
         # The optional native-overlay hint and the support note share one box so
@@ -1211,7 +1241,7 @@ class OnboardingAssistant:
         content = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER
         )
-        content.set_margin_top(24)
+        content.set_margin_top(12)
         if presentation.suggests_native_overlay():
             content.append(self._native_overlay_hint())
         content.append(self._support_hint())
@@ -1225,10 +1255,15 @@ class OnboardingAssistant:
         settings_btn.add_css_class("flat")
         start_btn, _set_busy = _busy_button("Start dictating")
         start_btn.add_css_class("suggested-action")
+        self._ready_start = start_btn
 
-        def _on_start(_btn: Gtk.Button) -> None:
+        def _on_start(btn: Gtk.Button) -> None:
             settings_btn.set_sensitive(False)
-            _set_busy()
+            # Closing while the model downloads starts nothing to wait for.
+            if self._downloads.is_downloading(self._config.model):
+                btn.set_sensitive(False)
+            else:
+                _set_busy()
             self._finish()
 
         def _on_settings(_btn: Gtk.Button) -> None:
@@ -1255,16 +1290,16 @@ class OnboardingAssistant:
             if self._closed:
                 return
             self._refresh_ready()
-            clear_download_note()
+            stop_watching()
             # Observing Ready must not start a download or retry a failed one.
             if self._downloads.is_downloading(self._config.model):
-                download_note.set_visible(True)
                 model = self._config.model
                 download_subscription = self._downloads.start_or_join(
                     model,
                     provision_for(model, self._config.device, self._model_mgr),
-                    on_done=clear_download_note,
-                    on_error=download_failed,
+                    on_progress=show_progress,
+                    on_done=download_ended,
+                    on_error=download_ended,
                 )
             # Once: coming back to this page shows the finished mark, not a replay.
             if self._ready_shown:
@@ -1273,9 +1308,11 @@ class OnboardingAssistant:
             self._ready_shown = True
             mark.play(lambda: None if self._closed else ripple.play())
 
+        # A reused page slides in with what it showed when it was left.
+        page.connect("showing", lambda _page: self._refresh_ready())
         page.connect("shown", on_shown)
-        page.connect("hidden", clear_download_note)
-        self._win.connect("close-request", clear_download_note)
+        page.connect("hidden", stop_watching)
+        self._win.connect("close-request", stop_watching)
         self._refresh_ready()
         return page
 
@@ -1283,10 +1320,21 @@ class OnboardingAssistant:
         if self._ready_description is None:
             return
         model = self._config.model
-        if not (
-            self._model_mgr.is_downloaded(model)
-            or self._downloads.is_downloading(model)
-        ):
+        # An NPU download can still be fetching the encoder after the model file lands.
+        downloading = self._downloads.is_downloading(model)
+        self._ready_progress.set_visible(downloading)
+        # Both finish setup; while the model downloads there is nothing to start yet.
+        if not self._finished:
+            self._ready_start.set_label("Close" if downloading else "Start dictating")
+        if downloading:
+            # The shortcut waits for the finished page: pressing it now is refused.
+            self._ready_title.set_label("Almost ready")
+            self._ready_description.set_label(
+                "The speech model is still downloading. You can close this window. "
+                "Quoth will tell you when dictation is ready."
+            )
+            return
+        if not self._model_mgr.is_downloaded(model):
             self._ready_title.set_label("Almost ready")
             self._ready_description.set_label(
                 "The speech model didn't download. Open Settings to download it, "
@@ -1296,9 +1344,11 @@ class OnboardingAssistant:
         self._ready_title.set_label("You're all set!")
         if self._portal_shortcuts is not None:
             info = shortcut_setup.portal_presentation(self._portal_shortcuts)
-            if info.ready:
-                desc = f"Quoth is ready. Shortcut: {info.title}. Use it any time to dictate."
-            elif info.manual and self._shortcut_confirmed:
+            if info.key:
+                desc = (
+                    f"Quoth is ready. Shortcut: {info.key}. Use it any time to dictate."
+                )
+            elif info.ready or (info.manual and self._shortcut_confirmed):
                 desc = (
                     "Quoth is ready. Press the shortcut you bound to start dictating."
                 )
@@ -1307,16 +1357,9 @@ class OnboardingAssistant:
                     "Quoth is ready. Set up your dictation shortcut in Settings before "
                     "you start."
                 )
-        elif keyboard_available(self._config.hotkey):
+        else:
             key = hotkey_capture.hotkey_label(self._config.hotkey)
             desc = f"Quoth is ready. Press {key} any time to dictate."
-        elif self._shortcut_confirmed:
-            desc = "Quoth is ready. Press the shortcut you bound to start dictating."
-        else:
-            desc = (
-                "Quoth is ready. Set up your dictation shortcut in Settings before you "
-                "start."
-            )
         self._ready_description.set_label(desc)
 
     def _native_overlay_hint(self) -> Gtk.Widget:
@@ -1360,7 +1403,7 @@ class OnboardingAssistant:
         support.add_css_class("pill")
         support.add_css_class("quoth-ghost")
         support.add_css_class("quoth-support")  # the heart beats on hover
-        support.connect("clicked", lambda _b: open_uri(SUPPORT_URL))
+        support.connect("clicked", lambda b: open_uri(SUPPORT_URL, b))
         box.append(label)
         box.append(support)
         return box

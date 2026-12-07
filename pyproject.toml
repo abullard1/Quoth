@@ -1,6 +1,6 @@
 [project]
 name = "quoth"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline, private, instant voice dictation for Linux"
 readme = "README.md"
 # Classic table form (not the PEP 639 SPDX string / license-files array): the .deb
@@ -38,7 +38,7 @@ dependencies = [
     "loguru>=0.7.0",
     "numpy>=1.24",
     "pycairo>=1.20",
-    "sentry-sdk>=2.72.0",
+    "sentry-sdk>=3.0.2",
 ]
 
 [project.scripts]
@@ -151,6 +151,7 @@ allowed-confusables = ["×", "“", "”", "–"]
 "src/quoth/pill_view.py" = ["E402"]
 "src/quoth/progress.py" = ["E402"]
 "src/quoth/settings_window.py" = ["E402"]
+"src/quoth/shortcut_setup.py" = ["E402"]
 "src/quoth/skin_runtime.py" = ["E402"]
 "src/quoth/sound.py" = ["E402"]
 "src/quoth/tray.py" = ["E402"]
@@ -189,11 +190,11 @@ layers = [
     # The composition root.
     "app",
     # What the user sees and reads: windows, drawing and their copy, GTK or not.
-    "about : animation : backdrop : benchmark_dialog : brand : download_format : easing : engine_section : hotkey_capture : motion : onboarding : optimize : orb : overlay : overlay_section : pill_render : pill_view : presentation : progress : settings_window : shortcut_setup : skin_section : tray : try_it : typing_setup",
+    "about : animation : backdrop : benchmark_dialog : brand : download_format : easing : engine_section : hotkey_capture : motion : onboarding : optimize : orb : overlay : overlay_section : pill_render : pill_view : presentation : progress : settings_window : shelf_picker : shortcut_setup : skin_section : tray : try_it : typing_setup",
     # GTK-free logic that the views drive.
     "calibration : downloads : prepare : recording : resolution : settings : update_notifier",
     # The OS, the desktop, native libraries and the network.
-    "_native : audio : autostart : config : crash_reports : downloader : environment : hardware : ipc : listener : log : lottie : portal_shortcuts : scheduler : skin_runtime : sound : typer : updates : whisper",
+    "_native : audio : autostart : config : crash_reports : downloader : environment : hardware : ipc : listener : log : lottie : portal : portal_shortcuts : scheduler : skin_runtime : sound : typer : updates : whisper",
     # Data, catalogs, file formats and rules.
     "accel : atomic_write : color : keynames : languages : models : paths : skin : stats : theme : trigger",
 ]
@@ -236,10 +237,10 @@ allowed_importers = ["quoth", "quoth.whisper", "quoth.hardware", "quoth.lottie"]
 as_packages = false
 
 [[tool.importlinter.contracts]]
-name = "Host processes only from typer and shortcut_setup"
+name = "subprocess only from typer"
 type = "protected"
 protected_modules = ["subprocess"]
-allowed_importers = ["quoth.typer", "quoth.shortcut_setup"]
+allowed_importers = ["quoth.typer"]
 
 [[tool.importlinter.contracts]]
 name = "Network egress only from downloader and updates"
