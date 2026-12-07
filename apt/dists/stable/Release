@@ -1,19 +1,19 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Tue, 24 Nov 2026 17:09:25 +0000
+Date: Mon, 07 Dec 2026 01:13:02 +0000
 Label: Quoth
 Origin: Quoth
 Suite: stable
 MD5Sum:
- 7e7d47281a301d6b93393e6301d6201a             2045 main/binary-amd64/Packages
- 36a2b81413b431fc821891c6d7fc077d             1225 main/binary-amd64/Packages.gz
+ 7741c69ced857c2a7c93216da733ce48             4106 main/binary-amd64/Packages
+ 3f1a4dc7a188e456f38b6233427e0d5b             1472 main/binary-amd64/Packages.gz
 SHA1:
- a7c0b0dd824467211a987f44809026b7bd4b62df             2045 main/binary-amd64/Packages
- 1b8d930bc8acf4e40c4a32cd48442eb9d58d8c2d             1225 main/binary-amd64/Packages.gz
+ 9b37c93ff25c626edc17e3e8f64cb8fa949c105b             4106 main/binary-amd64/Packages
+ af9882c876c1b83314441fc9103242984afb612e             1472 main/binary-amd64/Packages.gz
 SHA256:
- 6a55a6ddd83775e1916bd3cd73497e76bf3508dc81a01d57b8eafee75472f45d             2045 main/binary-amd64/Packages
- 2bdde561871f52296f68a119a8745b14c11a6bd8ffd661ef07baa3302e26a553             1225 main/binary-amd64/Packages.gz
+ bd83b8ef9ea823de5b178ad276cb3bf1d9b4304920714171081a122e36d60eff             4106 main/binary-amd64/Packages
+ 1f015dc482b8f327025560943f221f1aa22cd4556da9b06bdcf6fa94af64b21e             1472 main/binary-amd64/Packages.gz
 SHA512:
- e4690320b85a824d190d27ef15dfa715b4e5897b9e284845f7c827de201dc2e2f55f4bdfe3975e47df46b02e9f0415e8131df41f89d53372410ae4a819400eb7             2045 main/binary-amd64/Packages
- db111c5450a6b925c16d294ae0d5fa54306fde7cb8bd47b89c789f6eaaf95ab33f47b47da907f13b92e183a0d921552291f99b49116b8dfd8a802fce311dac47             1225 main/binary-amd64/Packages.gz
+ efe2d6e9b5b4ca22538e159b429155c2c1be6c919c32af5482fe2f878c0960f58b867496b4e81aa03da25c56d7cb35dbd5acd26d3dec8d2203c34e391adb26f4             4106 main/binary-amd64/Packages
+ d4f5ebb15911f01077898b7ddd4060340025215bad0ddb663d507a7a733f6e36d3599cccb29100ec2f571205afa2ae1dbc0d97a4409553fbb8412a63bfbe598e             1472 main/binary-amd64/Packages.gz
