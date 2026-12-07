@@ -51,7 +51,7 @@ def test_real_manifests_render_nine_exact_pins_and_deduplicate_numpy(tmp_path):
         ("numpy", "2.4.6"),
         ("pathspec", "1.1.1"),
         ("pluggy", "1.6.0"),
-        ("sentry-sdk", "2.72.0"),
+        ("sentry-sdk", "3.0.2"),
         ("trove-classifiers", "2026.6.1.19"),
         ("urllib3", "2.8.0"),
     ]
@@ -74,7 +74,7 @@ def test_real_manifests_render_nine_exact_pins_and_deduplicate_numpy(tmp_path):
         '    "numpy==2.4.6",\n'
         '    "pathspec==1.1.1",\n'
         '    "pluggy==1.6.0",\n'
-        '    "sentry-sdk==2.72.0",\n'
+        '    "sentry-sdk==3.0.2",\n'
         '    "trove-classifiers==2026.6.1.19",\n'
         '    "urllib3==2.8.0",\n'
         "]\n"

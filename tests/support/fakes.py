@@ -501,10 +501,12 @@ class FakeBenchmark:
 
     def __init__(self, *, accept=True):
         self.accept = accept
+        self.on_fetch = None
         self.on_progress = None
         self.on_done = None
 
-    def __call__(self, _models, _devices, on_progress, on_done):
+    def __call__(self, _models, _devices, on_fetch, on_progress, on_done):
+        self.on_fetch = on_fetch
         self.on_progress = on_progress
         self.on_done = on_done
         return self.accept

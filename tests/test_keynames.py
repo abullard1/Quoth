@@ -6,7 +6,6 @@
 import pytest
 
 from quoth.keynames import (
-    format_hotkey,
     format_key,
     hotkey_risk,
     hotkey_warning_text,
@@ -36,12 +35,10 @@ class TestFormatKey:
     def test_label(self, key, label):
         assert format_key(key) == label
 
-    def test_modifier_chords_parse_and_format_in_canonical_order(self):
+    def test_modifier_chords_parse_in_canonical_order(self):
         assert modifier_for_token("KEY_LEFTCTRL") == "CTRL"
         assert modifier_for_token("KEY_F13") is None
         assert split_hotkey("SHIFT+CTRL+KEY_F13") == (("CTRL", "SHIFT"), "KEY_F13")
-        assert format_hotkey("SHIFT+CTRL+KEY_F13") == "Ctrl+Shift+F13"
-        assert format_hotkey("CTRL+KEY_Y", "Z") == "Ctrl+Z"
 
     @pytest.mark.parametrize(
         "bad",

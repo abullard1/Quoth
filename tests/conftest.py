@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -180,18 +181,26 @@ def layer_shell(display):
 
 
 @pytest.fixture
-def private_bus(tmp_path):
+def bus_services():
+    """The one service directory `private_bus` starts services from; none by default."""
+    return None
+
+
+@pytest.fixture
+def private_bus(tmp_path, bus_services):
     """Start a session bus of the test's own and yield its address.
 
-    Quoth's name can be owned there without reaching an instance on the real bus. With
-    no service directories the bus starts no services, so none of the host's portals
-    runs outside the desktop session and stalls the app's startup.
+    Quoth's name can be owned there without reaching an instance on the real bus. None
+    of the host's service directories is used, so none of the host's portals runs
+    outside the desktop session and stalls the app's startup.
     """
     if shutil.which("dbus-daemon") is None:
         pytest.skip("needs dbus-daemon")
+    services = f"<servicedir>{bus_services}</servicedir>" if bus_services else ""
     config = tmp_path / "bus.conf"
     config.write_text(
         "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>"
+        f"{services}"
         '<policy context="default"><allow send_destination="*"/>'
         '<allow receive_sender="*"/><allow own="*"/></policy></busconfig>'
     )
@@ -204,6 +213,16 @@ def private_bus(tmp_path):
     daemon.terminate()
     daemon.wait()
     daemon.stdout.close()
+
+
+@pytest.fixture
+def fake_portal(private_bus):
+    """A desktop portal on the test's private bus, answered by the test."""
+    from tests.support import FakePortal
+
+    portal = FakePortal(private_bus)
+    yield portal
+    portal.close()
 
 
 @pytest.fixture
@@ -318,6 +337,23 @@ def _fail_on_glib_warnings():
     yield
     if _glib_warnings:
         pytest.fail("GLib logged:" + "".join(_glib_warnings), pytrace=False)
+
+
+@pytest.fixture
+def crash_dir(monkeypatch, tmp_path):
+    """Point the crash files at tmp_path, with the hooks restored afterwards."""
+    for name, file in (
+        ("crash_log", "crash.log"),
+        ("previous_crash_log", "crash.prev.log"),
+        ("crash_context", "crash.json"),
+        ("previous_crash_context", "crash.prev.json"),
+    ):
+        monkeypatch.setattr(quoth.log, name, tmp_path / file)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    monkeypatch.setattr(quoth.log, "_crash_file", None)
+    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    return tmp_path
 
 
 @pytest.fixture
