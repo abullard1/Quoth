@@ -8,14 +8,18 @@ collaborators run the full lifecycle without GTK, GStreamer or whisper.cpp.
 """
 
 import logging
+import subprocess
 import threading
 import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from gi.repository import GLib
 
-from quoth import recording
+from quoth import APP_ID, config, recording
 from quoth.audio import AudioUnavailable
 from quoth.calibration import CellResult
 from quoth.config import Config
@@ -28,7 +32,7 @@ from quoth.recording import (
     RecordingState,
 )
 from quoth.typer import InjectionResult
-from quoth.whisper import ModelLoadFailed, WarmupAborted
+from quoth.whisper import ModelLoadFailed, WarmupAborted, WhisperContext
 from tests.support import (
     DeferredScheduler,
     FakeAudio,
@@ -330,11 +334,15 @@ class TestTake:
     def test_uses_the_saved_language_without_translating(self):
         captured = {}
         c, _, audio, _ = _make(
-            config=_config(language="de", translate=True),
+            config=_config(
+                language="de",
+                translate=True,
+                custom_dictionary=[("Secret", "hello world")],
+            ),
             whisper_factory=FakeWhisper.factory(captured=captured),
         )
-        self._take(c, audio)
-        assert captured == {"language": "de", "translate": False}
+        assert self._take(c, audio) == ["hello world"]
+        assert captured == {"language": "de", "translate": False, "terms": ()}
 
     def test_nothing_captured_yields_empty(self):
         c, _, audio, _ = _make()
@@ -852,19 +860,28 @@ class TestRecordingFlow:
     def test_passes_language_and_translate_to_whisper(self):
         captured = {}
         c, _sched, audio, _ = _make(
-            config=_config(language="de", translate=True),
+            config=_config(
+                language="de",
+                translate=True,
+                custom_dictionary=[("Secret", "hello world")],
+            ),
             whisper_factory=FakeWhisper.factory(captured=captured),
         )
         _dictate(c, audio)
-        assert captured == {"language": "de", "translate": True}
+        assert captured == {"language": "de", "translate": True, "terms": ()}
+        assert c.recent[0].text == "hello world"
 
     def test_passes_the_captured_audio_to_whisper(self):
         decoded = []
 
         class KeepsAudio(FakeWhisper):
-            def transcribe_buffer(self, audio, language="auto", translate=False):
+            def transcribe_buffer(
+                self, audio, language="auto", translate=False, *, terms=()
+            ):
                 decoded.append(audio)
-                return super().transcribe_buffer(audio, language, translate)
+                return super().transcribe_buffer(
+                    audio, language, translate, terms=terms
+                )
 
         c, _, audio, _ = _make(whisper_factory=KeepsAudio)
         first = np.full(1600, 0.25, dtype=np.float32)
@@ -900,8 +917,168 @@ class TestRecordingFlow:
         audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
         c.stop()
         join_thread(c, "_transcribe_thread")
-        assert captured == {"language": "de", "translate": True}
+        assert captured == {"language": "de", "translate": True, "terms": ()}
         assert c._loaded_key == ("small", "CPU")
+
+    def test_an_external_dictionary_edit_applies_to_the_next_take(self, caplog):
+        config = _config(custom_dictionary=[("Valkey", "Vak-Key")])
+        captured, pasted = {}, []
+        c, sched, audio, _ = _make(
+            config=config,
+            whisper_factory=FakeWhisper.factory(result="Vak-Key", captured=captured),
+            type_text=lambda text: pasted.append(text) or InjectionResult.SUCCESS,
+        )
+
+        def edit_on_recording(state):
+            if state is RecordingState.RECORDING:
+                Config().settings.set_value(
+                    "custom-dictionary",
+                    GLib.Variant(
+                        "a(ss)", [("Second", "Vak-Key"), ("secret", "SECRET")]
+                    ),
+                )
+
+        c._cb.on_state_change = edit_on_recording
+        c.start()
+        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        c.stop()
+        join_thread(c, "_transcribe_thread")
+        assert captured["terms"] == ("Valkey",)
+        sched.fire_all()
+        join_thread(c, "_inject_threads")
+
+        _dictate(c, audio)
+        assert captured["terms"] == ("Second",)
+        sched.fire_all()
+        join_thread(c, "_inject_threads")
+        assert pasted == ["Valkey ", "Second "]
+        assert [entry.text for entry in c.recent] == ["Second", "Valkey"]
+        assert [
+            r.message
+            for r in caplog.records
+            if r.levelname == "WARNING" and "custom-dictionary" in r.message
+        ] == ["Ignored 1 invalid custom-dictionary entries"]
+        assert "Post-processed transcript (7 → 6 chars)" in caplog.messages
+        assert {r.levelname for r in caplog.records if "Valkey" in r.message} == {
+            "TRACE"
+        }
+        assert "Post-processed text: 'Valkey'" in caplog.messages
+        assert "secret" not in caplog.text.lower()
+
+    def test_a_compiled_schema_without_the_dictionary_keeps_recording(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        schema = Path(__file__).resolve().parents[1] / "data" / f"{APP_ID}.gschema.xml"
+        tree = ET.parse(schema)
+        settings = tree.find("schema")
+        settings.remove(settings.find("key[@name='custom-dictionary']"))
+        tree.write(tmp_path / schema.name, encoding="utf-8")
+        subprocess.run(["glib-compile-schemas", "--strict", tmp_path], check=True)
+        monkeypatch.setattr(config, "_SOURCE_SCHEMAS", tmp_path)
+        captured = {}
+        c, sched, audio, _ = _make(
+            whisper_factory=FakeWhisper.factory(captured=captured)
+        )
+        for _ in range(2):
+            _dictate(c, audio)
+            assert c.state is RecordingState.IDLE
+            assert captured["terms"] == ()
+            sched.fire_all()
+            join_thread(c, "_inject_threads")
+        assert [entry.text for entry in c.recent] == ["hello world", "hello world"]
+        warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+        assert (
+            warnings.count(
+                "Custom dictionary unavailable: compiled schema lacks custom-dictionary; rebuild schemas"
+            )
+            == 1
+        )
+
+    def test_invalid_dictionary_warnings_follow_changes_in_the_rejected_count(
+        self, caplog
+    ):
+        cfg = _config(keep_warm=True)
+        c, _, _, _ = _make(config=cfg)
+        c.ensure_context()
+        for count in (1, 1, 2, 2, 0, 1):
+            cfg.settings.set_value(
+                "custom-dictionary",
+                GLib.Variant("a(ss)", [("secret", "SECRET")] * count),
+            )
+            assert c.start()
+            c.cancel()
+        assert [
+            r.message
+            for r in caplog.records
+            if r.levelname == "WARNING" and "custom-dictionary" in r.message
+        ] == [
+            "Ignored 1 invalid custom-dictionary entries",
+            "Ignored 2 invalid custom-dictionary entries",
+            "Ignored 1 invalid custom-dictionary entries",
+        ]
+        assert "secret" not in caplog.text.lower()
+
+    @pytest.mark.parametrize("restart", [False, True], ids=["idle", "queued-take"])
+    def test_a_failed_stage_expires_only_an_idle_model_and_never_pastes(
+        self, monkeypatch, caplog, restart
+    ):
+        def fail(text):
+            raise ValueError(text)
+
+        monkeypatch.setattr(recording, "vocabulary_stage", lambda _: fail)
+        pasted = []
+        c, sched, audio, events = _make(
+            scheduler=DeferredScheduler(),
+            config=_config(keep_warm=True, custom_dictionary=[("Go", "golang")]),
+            type_text=lambda text: pasted.append(text) or InjectionResult.SUCCESS,
+        )
+        c.ensure_context()
+        _dictate(c, audio)
+        if restart:
+            c.when_idle(c.start)
+        sched.fire_dispatches()
+        expected_state = RecordingState.RECORDING if restart else RecordingState.IDLE
+        assert c.state is expected_state
+        assert c.recent == ()
+        assert events["error_calls"] == [
+            ("Post-processing failed", None, False, "Try dictating again")
+        ]
+        [error] = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert error.message == "Post-processing failed"
+        assert error.exc_info[:2] == (ValueError, None)
+        assert c.model_loaded()
+        sched.fire_all()
+        join_thread(c, "_inject_threads")
+        assert c.state is expected_state
+        assert c.model_loaded() is restart
+        assert pasted == []
+        assert events["dictation_success"] == 0
+
+    def test_a_stage_can_suppress_history_and_delivery_on_finish(self, monkeypatch):
+        received, pasted = [], []
+
+        def suppress(text):
+            received.append(text)
+            return ""
+
+        monkeypatch.setattr(recording, "vocabulary_stage", lambda _entries: suppress)
+        sched = DeferredScheduler()
+        c, _, audio, events = _make(
+            config=_config(custom_dictionary=[("Valkey", "Vak-Key")]),
+            scheduler=sched,
+            type_text=lambda text: pasted.append(text) or InjectionResult.SUCCESS,
+        )
+        _dictate(c, audio)
+        assert received == []
+        sched.fire_dispatches()
+        assert received == ["hello world"]
+        assert c.state is RecordingState.IDLE
+        assert c.recent == ()
+        sched.fire_all()
+        join_thread(c, "_inject_threads")
+        sched.fire_dispatches()
+        assert pasted == []
+        assert events["dictation_success"] == 0
 
     def test_enabling_translation_mid_turbo_recording_applies_next_time(self):
         captured = {}
@@ -1203,6 +1380,50 @@ class TestCancel:
         join_thread(c, "_transcribe_thread")
         assert not c.model_loaded()
         assert c._free_pending is False
+
+    @pytest.mark.parametrize("pause_at", ["prepare_decode", "transcribe_buffer"])
+    def test_cancelling_either_side_of_publication_never_enters_decode(
+        self, monkeypatch, pause_at
+    ):
+        # Stand in for the native flag and model. Preparation, cancellation and
+        # transcription all go through the binding.
+        class Context(WhisperContext):
+            _aborted = False
+            is_loaded = True
+            openvino_active = False
+
+        context = Context.__new__(Context)
+        context._vad_model_path = None
+        run = MagicMock(return_value="decoded")
+        monkeypatch.setattr(context, "_run", run)
+        entered, resume = threading.Event(), threading.Event()
+        original = getattr(context, pause_at)
+
+        def paused(*args, **kwargs):
+            entered.set()
+            assert resume.wait(2)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(context, pause_at, paused)
+        c, _, audio, events = _make(
+            config=_config(keep_warm=True),
+            whisper_factory=lambda *_args, **_kwargs: context,
+        )
+        c.ensure_context()
+        assert c.start()
+        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        assert c.stop()
+        try:
+            assert entered.wait(2)
+            assert (c._decoding is context) == (pause_at == "transcribe_buffer")
+            c.cancel()
+        finally:
+            resume.set()
+            join_thread(c, "_transcribe_thread")
+        assert c.state is RecordingState.IDLE
+        assert c.recent == ()
+        assert events["error_calls"] == []
+        run.assert_not_called()
 
     def test_cancel_during_the_model_load_skips_the_decode(self):
         loading, release = threading.Event(), threading.Event()
@@ -2196,7 +2417,9 @@ class TestInferenceAndEpoch:
                 super().__init__(model_path, **kwargs)
                 self._model_path = model_path
 
-            def transcribe_buffer(self, audio, language="auto", translate=False):
+            def transcribe_buffer(
+                self, audio, language="auto", translate=False, *, terms=()
+            ):
                 calls.append(
                     (self._model_path, self.init_kwargs["device"], language, translate)
                 )

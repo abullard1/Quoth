@@ -12,8 +12,9 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -22,9 +23,16 @@ from loguru import logger
 from quoth import calibration
 from quoth.accel import backend_for
 from quoth.audio import SAMPLE_RATE, AudioBackend, AudioPipeline, AudioUnavailable
+from quoth.dictionary import (
+    DictionaryEntry,
+    evaluate_dictionary,
+    preferred_terms,
+    vocabulary_stage,
+)
 from quoth.hardware import available_devices
 from quoth.models import MODELS_BY_NAME
 from quoth.scheduler import Scheduler
+from quoth.textproc import TextStage, apply_stages
 from quoth.typer import InjectionResult
 from quoth.typer import type_text as _default_type_text
 from quoth.whisper import (
@@ -151,6 +159,7 @@ class _DictationRequest:
     device: str
     language: str
     translate: bool
+    dictionary_entries: tuple[DictionaryEntry, ...] = field(default=(), repr=False)
 
 
 class RecordingController:
@@ -201,6 +210,8 @@ class RecordingController:
         self._inference_lock = threading.Lock()
         self._warm_timeout_id: int | None = None
         self._transcription_epoch = 0
+        self._warned_missing_dictionary = False
+        self._last_invalid_dictionary_count = 0
         self._dictation_request: _DictationRequest | None = None
         self._transcribe_thread: threading.Thread | None = None
         # The context a decode is running on, the only engine work a cancel stops.
@@ -351,6 +362,24 @@ class RecordingController:
             self._input_watchers.discard(watcher)
         self._audio.set_monitoring(bool(self._input_watchers))
 
+    def _snapshot_dictionary(self) -> tuple[DictionaryEntry, ...]:
+        try:
+            rows = self._config.custom_dictionary
+        except AttributeError:
+            if not self._warned_missing_dictionary:
+                logger.warning(
+                    "Custom dictionary unavailable: compiled schema lacks "
+                    "custom-dictionary; rebuild schemas"
+                )
+                self._warned_missing_dictionary = True
+            return ()
+        evaluation = evaluate_dictionary(rows)
+        rejected = evaluation.rejected
+        if rejected and rejected != self._last_invalid_dictionary_count:
+            logger.warning("Ignored {} invalid custom-dictionary entries", rejected)
+        self._last_invalid_dictionary_count = rejected
+        return evaluation.entries
+
     def start(self) -> bool:
         """Begin recording; return whether it started."""
         if self._calibrating or self._taking:
@@ -366,7 +395,8 @@ class RecordingController:
             self._cb.on_error(*model_error(downloaded=False))
             return False
         model = MODELS_BY_NAME[self._config.model]
-        if self._config.translate and not model.supports_translation:
+        translate = self._config.translate
+        if translate and not model.supports_translation:
             logger.warning(
                 "Refusing to record: model '{}' does not support translation",
                 model.name,
@@ -381,14 +411,16 @@ class RecordingController:
             return False
         if not self.apply_mic_source():
             return False
-        if not self._transition_to(RecordingState.RECORDING):
-            return False
-        self._dictation_request = _DictationRequest(
-            self._config.model,
+        request = _DictationRequest(
+            model.name,
             self._device,
             self._config.language,
-            self._config.translate,
+            translate,
+            () if translate else self._snapshot_dictionary(),
         )
+        if not self._transition_to(RecordingState.RECORDING):
+            return False
+        self._dictation_request = request
         with self._buffer_lock:
             self._buffer.clear()
         self._got_audio = False
@@ -417,7 +449,6 @@ class RecordingController:
         if not self.model_loaded() and not self._inference_lock.locked():
             # Keep-warm freed the model and nothing is loading it: load it while the
             # user speaks, not after release. A warm-up would hold up a short dictation.
-            request = self._dictation_request
             self.ensure_context_async(
                 request.model, request.device, lambda *_result: None, warm=False
             )
@@ -433,7 +464,9 @@ class RecordingController:
         self._transition_to(RecordingState.TRANSCRIBING)
         request, self._dictation_request = self._dictation_request, None
         assert request is not None
-        self._decode(request, self._finish)
+        entries = request.dictionary_entries
+        stages = (vocabulary_stage(entries),) if entries else ()
+        self._decode(request, partial(self._finish, stages=stages))
         return True
 
     def cancel(self) -> None:
@@ -550,15 +583,11 @@ class RecordingController:
         # All inference shares one non-reentrant context.
         with self._inference_lock:
             if epoch != self._transcription_epoch:
-                # Cancelled while queued behind an earlier decode: nothing to do, and
-                # the flag reset in the backend must not swallow a newer cancel.
                 logger.debug("Skipping decode for a superseded cycle")
                 return None
             try:
                 self._ensure_context((request.model, request.device))
                 if epoch != self._transcription_epoch:
-                    # Cancelled during a slow model load: the backend would clear its
-                    # abort flag on entry, so do not enter.
                     logger.debug("Skipping decode for a superseded cycle")
                     return None
                 if not self._whisper:
@@ -567,12 +596,18 @@ class RecordingController:
                     self._dispatch_context_error(request.model)
                     return ""
                 t0 = time.perf_counter()
+                terms = preferred_terms(request.dictionary_entries)
+                self._whisper.prepare_decode()
                 self._decoding = self._whisper
                 try:
+                    if epoch != self._transcription_epoch:
+                        logger.debug("Skipping decode for a superseded cycle")
+                        return None
                     text = self._whisper.transcribe_buffer(
                         audio,
                         language=request.language,
                         translate=request.translate,
+                        terms=terms,
                     )
                 finally:
                     self._decoding = None
@@ -605,13 +640,31 @@ class RecordingController:
                 )
                 return ""
 
-    def _finish(self, text: str, epoch: int) -> bool:
+    def _finish(
+        self, text: str, epoch: int, *, stages: tuple[TextStage, ...] = ()
+    ) -> bool:
         if (
             epoch != self._transcription_epoch
             or self._state != RecordingState.TRANSCRIBING
         ):
             logger.debug("Discarding stale transcription result (epoch {})", epoch)
             return False
+        raw = text
+        try:
+            text = apply_stages(raw, stages)
+        except Exception:
+            logger.bind(private_exception=True).exception("Post-processing failed")
+            self._schedule_warm_timeout()
+            self._transition_to(RecordingState.IDLE)
+            self._cb.on_error(
+                "Post-processing failed", None, False, "Try dictating again"
+            )
+            return False
+        if text != raw:
+            logger.debug(
+                "Post-processed transcript ({} → {} chars)", len(raw), len(text)
+            )
+            logger.trace("Post-processed text: {!r}", text)
         if text:
             # Kept before the move to IDLE, which is when the tray re-reads the list.
             self._dictation_count += 1

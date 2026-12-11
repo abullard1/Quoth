@@ -19,7 +19,7 @@ class FakeWhisper:
 
     The controller builds it through `whisper_factory(model_path, *, device, ...)`, so
     options go in via `FakeWhisper.factory(gate=gate)`. `transcribe_buffer` records its
-    language and translate flag into `captured`, sets `entered`, waits on `gate`, then
+    options in `captured`, sets `entered`, waits on `gate`, then
     raises `raise_on_transcribe` or returns `result`. `warm_up` has its own counter so
     readiness work does not look like a dictation. `init_kwargs` keeps the factory's
     keyword arguments.
@@ -63,7 +63,7 @@ class FakeWhisper:
     def transcribe_buffer(self, audio, language="auto", translate=False, *, terms=()):
         self.calls += 1
         if self._captured is not None:
-            self._captured.update(language=language, translate=translate)
+            self._captured.update(language=language, translate=translate, terms=terms)
         if self._entered is not None:
             self._entered.set()
         if self._gate is not None:
