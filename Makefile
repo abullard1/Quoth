@@ -169,7 +169,7 @@ install-data:
 	  rm -f "$(DESTLIB)/build-identity.json"; \
 	fi
 	cp -aP "$(LIBDIR)"/libwhisper.so* "$(LIBDIR)"/libggml*.so* "$(DESTLIB)/"
-	install -m755 "$(LIBDIR)/libwhisper_helper.so" "$(DESTLIB)/"
+	install -m755 "$(LIBDIR)/libwhisper_helper.so.2" "$(DESTLIB)/"
 	install -m644 "$(LIBDIR)/LICENSE.whisper-cpp" "$(DESTLIB)/"
 	@if [ -d "$(LIBDIR)/openvino" ]; then \
 	  echo "install-data: bundling vendored OpenVINO"; \
@@ -206,7 +206,7 @@ install-data:
 # Remove what the build and vendor targets staged in lib/, and the whisper build dir.
 clean:
 	rm -f "$(LIBDIR)"/libwhisper.so* "$(LIBDIR)"/libggml*.so* "$(LIBDIR)/LICENSE.whisper-cpp"
-	rm -f "$(LIBDIR)/libwhisper_helper.so"
+	rm -f "$(LIBDIR)"/libwhisper_helper.so*
 	rm -f "$(LIBDIR)"/libgtk4-layer-shell.so* "$(LIBDIR)/Gtk4LayerShell-1.0.typelib" \
 	  "$(LIBDIR)/LICENSE.gtk4-layer-shell"
 	rm -f "$(LIBDIR)"/libthorvg-1.so* "$(LIBDIR)/LICENSE.thorvg"

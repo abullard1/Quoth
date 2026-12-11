@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build libwhisper_helper.so, the C shim that keeps whisper's struct-by-value calls
+# Build libwhisper_helper.so.2, the C shim that keeps whisper's struct-by-value calls
 # out of ctypes, linked against an existing libwhisper.so build.
 set -euo pipefail
 
@@ -15,7 +15,8 @@ WHISPER_BUILD_DIR="${WHISPER_BUILD_DIR:-$WHISPER_DIR/build}"
 # RELRO and BIND_NOW; each variable holds several words.
 # shellcheck disable=SC2086
 gcc ${CPPFLAGS:-} ${CFLAGS:-} -shared -fPIC \
-    -o "$SCRIPT_DIR/libwhisper_helper.so" \
+    -Wl,-soname,libwhisper_helper.so.2 \
+    -o "$SCRIPT_DIR/libwhisper_helper.so.2" \
     "$SCRIPT_DIR/whisper_helper.c" \
     -I "$WHISPER_DIR/include" \
     -I "$WHISPER_DIR/ggml/include" \
@@ -25,6 +26,6 @@ gcc ${CPPFLAGS:-} ${CFLAGS:-} -shared -fPIC \
     -lggml-base \
     -Wl,-rpath,'$ORIGIN'
 
-echo "Built: $SCRIPT_DIR/libwhisper_helper.so"
+echo "Built: $SCRIPT_DIR/libwhisper_helper.so.2"
 
 "$PYTHON" -I "$REPO_ROOT/scripts/check_install.py" --elf-root "$SCRIPT_DIR"

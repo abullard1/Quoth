@@ -13,7 +13,10 @@
 
 #include "whisper.h"
 #include "ggml.h"
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -62,10 +65,80 @@ struct whisper_context * whisper_helper_init(
     return whisper_init_from_file_with_params(model_path, ctx_params);
 }
 
+/* The caller owns c_int storage; every access while it is shared is atomic. */
+_Static_assert(sizeof(_Atomic int) == sizeof(int) &&
+               _Alignof(_Atomic int) == _Alignof(int), "abort flag must fit a C int");
+
+void whisper_helper_set_abort(volatile int *abort_flag, int value) {
+    atomic_store_explicit((volatile _Atomic int *)abort_flag, value, memory_order_relaxed);
+}
+
+bool whisper_helper_is_aborted(const volatile int *abort_flag) {
+    return abort_flag && atomic_load_explicit((const volatile _Atomic int *)abort_flag,
+                                             memory_order_relaxed) != 0;
+}
+
 /* whisper checks this after each encoder pass and after each decoded token; a
  * set flag makes whisper_full stop there and return non-zero. */
 static bool abort_when_flagged(void *user_data) {
-    return *(const volatile int *)user_data != 0;
+    return whisper_helper_is_aborted(user_data);
+}
+
+/* Tokenise each complete candidate: punctuation and the leading space also cost
+ * tokens. A term that does not fit leaves room for a shorter one later. */
+static int pack_terms(
+    struct whisper_context *ctx, const char * const *terms, int n_terms,
+    const volatile int *abort_flag, int budget, whisper_token **packed_tokens
+) {
+    char *candidate = NULL;
+    size_t accepted_len = 0;
+    int n_packed = 0;
+    for (int i = 0; i < n_terms && budget > 0; i++) {
+        if (whisper_helper_is_aborted(abort_flag)) {
+            break;
+        }
+        const char *term = terms[i];
+        if (!term || !*term) {
+            continue;
+        }
+        const char *separator = accepted_len ? ", " : " ";
+        size_t prefix_len = accepted_len + strlen(separator);
+        size_t term_len = strlen(term);
+        if (prefix_len > INT_MAX || term_len > INT_MAX - prefix_len) {
+            continue;
+        }
+        size_t cand_len = prefix_len + term_len;
+        if (cand_len > SIZE_MAX / sizeof(whisper_token)) {
+            continue;
+        }
+        char *grown = realloc(candidate, cand_len + 1);
+        if (!grown) {
+            n_packed = -1;
+            break;
+        }
+        candidate = grown;
+        memcpy(candidate + accepted_len, separator, prefix_len - accepted_len);
+        memcpy(candidate + prefix_len, term, term_len + 1);
+
+        /* A byte per token is the worst case, so sizing the buffer never needs
+         * a failing tokenizer probe (which would write to stderr). */
+        whisper_token *tokens = malloc(cand_len * sizeof(*tokens));
+        if (!tokens) {
+            n_packed = -1;
+            break;
+        }
+        int n = whisper_tokenize(ctx, candidate, tokens, (int)cand_len);
+        if (n > 0 && n <= budget) {
+            accepted_len = cand_len;
+            free(*packed_tokens);
+            *packed_tokens = tokens;
+            n_packed = n;
+        } else {
+            free(tokens);
+        }
+    }
+    free(candidate);
+    return n_packed;
 }
 
 /* Transcribe samples in one shot; Python never touches the params struct.
@@ -103,8 +176,18 @@ int whisper_helper_transcribe(
     const char *vad_model_path,
     int vad_min_speech_ms,
     int vad_speech_pad_ms,
-    const volatile int *abort_flag
+    const volatile int *abort_flag,
+    const char * const *terms,
+    int n_terms,
+    bool carry_initial_prompt
 ) {
+    if (!ctx || n_samples < 0 || (n_samples > 0 && samples == NULL) ||
+        n_terms < 0 || (n_terms > 0 && terms == NULL)) {
+        return -1;
+    }
+    if (whisper_helper_is_aborted(abort_flag)) {
+        return -1;
+    }
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     if (abort_flag) {
         params.abort_callback           = abort_when_flagged;
@@ -147,5 +230,26 @@ int whisper_helper_transcribe(
         params.language = language;
     }
 
-    return whisper_full(ctx, params, samples, n_samples);
+    whisper_token *packed_tokens = NULL;
+    int n_packed = 0;
+    if (n_terms > 0) {
+        int max_ctx = params.n_max_text_ctx;
+        int half_ctx = whisper_n_text_ctx(ctx) / 2;
+        /* Reserve one context slot for the previous-text marker. */
+        int limit = max_ctx < half_ctx ? max_ctx : half_ctx;
+        int budget = limit > 0 ? limit - 1 : 0;
+        if (budget > 48) budget = 48;
+        n_packed = pack_terms(ctx, terms, n_terms, abort_flag, budget, &packed_tokens);
+    }
+    if (n_packed < 0 || whisper_helper_is_aborted(abort_flag)) {
+        free(packed_tokens);
+        return -1;
+    }
+    params.initial_prompt       = NULL;
+    params.prompt_tokens        = packed_tokens;
+    params.prompt_n_tokens      = n_packed;
+    params.carry_initial_prompt = carry_initial_prompt && n_packed > 0;
+    int ret = whisper_full(ctx, params, samples, n_samples);
+    free(packed_tokens);
+    return ret;
 }

@@ -49,7 +49,7 @@ _CPU_MODULES = (
 )
 _NATIVE_BUNDLE_FILES = (
     "libwhisper.so",
-    "libwhisper_helper.so",
+    "libwhisper_helper.so.2",
     "libggml.so",
     "libggml-base.so",
     "libggml-vulkan.so",
@@ -181,7 +181,7 @@ def _fake_install(
     lib_dir.mkdir(parents=True)
     shutil.copy2(libc, lib_dir / "libwhisper.so")
     for name in (
-        "libwhisper_helper.so",
+        "libwhisper_helper.so.2",
         "libthorvg-1.so",
         "libggml.so",
         "libggml-base.so",
@@ -195,7 +195,7 @@ def _fake_install(
     _write(
         package / "whisper.py",
         f"def find_libwhisper(): return {str(lib_dir / 'libwhisper.so')!r}\n"
-        f"def find_libwhisper_helper(): return {str(lib_dir / 'libwhisper_helper.so')!r}\n"
+        f"def find_libwhisper_helper(): return {str(lib_dir / 'libwhisper_helper.so.2')!r}\n"
         "def _ensure_cpu_backend(lib, lib_path): pass\n",
     )
     _write(

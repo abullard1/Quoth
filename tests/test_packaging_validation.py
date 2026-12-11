@@ -224,7 +224,7 @@ def _install_data_tree(tmp_path):
     for name in (
         "libwhisper.so",
         "libggml.so",
-        "libwhisper_helper.so",
+        "libwhisper_helper.so.2",
         "LICENSE.whisper-cpp",
     ):
         (lib / name).touch()
@@ -656,6 +656,7 @@ def test_the_shim_build_passes_the_distro_build_flags(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     args = args_log.read_text().splitlines()
     for flag in (
+        "-Wl,-soname,libwhisper_helper.so.2",
         "-D_FORTIFY_SOURCE=3",
         "-O2",
         "-fstack-protector-strong",

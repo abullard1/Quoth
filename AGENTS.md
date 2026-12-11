@@ -33,7 +33,7 @@ These guard against crashes, memory corruption and lost dictations.
 
 - **Never hide the overlay with `set_visible(False)` while layer-shell is active**: it crashes COSMIC with a "Broken pipe". Use `hide_pill()`, which renders transparent instead.
 - **Never create/destroy the GStreamer pipeline between recordings**: create once, destroy on shutdown. Gate delivery with the software `_recording` flag. While neither a recording nor the level meter needs it, a Pulse or auto source is stopped (NULL), closing the microphone; pipewiresrc stays PLAYING, since its PAUSED→PLAYING resume is unreliable. Two exceptions, both while idle: a microphone change rebuilds it through `RecordingController.apply_mic_source()`, deferred until the engine is idle; and `warm_up()`, at startup and after such a change, may rebuild the cold pipeline to beat pipewiresrc's first-buffer race (it runs only when the selected source is pipewiresrc, which the audio source seam decides) and self-aborts once `_recording` is true.
-- **Never call whisper struct-by-value functions from ctypes**: that needs a Python copy of the struct's layout, which whisper.h changes between releases, and a stale copy corrupts memory without an error. Always go through `libwhisper_helper.so` (the C shim in `lib/`), which builds those structs against the header.
+- **Never call whisper struct-by-value functions from ctypes**: that needs a Python copy of the struct's layout, which whisper.h changes between releases, and a stale copy corrupts memory without an error. Always go through `libwhisper_helper.so.2` (the C shim in `lib/`), which builds those structs against the header.
 - **Touch GTK only on the main thread**: GTK4 is single-threaded. Background threads (evdev, GStreamer, whisper) hand UI work to it: GLib-free code such as `RecordingController` through the injected scheduler (`scheduler.py`, whose `GLibScheduler` wraps `GLib.idle_add()`), GTK code through `GLib.idle_add()`.
 - **Guard the audio buffer with `RecordingController._buffer_lock`**: the GStreamer thread appends to it and the main thread drains it.
 - **Drive recording only through `RecordingController`** (`start`/`stop`/`cancel`): its `_transition_to()` validates state moves. Don't reassign state outside it.
@@ -52,7 +52,7 @@ These guard against crashes, memory corruption and lost dictations.
 
 ## Native Dependencies
 
-- **whisper.cpp**: `libwhisper.so` and the C shim `libwhisper_helper.so`, built into `lib/` by `make build` (a source checkout also finds `~/whisper.cpp/build/bin/`). The built `.so` files are gitignored.
+- **whisper.cpp**: `libwhisper.so` and the C shim `libwhisper_helper.so.2`, built into `lib/` by `make build` (a source checkout also finds `~/whisper.cpp/build/bin/`). The built `.so` files are gitignored.
 - **GStreamer**: the base and good plugins plus PipeWire's plugin, for capture in `audio.py` as float32 16 kHz mono.
 - **gtk4-layer-shell**: the overlay, where the compositor grants layer-shell (`presentation.py`). Elsewhere the pill is suppressed and the tray carries state, never a regular window, which would take focus and break the paste.
 - **Paste**: `wl-copy` (wl-clipboard) puts the text on the clipboard, then `ydotool` (kernel `uinput`, needing `/dev/uinput` access; 1.x also needs `ydotoold`, which Quoth starts unless one runs) or `wtype` (the compositor's virtual keyboard) sends Shift+Insert. Neither types text. Native installs try ydotool first; the Flatpak does once the host's `/dev/uinput` is writable.

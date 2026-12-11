@@ -57,7 +57,10 @@ class FakeWhisper:
     def factory(cls, **options):
         return functools.partial(cls, **options)
 
-    def transcribe_buffer(self, audio, language="auto", translate=False):
+    def prepare_decode(self) -> None:
+        pass
+
+    def transcribe_buffer(self, audio, language="auto", translate=False, *, terms=()):
         self.calls += 1
         if self._captured is not None:
             self._captured.update(language=language, translate=translate)

@@ -7,7 +7,7 @@ libwhisper.so serves only pointer-based calls, which ctypes makes without a copy
 any struct layout: GGML backend registration, OpenVINO encoder init, segment reading
 and freeing the context.
 
-libwhisper_helper.so loads the model and transcribes. Both wrap struct-by-value calls
+libwhisper_helper.so.2 loads the model and transcribes. Both wrap struct-by-value calls
 (whisper_context_default_params for init, whisper_full_default_params and whisper_full
 for transcription), so those structs are built in C against whisper.h: a ctypes copy of
 their layout would go stale when a whisper.cpp release changes it. The shim also
@@ -73,8 +73,17 @@ class TranscriptionBackend(Protocol):
     `whisper_factory` builds one from a model path and a device.
     """
 
+    def prepare_decode(self) -> None:
+        """Reset cancellation before publishing this context to a cancelling thread."""
+        ...
+
     def transcribe_buffer(
-        self, audio: np.ndarray, language: str = "auto", translate: bool = False
+        self,
+        audio: np.ndarray,
+        language: str = "auto",
+        translate: bool = False,
+        *,
+        terms: tuple[str, ...] = (),
     ) -> str: ...
 
     def warm_up(self) -> None:
@@ -148,9 +157,18 @@ def find_libwhisper() -> str | None:
     return system
 
 
-def find_libwhisper_helper() -> str | None:
-    """Return the helper shim's path, searched like libwhisper's, or None."""
-    return _find_lib("libwhisper_helper.so")
+def find_libwhisper_helper() -> str:
+    """Find the helper built for this binding's calling convention."""
+    if path := _find_lib("libwhisper_helper.so.2"):
+        return path
+    if _find_lib("libwhisper_helper.so"):
+        raise RuntimeError(
+            "libwhisper_helper.so is outdated (expected libwhisper_helper.so.2). "
+            "Run `make build` or reinstall Quoth, then restart it."
+        )
+    raise RuntimeError(
+        "libwhisper_helper.so.2 not found. Reinstall Quoth, then restart it."
+    )
 
 
 # --- GGML backend registration ---
@@ -202,9 +220,11 @@ class WhisperContext:
     """A loaded whisper.cpp context: the local `TranscriptionBackend`.
 
     It uses two shared libraries:
-    - libwhisper_helper.so: model loading and transcription, the struct-by-value calls
+    - libwhisper_helper.so.2: model loading and transcription, the struct-by-value calls
     - libwhisper.so: OpenVINO init and segment reading, which are pointer-based
     """
+
+    _abort_prepared = False
 
     def __init__(
         self,
@@ -224,10 +244,6 @@ class WhisperContext:
             )
 
         helper_path = find_libwhisper_helper()
-        if helper_path is None:
-            raise RuntimeError(
-                "libwhisper_helper.so not found. Reinstall Quoth, then restart it."
-            )
 
         self._lib = ctypes.CDLL(lib_path)
         self._helper = ctypes.CDLL(helper_path)
@@ -313,10 +329,18 @@ class WhisperContext:
             ctypes.c_char_p,
         ]
 
-        # --- libwhisper_helper.so (avoids struct-by-value) ---
+        # --- libwhisper_helper.so.2 (avoids struct-by-value) ---
 
         helper.whisper_helper_init.restype = whisper_context_p
         helper.whisper_helper_init.argtypes = [ctypes.c_char_p, ctypes.c_bool]
+
+        helper.whisper_helper_set_abort.restype = None
+        helper.whisper_helper_set_abort.argtypes = [
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.c_int,
+        ]
+        helper.whisper_helper_is_aborted.restype = ctypes.c_bool
+        helper.whisper_helper_is_aborted.argtypes = [ctypes.POINTER(ctypes.c_int)]
 
         helper.whisper_helper_transcribe.restype = ctypes.c_int
         helper.whisper_helper_transcribe.argtypes = [
@@ -330,7 +354,18 @@ class WhisperContext:
             ctypes.c_int,  # VAD min speech segment ms, or 0 for whisper.cpp's default
             ctypes.c_int,  # VAD speech pad ms, or 0 for whisper.cpp's default
             ctypes.POINTER(ctypes.c_int),  # abort flag the shim polls, or NULL
+            ctypes.POINTER(ctypes.c_char_p),
+            ctypes.c_int,
+            ctypes.c_bool,
         ]
+
+    @property
+    def _aborted(self) -> bool:
+        return self._helper.whisper_helper_is_aborted(ctypes.byref(self._abort))
+
+    @_aborted.setter
+    def _aborted(self, value: bool) -> None:
+        self._helper.whisper_helper_set_abort(ctypes.byref(self._abort), value)
 
     def _run(
         self,
@@ -339,11 +374,19 @@ class WhisperContext:
         lang_bytes: bytes,
         translate: bool,
         vad_bytes: bytes | None,
+        *,
+        terms: tuple[str, ...],
+        carry_prompt: bool,
     ) -> str:
         """Run one decode pass and return the joined segment text.
 
         `vad_bytes` of None transcribes the buffer untrimmed.
         """
+        encoded = (
+            (ctypes.c_char_p * len(terms))(*(t.encode("utf-8") for t in terms))
+            if terms
+            else None
+        )
         ret = self._helper.whisper_helper_transcribe(
             self._ctx,
             samples,
@@ -355,10 +398,13 @@ class WhisperContext:
             ctypes.c_int(VAD_MIN_SPEECH_MS),
             ctypes.c_int(VAD_SPEECH_PAD_MS),
             ctypes.byref(self._abort),
+            encoded,
+            len(terms),
+            bool(terms) and carry_prompt,
         )
         logger.debug("whisper_helper_transcribe returned: {}", ret)
         if ret != 0:
-            if self._abort.value:
+            if self._aborted:
                 logger.debug("Transcription aborted")
                 return ""
             raise RuntimeError(f"whisper_helper_transcribe failed with code {ret}")
@@ -373,21 +419,40 @@ class WhisperContext:
                 parts.append(text_bytes.decode("utf-8", errors="replace"))
         return " ".join(parts)
 
+    def prepare_decode(self) -> None:
+        """Accept cancellation from publication until this decode finishes."""
+        self._aborted = False
+        self._abort_prepared = True
+
     def transcribe_buffer(
         self,
         audio: np.ndarray,
         language: str = "auto",
         translate: bool = False,
+        *,
+        terms: tuple[str, ...] = (),
     ) -> str:
         """Transcribe a whole 16 kHz mono float32 buffer and return the cleaned text.
 
         `language` is an ISO 639-1 code or "auto". `translate` runs Whisper's translate
         task, which outputs English whatever the spoken language.
         """
+        try:
+            if not self._abort_prepared:
+                self._aborted = False
+            if self._aborted:
+                logger.debug("Transcription aborted")
+                return ""
+            return self._transcribe(audio, language, translate, terms)
+        finally:
+            self._abort_prepared = False
+
+    def _transcribe(
+        self, audio: np.ndarray, language: str, translate: bool, terms: tuple[str, ...]
+    ) -> str:
         if audio.dtype != np.float32:
             audio = audio.astype(np.float32)
 
-        self._abort.value = 0
         samples = audio.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
         n_samples = len(audio)
         lang_bytes = language.encode("utf-8") if language else b"auto"
@@ -396,26 +461,43 @@ class WhisperContext:
         )
 
         logger.debug(
-            "Transcribing: {} samples ({:.1f}s), language={}, translate={}, vad={}",
+            "Transcribing: {} samples ({:.1f}s), language={}, translate={}, vad={}, terms={}",
             n_samples,
             n_samples / SAMPLE_RATE,
             language,
             translate,
             bool(vad_bytes),
+            len(terms),
         )
 
-        raw_text = self._run(samples, n_samples, lang_bytes, translate, vad_bytes)
+        raw_text = self._run(
+            samples,
+            n_samples,
+            lang_bytes,
+            translate,
+            vad_bytes,
+            terms=terms,
+            carry_prompt=True,
+        )
 
         # VAD found no speech. A loud buffer means it was wrong, so transcribe untrimmed
         # rather than drop a word the user said. A quiet one is the case VAD exists for
         # (the key was tapped in silence), so that answer stands.
-        if vad_bytes and not raw_text.strip() and not self._abort.value:
+        if vad_bytes and not raw_text.strip() and not self._aborted:
             peak = float(np.max(np.abs(audio))) if n_samples else 0.0
             if peak >= VAD_FALLBACK_PEAK:
                 logger.debug(
                     "VAD found no speech at peak {:.3f}; retrying untrimmed", peak
                 )
-                raw_text = self._run(samples, n_samples, lang_bytes, translate, None)
+                raw_text = self._run(
+                    samples,
+                    n_samples,
+                    lang_bytes,
+                    translate,
+                    None,
+                    terms=(),
+                    carry_prompt=False,
+                )
         cleaned = clean_text(raw_text)
         if raw_text != cleaned:
             # Transcript content only ever at TRACE (never persisted to disk);
@@ -429,11 +511,13 @@ class WhisperContext:
     def warm_up(self) -> None:
         """Run one VAD-free decode to initialise lazy backend work."""
         audio = np.zeros(SAMPLE_RATE, dtype=np.float32)
-        self._abort.value = 0
+        self._aborted = False
         samples = audio.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
-        self._run(samples, len(audio), b"auto", False, None)
+        self._run(
+            samples, len(audio), b"auto", False, None, terms=(), carry_prompt=False
+        )
         # _run returns empty text for a cancel, so check whether the lazy work finished.
-        if self._abort.value:
+        if self._aborted:
             raise WarmupAborted("Whisper warmup aborted")
 
     def cancel(self) -> None:
@@ -442,7 +526,7 @@ class WhisperContext:
         whisper checks the flag after each encoder pass and decoded token, so
         `transcribe_buffer` returns "" soon after.
         """
-        self._abort.value = 1
+        self._aborted = True
 
     def close(self):
         """Free whisper context and resources."""
