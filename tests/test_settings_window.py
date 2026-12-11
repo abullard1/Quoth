@@ -18,9 +18,11 @@ from quoth.settings_window import UpdateBridge, _feedback_value
 from tests.support import (
     FakePortalShortcuts,
     accessible_mismatch,
+    button,
     clipboard_text,
     descendants,
     shown_texts,
+    wait_until,
 )
 
 
@@ -667,3 +669,437 @@ def test_hyprland_portal_lines_show_while_the_shortcut_needs_its_key(
         portal.change(status)
         shown = [line for line, row in dialog._line_rows.items() if row.get_visible()]
         assert shown == list(shortcut_setup.portal_presentation(portal).lines) != []
+
+
+@pytest.fixture
+def open_dictionary(settings_window, find_widget):
+    from gi.repository import Adw
+
+    def open_page(config=None, *, search=True):
+        window = settings_window(config)
+        window.set_search_enabled(search)
+        window.present()
+        row = find_widget(window, Adw.ActionRow, "Custom dictionary")
+        row.activate()
+        page = find_widget(window, Adw.NavigationPage, row.get_title())
+        assert page is not None
+        wait_until(lambda: page.get_mapped())
+        return window, page, row
+
+    return open_page
+
+
+def test_dictionary_summary_and_translation_follow_external_writes(open_dictionary):
+    _, page, row = open_dictionary()
+    elsewhere = Config()
+    assert row.get_subtitle() == "No entries"
+    elsewhere.custom_dictionary = [("A", "")]
+    assert row.get_subtitle() == "1 entry"
+    elsewhere.custom_dictionary = [("B", ""), ("C", "See")]
+    assert row.get_subtitle() == "2 entries"
+    assert [r.get_title() for r in page._rows] == ["B", "C"]
+    elsewhere.translate = True
+    assert row.get_subtitle() == "2 entries, paused while translating"
+    assert page._translation.get_revealed()
+    elsewhere.custom_dictionary = []
+    assert row.get_subtitle() == "No entries"
+    elsewhere.translate = False
+    assert not page._translation.get_revealed()
+
+
+@pytest.mark.parametrize("search", [False, True])
+@pytest.mark.parametrize("close_window", [False, True], ids=["back", "close"])
+def test_search_resumes_its_prior_state_when_leaving_the_dictionary(
+    open_dictionary, search, close_window
+):
+    window, page, _ = open_dictionary(search=search)
+    assert not window.get_search_enabled()
+    if close_window:
+        window.close()
+    else:
+        assert window.pop_subpage()
+    wait_until(lambda: window._engine_section._dictionary_page is None)
+    assert window.get_search_enabled() is search
+    Config().custom_dictionary = [("Private", "")]
+    assert not page._rows
+
+
+@pytest.mark.parametrize(
+    ("spelling", "alias"), [("AT&T", ""), ("C++", "see plus"), ("<b>test</b>", "<tag>")]
+)
+def test_enter_saves_literal_text_and_returns_focus_to_the_private_spelling_field(
+    open_dictionary, spelling, alias, caplog
+):
+    from gi.repository import Gtk
+
+    from quoth.dictionary import MAX_FIELD_LENGTH
+
+    window, page, _ = open_dictionary()
+    hints = Gtk.InputHints.PRIVATE | Gtk.InputHints.NO_SPELLCHECK
+    for field in (page._spelling, page._alias):
+        assert field.get_input_hints() & hints == hints
+        assert field.get_delegate().get_max_length() == MAX_FIELD_LENGTH
+    page._spelling.set_text(spelling)
+    page._alias.set_text(alias)
+    assert page._save.is_sensitive()
+    page._alias.grab_focus()
+    (page._alias if alias else page._spelling).get_delegate().emit("activate")
+    assert Config().custom_dictionary == [(spelling, alias)]
+    [row] = page._rows
+    assert row.get_use_markup() is False
+    assert spelling in shown_texts(row)
+    if alias:
+        assert f"Heard as: {alias}" in shown_texts(row)
+    assert not page._spelling.get_text() and not page._alias.get_text()
+    assert not page._save.is_sensitive()
+    wait_until(lambda: window.get_focus() == page._spelling.get_delegate())
+    assert spelling not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("spelling", "alias", "error"),
+    [
+        (" ", "", "A preferred spelling is required"),
+        ("PRIVATE", "", "Duplicate hint-only entry"),
+        ("New", "Private", "Alias conflicts with a preferred spelling"),
+        ("private\u200b", "", "Dictionary fields contain a prohibited character"),
+    ],
+)
+def test_invalid_add_explains_the_rule_inline_and_preserves_storage(
+    open_dictionary, spelling, alias, error
+):
+    config = Config()
+    saved = [("Private", "")]
+    config.custom_dictionary = saved
+    _, page, _ = open_dictionary(config)
+    page._spelling.set_text(spelling)
+    page._alias.set_text(alias)
+    page._spelling.emit("entry-activated")
+    assert page._message.get_visible()
+    assert page._message.get_text() == error
+    assert config.custom_dictionary == saved
+
+
+def test_full_dictionary_allows_edits_and_frees_space_on_removal(open_dictionary):
+    from gi.repository import Gtk
+
+    from quoth.dictionary import MAX_ENTRIES
+
+    config = Config()
+    saved = [(str(n), "") for n in range(MAX_ENTRIES)]
+    config.custom_dictionary = saved
+    _, page, _ = open_dictionary(config)
+    page._spelling.set_text("Another")
+    assert not page._save.is_sensitive()
+    page._spelling.emit("entry-activated")
+    assert "Too many" in page._message.get_text()
+    assert config.custom_dictionary == saved
+    page._rows[0].activate()
+    assert page._save.is_sensitive()
+    button(page, "Cancel").emit("clicked")
+
+    remove = _icon_button(page._rows[0], "user-trash-symbolic")
+    assert accessible_mismatch(remove, Gtk.AccessibleProperty.LABEL, "Remove 0") is None
+    assert remove.get_cursor().get_name() == "pointer"
+    remove.emit("clicked")
+    assert config.custom_dictionary == saved[1:]
+    page._spelling.set_text("Another")
+    assert page._save.is_sensitive()
+    page._undo.emit("button-clicked")
+    assert config.custom_dictionary == saved
+
+
+def _icon_button(row, icon):
+    from gi.repository import Gtk
+
+    return next(
+        w
+        for w in descendants(row)
+        if isinstance(w, Gtk.Button) and w.get_icon_name() == icon
+    )
+
+
+def test_edit_validates_both_fields_and_keeps_other_writers_changes(open_dictionary):
+    from gi.repository import Gtk
+
+    config = Config()
+    saved = [("Alpha", "aleph"), ("Beta", "")]
+    config.custom_dictionary = saved
+    _, page, _ = open_dictionary(config)
+    edit = _icon_button(page._rows[0], "document-edit-symbolic")
+    assert (
+        accessible_mismatch(
+            edit, Gtk.AccessibleProperty.LABEL, "Edit Alpha (heard as aleph)"
+        )
+        is None
+    )
+    edit.emit("clicked")
+    assert (page._spelling.get_text(), page._alias.get_text()) == saved[0]
+    page._alias.set_text("Beta")
+    button(page, "Save").emit("clicked")
+    assert page._message.get_visible() and config.custom_dictionary == saved
+    page._spelling.set_text("Gamma")
+    page._alias.set_text("gama")
+    Config().custom_dictionary = [*saved, ("Other", "")]
+    assert page._message.get_text() == "Dictionary changed. Review your edit."
+    button(page, "Save").emit("clicked")
+    assert config.custom_dictionary == [("Gamma", "gama"), ("Beta", ""), ("Other", "")]
+
+
+def test_edit_never_overwrites_an_entry_replaced_elsewhere(open_dictionary):
+    _, page, _ = open_dictionary()
+    config = Config()
+    config.custom_dictionary = [("Go", "")]
+    page._rows[0].activate()
+    page._spelling.set_text("Golang")
+    config.custom_dictionary = [("Rust", "")]
+    page._spelling.emit("entry-activated")
+    assert config.custom_dictionary == [("Rust", "")]
+    assert page._spelling.get_text() == "Golang"
+    assert "Cancel" in page._message.get_text()
+
+
+def test_clear_all_requires_plain_text_destructive_confirmation(open_dictionary):
+    from gi.repository import Adw
+
+    window, page, _ = open_dictionary()
+    config = Config()
+    assert not page._saved.get_visible()
+    config.custom_dictionary = [("<b>Private</b>", "")]
+    page._spelling.set_text("Unsaved draft")
+    page._alias.set_text("un saved")
+    for response in ("cancel", "clear"):
+        page._clear.emit("clicked")
+        dialog = window.get_visible_dialog()
+        assert isinstance(dialog, Adw.AlertDialog)
+        assert not dialog.get_body_use_markup() and not dialog.get_heading_use_markup()
+        assert (
+            dialog.get_response_appearance("clear")
+            == Adw.ResponseAppearance.DESTRUCTIVE
+        )
+        assert config.custom_dictionary
+        button(dialog, response.capitalize()).emit("clicked")
+    assert config.custom_dictionary == []
+    assert not page._saved.get_visible()
+    assert (page._spelling.get_text(), page._alias.get_text()) == (
+        "Unsaved draft",
+        "un saved",
+    )
+
+
+def test_external_invalid_rows_survive_until_repair_is_confirmed(open_dictionary):
+    from gi.repository import GLib
+
+    config = Config()
+    raw = [("Valid", ""), ("private", "PRIVATE")]
+    config.settings.set_value("custom-dictionary", GLib.Variant("a(ss)", raw))
+    window, page, row = open_dictionary(config)
+    assert row.get_subtitle() == "Dictionary needs review"
+    assert page._review.get_revealed()
+    assert not page._form.is_sensitive()
+    assert config.custom_dictionary == raw
+    page._review.emit("button-clicked")
+    dialog = window.get_visible_dialog()
+    assert "private" not in dialog.get_body()
+    page._editing = raw[0]
+    page._spelling.set_text("Updated")
+    page._alias.set_text("up dated")
+    button(dialog, "Remove").emit("clicked")
+    assert config.custom_dictionary == raw[:1]
+    assert page._form.is_sensitive()
+    assert not page._review.get_revealed()
+    assert page._editing == raw[0]
+    assert (page._spelling.get_text(), page._alias.get_text()) == (
+        "Updated",
+        "up dated",
+    )
+    page._save.emit("clicked")
+    assert config.custom_dictionary == [("Updated", "up dated")]
+
+
+def test_lockdown_disables_every_write_including_a_pending_clear(
+    open_dictionary, monkeypatch
+):
+    from gi.repository import Gtk
+
+    config = Config()
+    locked = set()
+    monkeypatch.setattr(config.settings, "is_writable", lambda key: key not in locked)
+    config.custom_dictionary = [("One", ""), ("Spare", "")]
+    window, page, _ = open_dictionary(config)
+    page._remove(("Spare", ""))
+    assert page._undo is not None
+    page._spelling.set_text("Two")
+    page._clear.emit("clicked")
+    locked.add("custom-dictionary")
+    config.settings.emit("writable-changed::custom-dictionary", "custom-dictionary")
+    assert page._lock.get_revealed()
+    assert page._undo is None
+    controls = [page._save, page._clear, page._spelling, page._alias, *page._rows]
+    controls += [w for w in descendants(page._saved) if isinstance(w, Gtk.Button)]
+    assert all(not w.is_sensitive() for w in controls)
+    button(window.get_visible_dialog(), "Clear").emit("clicked")
+    page._spelling.emit("entry-activated")
+    assert config.custom_dictionary == [("One", "")]
+    locked.clear()
+    config.settings.emit("writable-changed::custom-dictionary", "custom-dictionary")
+    assert page._save.is_sensitive() and page._clear.is_sensitive()
+
+
+def test_dictionary_count_is_live_before_the_first_visit(settings_window, find_widget):
+    from gi.repository import Adw
+
+    window = settings_window()
+    Config().custom_dictionary = [("Local", "")]
+    row = find_widget(window, Adw.ActionRow, "Custom dictionary")
+    assert row.get_subtitle() == "1 entry"
+
+
+def _dictionary_key(page, key, modifiers=0):
+    from gi.repository import Gtk
+
+    keys = next(
+        c for c in page.observe_controllers() if isinstance(c, Gtk.EventControllerKey)
+    )
+    return keys.emit("key-pressed", key, 0, modifiers)
+
+
+def test_list_previews_external_duplicates_and_commits_whole_terms_on_ctrl_enter(
+    open_dictionary,
+):
+    from gi.repository import Gdk, Gtk
+
+    config = Config()
+    _, page, _ = open_dictionary(config)
+    button(page, "Add a list…").emit("clicked")
+    assert not page._preview.get_visible()
+    assert page._list.get_input_hints() & Gtk.InputHints.PRIVATE
+    assert not page._list.get_accepts_tab()
+    page._list.get_buffer().set_text("First\nFIRST\nSecond\nThird")
+    assert page._preview.get_visible()
+    assert page._preview.get_text() == "3 new terms, 1 already saved or repeated"
+    assert config.custom_dictionary == []
+    Config().custom_dictionary = [("Third", "3rd")]
+    assert page._preview.get_text() == "2 new terms, 2 already saved or repeated"
+    assert _dictionary_key(page, Gdk.KEY_Return, Gdk.ModifierType.CONTROL_MASK)
+    assert config.custom_dictionary == [("Third", "3rd"), ("First", ""), ("Second", "")]
+    assert page._form.get_visible() and not page._list_group.get_visible()
+
+
+def test_escape_discards_only_the_open_editor_or_list(open_dictionary):
+    from gi.repository import Gdk
+
+    window, page, _ = open_dictionary()
+    config = Config()
+    config.custom_dictionary = [("First", "")]
+    page._rows[0].activate()
+    page._spelling.set_text("Draft edit")
+    assert _dictionary_key(page, Gdk.KEY_Escape)
+    assert not page._cancel.get_visible()
+    page._spelling.set_text("Draft addition")
+    page._list_button.emit("clicked")
+    page._list.get_buffer().set_text("Valid\nsecret\u200b")
+    assert not page._add_terms.is_sensitive()
+    assert page._preview.has_css_class("error")
+    assert "prohibited character" in page._preview.get_text()
+    assert "secret" not in page._preview.get_text()
+    assert _dictionary_key(page, Gdk.KEY_Escape)
+    assert not window.get_search_enabled()
+    assert page._spelling.get_text() == "Draft addition"
+    assert config.custom_dictionary == [("First", "")]
+
+
+def test_hint_space_marks_skipped_terms_and_still_fits_later_spellings(open_dictionary):
+    _, page, _ = open_dictionary()
+    config = Config()
+    config.custom_dictionary = [("Valkey", "Vak-Key")]
+    assert not page._space.get_visible()
+    config.custom_dictionary = [
+        ("é" * 80, ""),
+        ("é" * 32, "alias"),
+        ("é" * 32, "another"),
+        ("x" * 32, ""),
+        ("short", ""),
+    ]
+    assert page._space.get_visible()
+    assert page._meter.get_fraction() == pytest.approx((1 + 160 + 2 + 5) / 192)
+    assert (
+        page._space.get_description()
+        == "Almost full. Earlier terms take priority as recognition hints."
+    )
+    subtitles = [r.get_subtitle() for r in page._rows]
+    assert "Alias only" in subtitles[1] and "Alias only" in subtitles[2]
+    assert "Beyond hint limit" in subtitles[3]
+    assert "limit" not in subtitles[4]
+    from gi.repository import Gtk
+
+    edit_one = page._row_actions[("é" * 32, "alias")]["Edit"]
+    edit_two = page._row_actions[("é" * 32, "another")]["Edit"]
+    assert (
+        accessible_mismatch(
+            edit_one,
+            Gtk.AccessibleProperty.LABEL,
+            f"Edit {'é' * 32} (heard as alias)",
+        )
+        is None
+    )
+    assert (
+        accessible_mismatch(
+            edit_two,
+            Gtk.AccessibleProperty.LABEL,
+            f"Edit {'é' * 32} (heard as another)",
+        )
+        is None
+    )
+
+
+def test_switching_to_row_edit_keeps_bulk_list_and_external_add_keeps_focus(
+    open_dictionary,
+):
+    window, page, _ = open_dictionary()
+    window.present()
+    config = Config()
+    config.custom_dictionary = [("First", "")]
+    page._list_button.emit("clicked")
+    page._list.get_buffer().set_text("QueuedA\nQueuedB")
+    page._rows[0].activate()
+    assert page._editing == ("First", "")
+    page._reset_form()
+    page._list_button.emit("clicked")
+    buf = page._list.get_buffer()
+    assert buf.get_text(*buf.get_bounds(), False) == "QueuedA\nQueuedB"
+
+    from gi.repository import Gdk, GLib
+
+    primary = Gdk.Display.get_default().get_primary_clipboard()
+    primary.set("existing selection")
+    page._row_actions[("First", "")]["Edit"].emit("clicked")
+    assert page._editing == ("First", "")
+    assert page._spelling.get_delegate().is_focus()
+    assert not page._spelling.get_delegate().get_selection_bounds()
+    page._reset_form()
+
+    remove_btn = page._row_actions[("First", "")]["Remove"]
+    remove_btn.grab_focus()
+    assert window.get_focus() is remove_btn
+    config.custom_dictionary = [("First", ""), ("Second", "")]
+    assert window.get_focus() is page._row_actions[("First", "")]["Remove"]
+
+    # Removing the focused row moves keyboard focus to the next row's Remove button,
+    # and removing the last remaining row returns focus to New term.
+    page._row_actions[("First", "")]["Remove"].emit("clicked")
+    assert window.get_focus() is page._row_actions[("Second", "")]["Remove"]
+    assert page._undo is not None
+
+    # An external invalid row dismisses any pending Undo toast.
+    config.settings.set_value(
+        "custom-dictionary",
+        GLib.Variant("a(ss)", [("Second", ""), ("bad", "BAD")]),
+    )
+    assert page._undo is None
+
+    config.custom_dictionary = [("Only", "")]
+    page._row_actions[("Only", "")]["Remove"].grab_focus()
+    page._row_actions[("Only", "")]["Remove"].emit("clicked")
+    assert config.custom_dictionary == []
+    assert page._spelling.get_delegate().is_focus()

@@ -11,6 +11,7 @@ from quoth.dictionary import (
     count_term_matches,
     evaluate_dictionary,
     preferred_terms,
+    prepare_term_list,
     validate_dictionary,
     vocabulary_stage,
 )
@@ -216,3 +217,26 @@ def test_only_complete_cluster_bounded_aliases_are_replaced(alias, text, expecte
 )
 def test_term_counts_use_exact_case_and_whole_cluster_edges(text, term, hits):
     assert count_term_matches(text, term) == hits
+
+
+def test_a_term_list_counts_canonical_repeats_and_preserves_existing_aliases():
+    existing = validate_dictionary([("Straße", "street")])
+    additions, repeated = prepare_term_list(
+        existing, "STRASSE\r\nCafe\u0301\n  CAFÉ  \n\n"
+    )
+    assert additions == (DictionaryEntry("Café"),)
+    assert repeated == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("second\nSTREET", "Alias conflicts"),
+        ("second\nprivate\u200b", "prohibited character"),
+        ("\n".join(str(i) for i in range(128)), "Too many dictionary entries"),
+    ],
+)
+def test_a_term_list_refuses_a_conflict_invalid_field_or_overflow_as_one(text, message):
+    existing = validate_dictionary([("First", "street")])
+    with pytest.raises(ValueError, match=message):
+        prepare_term_list(existing, text)

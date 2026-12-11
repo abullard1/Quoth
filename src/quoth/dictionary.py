@@ -105,6 +105,28 @@ def evaluate_dictionary(raw_entries: Iterable) -> DictionaryEvaluation:
     return _evaluate(raw_entries, strict=False)
 
 
+def prepare_term_list(
+    entries: Sequence[DictionaryEntry], text: str
+) -> tuple[tuple[DictionaryEntry, ...], int]:
+    """Prepare one atomic addition of newline-separated hints, counting repeats."""
+    seen = {_caseless_key(entry.preferred) for entry in entries}
+    pairs = [(e.preferred, e.heard_as) for e in entries]
+    repeated = 0
+    for line in text.replace("\r\n", "\n").split("\n"):
+        term = _normalize_field(line)
+        if not term:
+            continue
+        key = _caseless_key(term)
+        if key in seen:
+            repeated += 1
+        else:
+            pairs.append((term, ""))
+            seen.add(key)
+            if len(pairs) > MAX_ENTRIES:
+                break
+    return validate_dictionary(pairs)[len(entries) :], repeated
+
+
 def preferred_terms(entries: Sequence[DictionaryEntry]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(entry.preferred for entry in entries))
 

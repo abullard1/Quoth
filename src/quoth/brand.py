@@ -146,6 +146,8 @@ _BRAND_RULES = (
     "  100% { -gtk-icon-transform: scale(1); } }"
     ".quoth-support:hover image.quoth-heart {"
     "  animation: quoth-heartbeat 1.2s ease-in-out infinite; }"
+    "scrolledwindow.quoth-text-card textview,"
+    " scrolledwindow.quoth-text-card textview > text { background: transparent; }"
 )
 
 
@@ -486,10 +488,17 @@ def confirm(
     body: str,
     verb: str,
     on_confirm: Callable[[], None],
+    *,
+    use_markup: bool = False,
 ) -> None:
     """Ask before a destructive change; `on_confirm` runs only when `verb` is chosen."""
     response = verb.lower()
-    dialog = Adw.AlertDialog(heading=heading, body=body)
+    dialog = Adw.AlertDialog(
+        heading_use_markup=use_markup,
+        body_use_markup=use_markup,
+        heading=heading,
+        body=body,
+    )
     dialog.add_response("cancel", "Cancel")
     dialog.add_response(response, verb)
     dialog.set_response_appearance(response, Adw.ResponseAppearance.DESTRUCTIVE)

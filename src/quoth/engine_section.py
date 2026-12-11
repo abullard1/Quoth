@@ -16,6 +16,8 @@ from gi.repository import Adw, GLib, Gtk
 
 from quoth import brand
 from quoth.config import Config
+from quoth.dictionary import evaluate_dictionary
+from quoth.dictionary_page import DictionaryPage
 from quoth.download_format import format_download_progress
 from quoth.downloader import DownloadProgress
 from quoth.hardware import available_devices
@@ -125,6 +127,8 @@ class EngineSection:
         self._model_subtitles: dict[str, Gtk.Label] = {}
         self._lang_row: Adw.ComboRow | None = None
         self._translate_row: Adw.SwitchRow | None = None
+        self._dictionary_row: Adw.ActionRow | None = None
+        self._dictionary_page: DictionaryPage | None = None
         self._lang_codes: list[str] = []
         self._device_row: Adw.ComboRow | None = None
         self._fallback: str | None = None
@@ -187,6 +191,46 @@ class EngineSection:
         self._translate_row = translate_row
         self._refresh_translation_row()
         transcription.add(translate_row)
+
+        # Older compiled schemas still support the rest of Settings.
+        if self._config.settings.props.settings_schema.has_key("custom-dictionary"):
+            row = Adw.ActionRow(
+                title="Custom dictionary",
+                activatable=True,
+                tooltip_text="Changes take effect when you start a dictation",
+            )
+            row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+            row.connect("activated", self._open_dictionary)
+            transcription.add(row)
+            self._dictionary_row = row
+            self._refresh_dictionary()
+
+    def _open_dictionary(self, _row) -> None:
+        if self._dictionary_page is None:
+            page = DictionaryPage(self._config, self._window)
+            self._dictionary_page = page
+            page.connect("hidden", lambda _page: self.close_dictionary())
+            self._window.push_subpage(page)
+
+    def close_dictionary(self) -> None:
+        if self._dictionary_page is not None:
+            self._dictionary_page.close()
+            self._dictionary_page = None
+
+    def _refresh_dictionary(self) -> None:
+        if self._dictionary_row is None:
+            return
+        evaluation = evaluate_dictionary(self._config.custom_dictionary)
+        count = len(evaluation.entries)
+        if evaluation.rejected:
+            subtitle = "Dictionary needs review"
+        elif count:
+            subtitle = "1 entry" if count == 1 else f"{count} entries"
+            if self._config.translate:
+                subtitle += ", paused while translating"
+        else:
+            subtitle = "No entries"
+        self._dictionary_row.set_subtitle(subtitle)
 
     def build_acceleration(self, page: Adw.PreferencesPage) -> None:
         """Add the Hardware acceleration group: which device runs inference.
@@ -585,8 +629,10 @@ class EngineSection:
             self._suppress = True
             _select_value(self._mic_row, self._mic_values, self._config.mic_source)
             self._suppress = False
-        elif name == "translate":
-            self._refresh_translation_row()
+        elif name in {"translate", "custom_dictionary"}:
+            self._refresh_dictionary()
+            if name == "translate":
+                self._refresh_translation_row()
         elif name == "model":
             self.on_model_changed()
         elif name == "device":

@@ -7,7 +7,8 @@
 Check [Troubleshooting](#troubleshooting) first. To report a bug,
 [open a bug report](https://github.com/abullard1/Quoth/issues/new?template=bug-report.yml)
 with your package and desktop, the steps that show the problem and a redacted
-log; leave out recordings and dictated text. To suggest a feature,
+log. Leave out recordings, dictated text and personal dictionary entries.
+To suggest a feature,
 [open a feature request](https://github.com/abullard1/Quoth/issues/new?template=feature-request.yml);
 for a question, [open a blank issue](https://github.com/abullard1/Quoth/issues/new). Report
 security or privacy problems privately, as [SECURITY.md](SECURITY.md) describes.
@@ -227,7 +228,7 @@ Quoth's memory hold.
 Settings are GSettings keys, and a running Quoth applies a change at once:
 
 ```sh
-gsettings list-recursively dev.quoth.Quoth   # every key and its value
+gsettings list-keys dev.quoth.Quoth          # key names only
 gsettings reset-recursively dev.quoth.Quoth  # every key back to its default
 gsettings describe dev.quoth.Quoth model     # what a key means
 gsettings range dev.quoth.Quoth model        # the values it accepts
@@ -236,7 +237,7 @@ gsettings set dev.quoth.Quoth language 'de'
 
 Choose a model that is already downloaded; Settings downloads the others. In the
 Flatpak, run gsettings inside the sandbox:
-`flatpak run --command=gsettings dev.quoth.Quoth list-recursively dev.quoth.Quoth`.
+`flatpak run --command=gsettings dev.quoth.Quoth list-keys dev.quoth.Quoth`.
 
 ### Stable interfaces
 
@@ -308,6 +309,27 @@ Quoth's log is `~/.local/state/quoth/quoth.log`, or
 text. If Quoth uses a different device from the one you chose, the log shows the
 Vulkan and Intel NPU state it detected. `quoth --version` prints the version to
 include in a report.
+
+### A name keeps coming out wrong
+
+In **Settings → Dictation → Transcription → Custom dictionary**, type the
+preferred spelling under **New term** and press Enter. Quoth uses the list
+when you start your next dictation. If Quoth consistently writes
+`Vak-Key` for `Valkey`, edit the `Valkey` entry and enter `Vak-Key` under
+**Heard as (optional)**. Quoth then replaces that whole term regardless of
+case. Turn off **Translate to English** to use hints and replacements.
+
+**Add a list…** accepts one spelling per line. You can save up to 128 entries.
+Hint space is an estimate. The speech model fits whole spellings in saved
+order and tries a later one if a term is too long. Heard-as replacements work
+even when their spellings do not fit as hints.
+
+If **Dictionary needs review** appears after another program changes the
+setting, open **Review list…** to see how many entries can be kept. Quoth
+leaves the stored list alone until you confirm. To erase the dictionary
+from a terminal, use `gsettings set dev.quoth.Quoth custom-dictionary "[]"`.
+In the Flatpak, use
+`flatpak run --command=gsettings dev.quoth.Quoth set dev.quoth.Quoth custom-dictionary "[]"`.
 
 ## Desktop compatibility
 
