@@ -146,6 +146,8 @@ _BRAND_RULES = (
     "  100% { -gtk-icon-transform: scale(1); } }"
     ".quoth-support:hover image.quoth-heart {"
     "  animation: quoth-heartbeat 1.2s ease-in-out infinite; }"
+    "scrolledwindow.quoth-text-card textview,"
+    " scrolledwindow.quoth-text-card textview > text { background: transparent; }"
 )
 
 

@@ -227,7 +227,7 @@ class EngineSection:
         elif count:
             subtitle = "1 entry" if count == 1 else f"{count} entries"
             if self._config.translate:
-                subtitle += " · Paused while translating"
+                subtitle += ", paused while translating"
         else:
             subtitle = "No entries"
         self._dictionary_row.set_subtitle(subtitle)
