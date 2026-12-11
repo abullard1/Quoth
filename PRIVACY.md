@@ -1,6 +1,6 @@
 # Privacy notice
 
-Last updated: 4 December 2026
+Last updated: 11 December 2026
 
 This notice covers the Quoth app. Quoth transcribes on your computer and never
 sends your audio or dictated text anywhere. There is no account.
@@ -109,6 +109,12 @@ Quoth's maintainer receives no personal data from GitHub or Flathub.
 
 ## On your computer
 
+- Quoth stores your custom dictionary in the local GSettings key
+  `custom-dictionary`. The spellings and their optional heard-as forms stay on
+  this computer. Other programs running as you may be able to read them.
+  Quoth excludes them from Settings search, crash reports and logs above
+  `TRACE`. A terminal trace of a dictation can show words from your dictionary.
+  **Clear all** in the dictionary removes the saved entries.
 - Dictated text never reaches Quoth's log file. Only `QUOTH_LOG_LEVEL=TRACE`, a
   developer option, prints it, and only to a terminal.
 - Quoth pastes through the clipboard, then puts back the plain text that was
