@@ -15,7 +15,7 @@ body:
     attributes:
       label: Quoth version
       description: "From About, or `quoth --version` (in the Flatpak, `flatpak run dev.quoth.Quoth --version`)."
-      placeholder: 0.2.0
+      placeholder: 0.3.0
     validations:
       required: true
 
