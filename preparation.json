@@ -1,23 +1,23 @@
 {
   "environment": "production",
-  "flatpak_commit": "c0af0e2774b4461d65a8598fa10a438332bc456f9224e942974d384ce0861c0e",
+  "flatpak_commit": "78e2c5ca1e5ae8a7cf749c96de79637d2f88e987e7fa0f2a38c130b8fc5300b6",
   "inputs": {
     "arch": {
-      "filename": "quoth-0.2.0-1-x86_64.pkg.tar.zst",
-      "sha256": "b6621bce149e5af02f3d5c02f1f8312871daa430973fea8410d56a1a1f91d5d3"
+      "filename": "quoth-0.3.0-1-x86_64.pkg.tar.zst",
+      "sha256": "3f7b1e241bb4e5c043083885d1c0792ce6db970e15fc35e96dd7f11d7f87709f"
     },
     "deb": {
-      "filename": "quoth_0.2.0_amd64.deb",
-      "sha256": "1b9936b779fb4a3b56ee2fa3c843f6d9337d4ccb4d4dd6c70719499ee9eb1dc0"
+      "filename": "quoth_0.3.0_amd64.deb",
+      "sha256": "ee0c3008063fad50d5b5b6094175c3a9ecde36dd03abfdd1b7bdc55526a8cd22"
     },
     "flatpak": {
       "filename": "quoth.flatpak",
-      "sha256": "f4127e2635cb46ee5f71d50253b990d2614aa319af8684ee055effed26059aba"
+      "sha256": "ba3ce94a6a7808c771bc4cde11c810cac25609de282167111d45a5495e090e5e"
     }
   },
-  "release": "quoth@0.2.0",
+  "release": "quoth@0.3.0",
   "signing_fingerprint": "4FDF9B2D9536D35965B12B2E14213C5630FC4554",
-  "source_commit": "781ce4e8a146714ee708adf346fb5c7e32c253db",
+  "source_commit": "e2896caa4fdbf5a870e125169272682ae01c738f",
   "target": "production",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
