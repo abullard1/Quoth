@@ -86,7 +86,8 @@
         <ul>
           <li>A Custom dictionary page in Settings stores preferred spellings and optional replacements locally on your computer</li>
           <li>Preferred spellings guide Whisper recognition directly, and optional "Heard as" rules fix consistent misspellings after transcription</li>
-          <li>Paste a one-per-line term list to add many spellings at once, with live duplicate counts and Undo support</li>
+          <li>Paste a one-per-line term list to add many spellings at once, with live duplicate counts</li>
+          <li>Undo the removal of a single term</li>
         </ul>
       </description>
     </release>
