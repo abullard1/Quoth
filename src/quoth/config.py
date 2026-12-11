@@ -14,6 +14,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from loguru import logger  # noqa: E402
 
 from quoth import APP_ID  # noqa: E402
+from quoth.dictionary import validate_dictionary  # noqa: E402
 
 # A source checkout compiles the schema beside its XML (`make schemas`); packages
 # install it system-wide.
@@ -21,7 +22,14 @@ _SOURCE_SCHEMAS = Path(__file__).resolve().parents[2] / "data"
 
 # The Python type each schema type must arrive as. PyGObject would otherwise turn any
 # object into a boolean, and bool is an int subclass.
-_PY_TYPES = {"b": bool, "s": str, "u": int}
+_PY_TYPES = {"b": bool, "s": str, "u": int, "a(ss)": list}
+
+
+def _validate_custom_dictionary(value: list) -> list[tuple[str, str]]:
+    return [(e.preferred, e.heard_as) for e in validate_dictionary(value)]
+
+
+_KEY_VALIDATORS = {"custom-dictionary": _validate_custom_dictionary}
 
 
 def open_settings() -> Gio.Settings:
@@ -120,8 +128,20 @@ class Config:
             raise TypeError(
                 f"{name} must be {expected.__name__}, not {type(value).__name__}"
             )
+        if type_string == "a(ss)" and not all(
+            isinstance(pair, tuple)
+            and len(pair) == 2
+            and all(isinstance(s, str) for s in pair)
+            for pair in value
+        ):
+            raise TypeError(f"{name} must contain pairs of strings")
+        validator = _KEY_VALIDATORS.get(key)
+        if validator:
+            value = validator(value)
         variant = GLib.Variant(type_string, value)
         if not schema_key.range_check(variant):
+            if validator:
+                raise ValueError(f"Invalid {name}")
             raise ValueError(f"{value!r} is not a valid {name}")
         return key, variant
 

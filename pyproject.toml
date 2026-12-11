@@ -196,7 +196,7 @@ layers = [
     # The OS, the desktop, native libraries and the network.
     "_native : audio : autostart : config : crash_reports : downloader : environment : hardware : ipc : listener : log : lottie : portal : portal_shortcuts : scheduler : skin_runtime : sound : typer : updates : whisper",
     # Data, catalogs, file formats and rules.
-    "accel : atomic_write : color : keynames : languages : models : paths : skin : stats : theme : trigger",
+    "accel : atomic_write : color : dictionary : keynames : languages : models : paths : skin : stats : textproc : theme : trigger",
 ]
 
 [[tool.importlinter.contracts]]
@@ -213,7 +213,7 @@ modules = ["quoth.recording", "quoth.settings"]
 [[tool.importlinter.contracts]]
 name = "Services and domain never import gi"
 type = "forbidden"
-source_modules = ["quoth.calibration", "quoth.downloads", "quoth.prepare", "quoth.recording", "quoth.resolution", "quoth.settings", "quoth.update_notifier", "quoth.accel", "quoth.atomic_write", "quoth.color", "quoth.keynames", "quoth.languages", "quoth.models", "quoth.paths", "quoth.skin", "quoth.stats", "quoth.theme", "quoth.trigger"]
+source_modules = ["quoth.calibration", "quoth.downloads", "quoth.prepare", "quoth.recording", "quoth.resolution", "quoth.settings", "quoth.update_notifier", "quoth.accel", "quoth.atomic_write", "quoth.color", "quoth.dictionary", "quoth.keynames", "quoth.languages", "quoth.models", "quoth.paths", "quoth.skin", "quoth.stats", "quoth.textproc", "quoth.theme", "quoth.trigger"]
 forbidden_modules = ["gi"]
 allow_indirect_imports = true
 
