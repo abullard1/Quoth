@@ -1,3 +1,13 @@
+quoth (0.3.0) unstable; urgency=medium
+
+  * New upstream release: local custom dictionary for preferred spellings,
+    recognition prompt hints, whole-word spelling replacements and bulk list
+    import in Settings.
+  * Bump the bundled whisper helper shared library to libwhisper_helper.so.2
+    for native prompt-token packing.
+
+ -- Samuel Ruairí Bullard <samuel.ruairi.bullard@gmail.com>  Fri, 11 Dec 2026 00:00:00 +0000
+
 quoth (0.2.0) unstable; urgency=medium
 
   * New upstream release: shortcut capture shows each held key, the
