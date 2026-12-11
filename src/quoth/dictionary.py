@@ -218,8 +218,8 @@ def _boundary(clusters: list[_Cluster], outside_idx: int, inside_idx: int) -> bo
 
 
 def _matches(
-    text: str, terms: Iterable[tuple[str, str]], *, fold: bool
-) -> Iterator[tuple[int, int, str]]:
+    text: str, terms: Iterable[tuple[str, str | None]], *, fold: bool
+) -> Iterator[tuple[int, int, str | None]]:
     def key(cluster: str) -> str:
         return _caseless_key(cluster) if fold else unicodedata.normalize("NFC", cluster)
 
@@ -264,10 +264,21 @@ def _matches(
 
 def apply_aliases(text: str, entries: Sequence[DictionaryEntry]) -> str:
     """Replace the longest whole alias once, copying unmatched text verbatim."""
-    aliases = ((entry.heard_as, entry.preferred) for entry in entries if entry.heard_as)
+    aliases = [(entry.heard_as, entry.preferred) for entry in entries if entry.heard_as]
+    if not aliases:
+        return text
+    # Guard complete preferred spellings so a shorter alias cannot rewrite them
+    # (for example, ("Acme Cloud", "Acme") on "Acme Cloud"). Aliases come first
+    # so explicit whole-term rewrites still win on equal-length ties.
+    terms: list[tuple[str, str | None]] = [
+        *aliases,
+        *((entry.preferred, None) for entry in entries),
+    ]
     parts = []
     last = 0
-    for start, end, replacement in _matches(text, aliases, fold=True):
+    for start, end, replacement in _matches(text, terms, fold=True):
+        if replacement is None:
+            continue
         parts.extend((text[last:start], replacement))
         last = end
     return "".join((*parts, text[last:]))

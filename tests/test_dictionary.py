@@ -134,6 +134,42 @@ def test_longest_whole_alias_wins_without_rescanning_replacements():
 
 
 @pytest.mark.parametrize(
+    ("entries", "text", "expected"),
+    [
+        (
+            [DictionaryEntry("Acme Cloud", "Acme")],
+            "Acme Cloud and Acme",
+            "Acme Cloud and Acme Cloud",
+        ),
+        (
+            [DictionaryEntry("Acme Cloud", "Cloud")],
+            "Acme Cloud and Cloud",
+            "Acme Cloud and Acme Cloud",
+        ),
+        (
+            [DictionaryEntry("New Acme Cloud", "Acme")],
+            "New Acme Cloud and Acme",
+            "New Acme Cloud and New Acme Cloud",
+        ),
+        (
+            [DictionaryEntry("Acme Cloud", ""), DictionaryEntry("Beta", "Acme")],
+            "Acme Cloud and Acme",
+            "Acme Cloud and Beta",
+        ),
+        (
+            [DictionaryEntry("Foo", "Bar"), DictionaryEntry("Bar", "Baz")],
+            "Foo, Bar, Baz",
+            "Foo, Foo, Bar",
+        ),
+    ],
+)
+def test_complete_preferred_spellings_are_not_rewritten_by_shorter_aliases(
+    entries, text, expected
+):
+    assert apply_aliases(text, entries) == expected
+
+
+@pytest.mark.parametrize(
     ("alias", "text", "expected"),
     [
         ("café", "CAFE\u0301 Vak-Key\u0301", "X Vak-Key\u0301"),
