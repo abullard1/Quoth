@@ -157,6 +157,8 @@ _PASTE_ON_CLIPBOARD = (
     "clipboard).",
     "Text is on your clipboard",
 )
+_REDACTED_SETTINGS = frozenset({"custom_dictionary"})
+
 # The notice that the hotkey toggles because the keyboard reports no release.
 _UNHOLDABLE_NOTICE = "quoth-hotkey-hold"
 # A desktop that repeats a held shortcut runs the toggle command on every repeat: the
@@ -1691,7 +1693,10 @@ class QuothApp(Adw.Application):
         A setting read at use-time needs nothing here.
         """
         value = getattr(self._config, name)
-        logger.debug("Setting changed: {} = {}", name, value)
+        if name in _REDACTED_SETTINGS:
+            logger.debug("Setting changed: {} = {} entries", name, len(value))
+        else:
+            logger.debug("Setting changed: {} = {}", name, value)
         if name == "launch_at_login":
             autostart.set_enabled(value, self._on_autostart_declined)
         elif name == "crash_reports":

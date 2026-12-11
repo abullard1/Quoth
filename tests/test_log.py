@@ -398,7 +398,10 @@ def test_trace_reaches_only_a_terminal(monkeypatch, tmp_path):
 
     result = _run(
         "import quoth.log as log\nfrom loguru import logger\nlog.install_file_log()\n"
-        "logger.trace('dictated words')\nlogger.debug('detail')\nlogger.complete()",
+        "from quoth.dictionary import DictionaryEntry\n"
+        "entry = DictionaryEntry('private spelling', 'private alias')\n"
+        "logger.trace('dictated words')\nlogger.debug('detail {!r}', entry)\n"
+        "logger.complete()",
         tmp_path,
     )
 
@@ -406,6 +409,8 @@ def test_trace_reaches_only_a_terminal(monkeypatch, tmp_path):
     assert "dictated words" not in result.stderr
     assert "detail" in result.stderr
     persisted = (tmp_path / "quoth" / "quoth.log").read_text()
+    assert "private spelling" not in persisted + result.stderr
+    assert "private alias" not in persisted + result.stderr
     assert "dictated words" not in persisted
     assert "detail" in persisted
 

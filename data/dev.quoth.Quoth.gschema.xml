@@ -56,6 +56,12 @@
       <description>The spoken language, or "auto" to detect it. First run seeds it from the system locale.</description>
     </key>
 
+    <key name="custom-dictionary" type="a(ss)">
+      <default>[]</default>
+      <summary>Custom dictionary</summary>
+      <description>Spellings to suggest when transcribing a dictation.</description>
+    </key>
+
     <key name="translate" type="b">
       <default>false</default>
       <summary>Translate to English</summary>

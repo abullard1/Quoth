@@ -78,7 +78,12 @@ def _patch(record) -> None:
     message = _BLUETOOTH_ADDRESS.sub("XX_XX_XX_XX_XX_XX", record["message"])
     record["message"] = paths.tilde(message).translate(_ESCAPES)
     if record["exception"]:
-        record["exception"] = _Exception(*record["exception"])
+        error = _Exception(*record["exception"])
+        # A text stage can raise with the dictation in its exception value, even
+        # on a terminal where other exceptions keep their diagnostic details.
+        if record["extra"].get("private_exception"):
+            error = error._replace(value=None)
+        record["exception"] = error
 
 
 logger.configure(patcher=_patch)

@@ -4,8 +4,8 @@
 
 """Verify an installed Quoth package can transcribe the pinned JFK fixture.
 
-The decode takes the default path, VAD on with the package's own Silero weights, and a
-first decode must stop when the abort flag is set from another thread.
+Both decodes use the package's Silero weights. A first decode must stop when the
+abort flag is set from another thread.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def _normalized(text: str) -> str:
     )
 
 
-def _read_audio(path: str) -> np.ndarray:
+def read_audio(path: str) -> np.ndarray:
     with wave.open(path, "rb") as audio:
         if (
             audio.getcomptype() != "NONE"
@@ -104,7 +104,7 @@ def main() -> int:
         from quoth import whisper
         from quoth.models import ModelManager
 
-        samples = _read_audio(args.audio)
+        samples = read_audio(args.audio)
         # With no user copy to prefer, the lookup can only find the bundled weights.
         with tempfile.TemporaryDirectory() as empty:
             vad = ModelManager(Path(empty)).vad_model_path()
@@ -118,6 +118,9 @@ def main() -> int:
         try:
             aborted = _aborted_decode(context, samples)
             transcript = context.transcribe_buffer(samples, language="en")
+            prompted = context.transcribe_buffer(
+                samples, language="en", terms=("country",)
+            )
             cpu_module = _selected_cpu_module(Path(quoth.__file__).parent / "lib")
         finally:
             context.close()
@@ -132,14 +135,17 @@ def main() -> int:
         )
         return 1
 
-    if _normalized(EXPECTED) not in _normalized(transcript):
-        print(
-            "transcription check failed: expected JFK phrase was not recognized",
-            file=sys.stderr,
-        )
-        return 1
+    for mode, text in (("unhinted", transcript), ("prompted", prompted)):
+        if _normalized(EXPECTED) not in _normalized(text):
+            print(
+                f"transcription check failed: {mode} decode missed the JFK phrase",
+                file=sys.stderr,
+            )
+            return 1
 
-    print(f"transcription check passed with VAD and abort; CPU module: {cpu_module}")
+    print(
+        f"transcription check passed with VAD, prompt and abort; CPU module: {cpu_module}"
+    )
     return 0
 
 

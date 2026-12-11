@@ -124,6 +124,18 @@ def live_config():
         config.settings.disconnect(handler)
 
 
+def test_setting_changes_log_ordinary_values_and_only_the_dictionary_size(
+    live_config, caplog
+):
+    config = live_config(_make_app())
+    config.language = "de"
+    config.custom_dictionary = [("secret spelling", "secret alias")]
+    debug = [r.message for r in caplog.records if r.levelname == "DEBUG"]
+    assert "Setting changed: language = de" in debug
+    assert "Setting changed: custom_dictionary = 1 entries" in debug
+    assert "secret" not in caplog.text
+
+
 class TestListenerLifecycle:
     def test_edges_reach_the_trigger_rule_ahead_of_redraws(self):
         from gi.repository import GLib

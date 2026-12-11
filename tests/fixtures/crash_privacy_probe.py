@@ -17,6 +17,7 @@ from sentry_sdk.attachments import Attachment
 from sentry_sdk.transport import Transport
 
 from quoth import crash_reports, log
+from quoth.dictionary import validate_dictionary
 from quoth.scheduler import guarded
 from quoth.whisper import open_context
 
@@ -122,9 +123,10 @@ assert len(events()) == 5
 
 crash_reports.set_enabled(True)
 try:
+    dictionary = validate_dictionary([("private-preferred", "private-heard-as")])
     fail("private-second-cycle-")
 except RuntimeError:
-    logger.exception("private-second-log")
+    logger.exception("private-second-log", dictionary=dictionary)
 assert len(events()) == 6, events()
 
 previous = Path(log.previous_crash_log)
@@ -204,6 +206,8 @@ for private in (
     "private-thread",
     "private-callback",
     "private-second-cycle",
+    "private-preferred",
+    "private-heard-as",
     "private-log-message",
     "private-extra",
     "private-info",

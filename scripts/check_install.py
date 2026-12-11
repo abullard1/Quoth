@@ -48,7 +48,7 @@ _CPU_MODULES = (
 )
 _NATIVE_BUNDLE_FILES = (
     "libwhisper.so",
-    "libwhisper_helper.so",
+    "libwhisper_helper.so.2",
     "libggml.so",
     "libggml-base.so",
     "libggml-vulkan.so",
@@ -921,8 +921,13 @@ def _installed_smoke(
                     not (vendor_root / "sentry_sdk").exists(),
                 )
 
-    lw, helper = w.find_libwhisper(), w.find_libwhisper_helper()
-    _check("native libs resolve", bool(lw and helper), lw or "libwhisper not found")
+    lw = w.find_libwhisper()
+    try:
+        helper = w.find_libwhisper_helper()
+    except RuntimeError as error:
+        _check("native libs resolve", False, str(error))
+    else:
+        _check("native libs resolve", bool(lw and helper), lw or "libwhisper not found")
 
     # Source builds can omit OpenVINO; require it whenever libwhisper links it.
     ov = glob.glob(os.path.join(pkgdir, "lib", "openvino", "libopenvino.so*"))

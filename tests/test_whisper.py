@@ -30,6 +30,16 @@ class _FakeCFunction:
         return self._callback(*args)
 
 
+class _FakeHelper:
+    def __init__(self):
+        self.whisper_helper_set_abort = _FakeCFunction(
+            lambda flag, value: setattr(flag._obj, "value", value)
+        )
+        self.whisper_helper_is_aborted = _FakeCFunction(
+            lambda flag: bool(flag._obj.value)
+        )
+
+
 class _FakeBackendLibrary:
     def __init__(self, registered=(), register_on_load=(), events=None):
         self.registered = set(registered)
@@ -172,31 +182,42 @@ class TestWhisperContext:
         with pytest.raises(FileNotFoundError):
             WhisperContext("/nonexistent/model.bin")
 
-    @pytest.mark.parametrize(
-        ("missing", "library"),
-        [
-            ("find_libwhisper", "libwhisper.so"),
-            ("find_libwhisper_helper", "libwhisper_helper.so"),
-        ],
-    )
+    @pytest.mark.parametrize("library", ["libwhisper.so", "libwhisper_helper.so.2"])
     def test_a_missing_library_asks_for_a_reinstall(
-        self, tmp_path, monkeypatch, missing, library
+        self, tmp_path, monkeypatch, library
     ):
-        # A packaged install has no source tree to build in.
         from quoth import whisper
 
         model_path = tmp_path / "ggml-base.bin"
-        model_path.write_bytes(b"")
-        monkeypatch.setattr(whisper, "find_libwhisper", lambda: "/l/libwhisper.so")
-        monkeypatch.setattr(
-            whisper, "find_libwhisper_helper", lambda: "/l/libwhisper_helper.so"
-        )
-        monkeypatch.setattr(whisper, missing, lambda: None)
+        model_path.touch()
+        monkeypatch.setattr(whisper._native, "bundled_lib_dirs", lambda: [tmp_path])
+        monkeypatch.setattr(whisper._native, "running_from_source", lambda: False)
+        monkeypatch.setattr(whisper.ctypes.util, "find_library", lambda _name: None)
+        if library != "libwhisper.so":
+            (tmp_path / "libwhisper.so").touch()
         with pytest.raises(RuntimeError) as raised:
             WhisperContext(str(model_path))
         assert str(raised.value) == (
             f"{library} not found. Reinstall Quoth, then restart it."
         )
+
+    def test_an_outdated_helper_requests_a_rebuild_until_the_paired_abi_is_available(
+        self, tmp_path, monkeypatch
+    ):
+        from quoth import whisper
+
+        monkeypatch.setattr(whisper._native, "bundled_lib_dirs", lambda: [tmp_path])
+        monkeypatch.setattr(whisper._native, "running_from_source", lambda: False)
+        (tmp_path / "libwhisper_helper.so").touch()
+        with pytest.raises(RuntimeError) as raised:
+            whisper.find_libwhisper_helper()
+        assert str(raised.value) == (
+            "libwhisper_helper.so is outdated (expected libwhisper_helper.so.2). "
+            "Run `make build` or reinstall Quoth, then restart it."
+        )
+        paired = tmp_path / "libwhisper_helper.so.2"
+        paired.touch()
+        assert whisper.find_libwhisper_helper() == str(paired)
 
 
 class TestCpuBackendInit:
@@ -297,7 +318,7 @@ class TestCpuBackendInit:
 
         events = []
         engine_path = tmp_path / "lib/libwhisper.so"
-        helper_path = tmp_path / "lib/libwhisper_helper.so"
+        helper_path = tmp_path / "lib/libwhisper_helper.so.2"
         model_path = tmp_path / "model.bin"
         model_path.touch()
         engine = _FakeBackendLibrary(register_on_load={"CPU"}, events=events)
@@ -308,7 +329,7 @@ class TestCpuBackendInit:
             "whisper_ctx_init_openvino_encoder",
         ):
             setattr(engine, name, _FakeCFunction(lambda *_args: None))
-        helper = type("Helper", (), {})()
+        helper = _FakeHelper()
         helper.whisper_helper_init = _FakeCFunction(
             lambda *_args: events.append("model") or 1
         )
@@ -351,14 +372,14 @@ class TestCpuBackendInit:
             "whisper_ctx_init_openvino_encoder",
         ):
             setattr(engine, name, _FakeCFunction(lambda *_args: None))
-        helper = type("Helper", (), {})()
+        helper = _FakeHelper()
         helper.whisper_helper_init = _FakeCFunction(lambda *_args: None)
         helper.whisper_helper_transcribe = _FakeCFunction(lambda *_args: 0)
-        libs = {"libwhisper.so": engine, "libwhisper_helper.so": helper}
+        libs = {"libwhisper.so": engine, "libwhisper_helper.so.2": helper}
 
         monkeypatch.setattr(whisper, "find_libwhisper", lambda: "/l/libwhisper.so")
         monkeypatch.setattr(
-            whisper, "find_libwhisper_helper", lambda: "/l/libwhisper_helper.so"
+            whisper, "find_libwhisper_helper", lambda: "/l/libwhisper_helper.so.2"
         )
         monkeypatch.setattr(whisper.ctypes, "CDLL", lambda path: libs[Path(path).name])
 
@@ -370,7 +391,7 @@ class TestCpuBackendInit:
 
         events = []
         engine_path = tmp_path / "lib/libwhisper.so"
-        helper_path = tmp_path / "lib/libwhisper_helper.so"
+        helper_path = tmp_path / "lib/libwhisper_helper.so.2"
         model_path = tmp_path / "model.bin"
         model_path.touch()
         engine = _FakeBackendLibrary(events=events)
@@ -386,7 +407,7 @@ class TestCpuBackendInit:
         with pytest.raises(RuntimeError, match="CPU backend did not register"):
             WhisperContext(str(model_path))
 
-        assert events == ["libwhisper.so", "libwhisper_helper.so", "backends"]
+        assert events == ["libwhisper.so", "libwhisper_helper.so.2", "backends"]
 
 
 _CANCELLED = object()  # a decode pass the user cancels while it runs
@@ -432,7 +453,7 @@ def _open(
         if reply is _CANCELLED:
             context.cancel()
         # The shim's abort callback stops whisper.cpp once the flag is raised.
-        if args[-1]._obj.value:
+        if args[9]._obj.value:
             return -6
         if isinstance(reply, int):
             return reply
@@ -444,14 +465,14 @@ def _open(
     engine.whisper_full_get_segment_text = _FakeCFunction(lambda _ctx, i: found[i])
     engine.whisper_free = _FakeCFunction(calls["free"].append)
     engine.whisper_ctx_init_openvino_encoder = _FakeCFunction(init_openvino)
-    helper = type("Helper", (), {})()
+    helper = _FakeHelper()
     helper.whisper_helper_init = _FakeCFunction(init)
     helper.whisper_helper_transcribe = _FakeCFunction(transcribe)
-    libs = {"libwhisper.so": engine, "libwhisper_helper.so": helper}
+    libs = {"libwhisper.so": engine, "libwhisper_helper.so.2": helper}
 
     monkeypatch.setattr(whisper, "find_libwhisper", lambda: "/l/libwhisper.so")
     monkeypatch.setattr(
-        whisper, "find_libwhisper_helper", lambda: "/l/libwhisper_helper.so"
+        whisper, "find_libwhisper_helper", lambda: "/l/libwhisper_helper.so.2"
     )
     monkeypatch.setattr(whisper.ctypes, "CDLL", lambda path: libs[Path(path).name])
 
@@ -510,7 +531,14 @@ class TestNativeCalls:
         # Transcript text is logged only at TRACE, which no sink writes to disk. The
         # segment's leading space makes the raw and cleaned text differ.
         context, _ = _open(tmp_path, monkeypatch, passes=[[b" sentinel dictation "]])
-        context.transcribe_buffer(np.zeros(16000, dtype=np.float32))
+        context.transcribe_buffer(
+            np.zeros(16000, dtype=np.float32), terms=("private hint",)
+        )
+        assert any(
+            r.levelname == "DEBUG" and r.message.endswith("terms=1")
+            for r in caplog.records
+        )
+        assert "private hint" not in caplog.text
         heard = {r.levelname for r in caplog.records if "sentinel" in r.getMessage()}
         assert heard == {"TRACE"}
 
@@ -601,7 +629,13 @@ class TestVadFallback:
         self, tmp_path, monkeypatch
     ):
         context, calls = _open(tmp_path, monkeypatch, passes=[[], [b" and"]])
-        assert context.transcribe_buffer(self._audio(0.6)) == "and"
+        assert (
+            context.transcribe_buffer(self._audio(0.6), terms=("Café", "Go")) == "and"
+        )
+        first, retry = (args[10:] for args in calls["transcribe"])
+        encoded, count, carry = first
+        assert (encoded[:count], carry) == (["Café".encode(), b"Go"], True)
+        assert retry == (None, 0, False)
         vad_per_pass = [args[6] for args in calls["transcribe"]]
         assert vad_per_pass == [b"/models/vad.bin", None]
 
@@ -626,7 +660,7 @@ class TestVadFallback:
     def test_no_retry_after_a_cancel(self, tmp_path, monkeypatch):
         # The empty answer is the cancel's, and a retry would delay it by a decode.
         context, calls = _open(tmp_path, monkeypatch, passes=[_CANCELLED, [b" and"]])
-        assert context.transcribe_buffer(self._audio(0.9)) == ""
+        assert context.transcribe_buffer(self._audio(0.9), terms=("Go",)) == ""
         assert len(calls["transcribe"]) == 1
 
 
@@ -636,7 +670,7 @@ class TestAbort:
     def test_cancel_raises_the_flag_the_shim_polls(self, tmp_path, monkeypatch):
         context, calls = _open(tmp_path, monkeypatch)
         context.transcribe_buffer(np.zeros(16, dtype=np.float32))
-        flag = calls["transcribe"][0][-1]._obj
+        flag = calls["transcribe"][0][9]._obj
         context.cancel()
         assert flag.value == 1
 
@@ -650,6 +684,17 @@ class TestAbort:
         context, _ = _open(tmp_path, monkeypatch, passes=[-6])
         with pytest.raises(RuntimeError):
             context.transcribe_buffer(np.zeros(16, dtype=np.float32))
+
+    def test_a_prepared_cancel_skips_decode_and_leaves_the_next_call_ready(
+        self, tmp_path, monkeypatch
+    ):
+        context, calls = _open(tmp_path, monkeypatch, passes=[[b" next"]])
+        audio = np.zeros(16, dtype=np.float32)
+        context.prepare_decode()
+        context.cancel()
+        assert context.transcribe_buffer(audio) == ""
+        assert calls["transcribe"] == []
+        assert context.transcribe_buffer(audio) == "next"
 
     def test_each_transcription_starts_unaborted(self, tmp_path, monkeypatch):
         context, _ = _open(tmp_path, monkeypatch, passes=[[b" hello"]])
@@ -669,6 +714,7 @@ class TestAbort:
         assert audio.shape == (16000,)
         assert not np.any(audio)
         assert (args[3], args[4].value, args[6]) == (b"auto", False, None)
+        assert args[10:] == (None, 0, False)
 
     def test_aborted_warmup_raises_after_run(self, tmp_path, monkeypatch):
         context, _ = _open(tmp_path, monkeypatch, passes=[_CANCELLED])

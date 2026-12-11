@@ -52,6 +52,7 @@ class TestSchema:
         assert not (c.translate or c.notify_updates or c.crash_reports)
         assert not (c.onboarding_complete or c.calibration_offered)
         assert not c.portal_shortcut_enabled
+        assert c.custom_dictionary == []
 
     def test_mode_choices_are_the_trigger_modes(self):
         assert _choices("mode") == list(MODES)
@@ -73,6 +74,19 @@ class TestConfig:
     def test_a_write_is_seen_by_another_instance(self):
         Config().overlay_style = "orb"
         assert Config().overlay_style == "orb"
+
+    def test_dictionary_writes_store_normalised_pairs_and_refuse_invalid_edits(self):
+        config = Config()
+        config.custom_dictionary = [("  Cafe\u0301 ", "coffee")]
+        for rows, error in [
+            ([["private", "coffee"]], TypeError),
+            ([("private", 1)], TypeError),
+            ([("private", "PRIVATE")], ValueError),
+        ]:
+            with pytest.raises(error) as refused:
+                config.custom_dictionary = rows
+            assert "private" not in str(refused.value).lower()
+        assert Config().custom_dictionary == [("Café", "coffee")]
 
     def test_only_changed_keys_are_stored(self):
         c = Config()
