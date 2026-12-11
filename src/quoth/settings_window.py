@@ -147,6 +147,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._skin_bridge = skin_bridge
         self._skin_section: SkinSection | None = None
         self._apply_css()
+        self._config_handler = config.connect_changed(self._on_config_changed)
         self._build_ui()  # creates the widgets the SettingsView binds to
         self.refresh_listener(listener_state)
         if self._portal_shortcuts is not None:
@@ -172,7 +173,6 @@ class SettingsWindow(Adw.PreferencesWindow):
         )
         self._engine_section.attach_controller(self._controller)
         self._controller.open()
-        self._config_handler = config.connect_changed(self._on_config_changed)
         self.connect("close-request", self._on_settings_close)
 
     def _apply_css(self):
@@ -620,6 +620,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         if self._config_handler:
             self._config.settings.disconnect(self._config_handler)
             self._config_handler = 0
+        self._engine_section.close_dictionary()
         self._controller.close()
         return False
 

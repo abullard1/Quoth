@@ -112,6 +112,9 @@ class Config:
             "changed", lambda _settings, key: callback(key.replace("-", "_"))
         )
 
+    def is_writable(self, name: str) -> bool:
+        return self.settings.is_writable(self._key(name))
+
     def bind(self, name: str, obj, prop: str) -> None:
         """Keep `obj.prop` and the setting equal both ways, until `obj` is finalised.
 
