@@ -207,7 +207,7 @@ class EngineSection:
 
     def _open_dictionary(self, _row) -> None:
         if self._dictionary_page is None:
-            page = DictionaryPage(self._config, self._window)
+            page = DictionaryPage(self._config, self._window, toast=self._toast)
             self._dictionary_page = page
             page.connect("hidden", lambda _page: self.close_dictionary())
             self._window.push_subpage(page)
