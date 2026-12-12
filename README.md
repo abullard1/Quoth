@@ -165,7 +165,7 @@ Native packages show the floating recording pill on COSMIC, KDE Plasma, Hyprland
 
 ## Sponsor
 
-Sponsorship unlocks nothing; every release stays free. Ongoing and one-time contributions fund regular work on Quoth.
+Ongoing and one-time contributions fund regular work on Quoth.
 
 <p align="center">
   <a href="https://quoth.dev/sponsors">
