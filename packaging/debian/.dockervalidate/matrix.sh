@@ -41,6 +41,8 @@ expect_refusal() {  # $1 image  $2 label
   docker run --rm -v "$DEBDIR":/deb:ro "$1" bash -c "
     set -e; export DEBIAN_FRONTEND=noninteractive LC_ALL=C
     apt-get update -o APT::Update::Error-Mode=any -qq
+    # Sync preinstalled libraries with the archive so apt's refusal only blames our floors.
+    apt-get upgrade -y -qq --no-install-recommends >/dev/null
     if apt-get install -y --no-install-recommends /deb/$DEBNAME >/tmp/inst.log 2>&1; then
       echo UNEXPECTED_INSTALL; exit 1
     fi
