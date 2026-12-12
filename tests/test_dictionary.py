@@ -232,6 +232,7 @@ def test_complete_preferred_spellings_are_not_rewritten_by_shorter_aliases(
         ("go", "go-\u0301on on-\u0301go", "go-\u0301on on-\u0301go"),
         ("\u1112\u1161\u11ab", "한", "X"),
         ("💻", "👩\u200d💻", "👩\u200d💻"),
+        ("↔\ufe0f", "🙂\u200d↔\ufe0f ↔\ufe0f", "🙂\u200d↔\ufe0f X"),
         ("key", "a_key key2 key's (KEY)", "a_key key2 key's (X)"),
         ("go", "a\r\ngo", "a\r\nX"),
         ("go", "\u0600", "\u0600"),

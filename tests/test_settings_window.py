@@ -1269,6 +1269,13 @@ def test_row_edit_preserves_add_and_list_drafts_and_guards_dirty_switches(
     )
     _confirm_dialog(window, "Cancel")
     assert _entry_row(page, "Preferred spelling").get_text() == "First edited"
+    # If the target disappears while the Discard prompt is open, keep the draft.
+    _saved_rows(page)[1].activate()
+    config.custom_dictionary = [("First", "furst")]
+    _confirm_dialog(window, "Discard")
+    assert _entry_row(page, "Preferred spelling").get_text() == "First edited"
+    assert "Dictionary changed. Review your edit." in shown_texts(page)
+    config.custom_dictionary = [("First", "furst"), ("Second", "sekond")]
     _saved_rows(page)[1].activate()
     _confirm_dialog(window, "Discard")
     assert _entry_row(page, "Preferred spelling").get_text() == "Second"

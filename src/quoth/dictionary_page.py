@@ -550,7 +550,14 @@ class DictionaryPage(Adw.NavigationPage):
         self._open_edit(pair)
 
     def _open_edit(self, pair: tuple[str, str]) -> None:
-        if self._window is None:
+        if (
+            self._window is None
+            or self._rejected
+            or not self._config.is_writable("custom_dictionary")
+        ):
+            return
+        if pair not in self._rows:
+            self._set_status(_CHANGED_NOTICE, announce=True)
             return
         if self._list_group.get_visible():
             self._show_list(False)

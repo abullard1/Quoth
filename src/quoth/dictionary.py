@@ -25,6 +25,23 @@ _INVISIBLE_FILLERS = frozenset({"\u3164", "\u115f", "\u1160", "\uffa0", "\u2800"
 _PREPEND = frozenset(
     (*range(0x0600, 0x0606), 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD)
 )
+# Assigned Extended_Pictographic code points outside General Category So (UAX #29 GB11).
+_EXTRA_PICTOGRAPHIC = frozenset(
+    {
+        0x203C,
+        0x2049,
+        0x2139,
+        0x2194,
+        0x25FB,
+        0x25FC,
+        0x25FD,
+        0x25FE,
+        0x2934,
+        0x2935,
+        0x3030,
+        0x303D,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -161,6 +178,16 @@ def _is_regional_indicator(cp: int) -> bool:
     return 0x1F1E6 <= cp <= 0x1F1FF
 
 
+def _is_pictographic(char: str) -> bool:
+    cp = ord(char)
+    category = unicodedata.category(char)
+    return (
+        (category == "So" and not _is_regional_indicator(cp))
+        or cp in _EXTRA_PICTOGRAPHIC
+        or (category == "Cn" and (0x1F000 <= cp <= 0x1FAFF or 0x1FC00 <= cp <= 0x1FFFD))
+    )
+
+
 def _is_extend(char: str) -> bool:
     cp = ord(char)
     return (
@@ -227,13 +254,13 @@ def _clusters(text: str) -> list[_Cluster]:
         while i < n and _is_extend(text[i]):
             is_zwj = text[i] == "\u200d"
             i += 1
-            # Only join across ZWJ inside symbol/emoji sequences (GB11), so a ZWJ
-            # never swallows a space or an ordinary word letter after it.
+            # Only join across ZWJ inside Extended_Pictographic sequences (GB11), so
+            # a ZWJ never swallows a space or an ordinary word letter after it.
             if (
                 is_zwj
                 and i < n
-                and unicodedata.category(base) == "So"
-                and unicodedata.category(text[i]) == "So"
+                and _is_pictographic(base)
+                and _is_pictographic(text[i])
             ):
                 i += 1
         clusters.append((start, i, text[start:i]))
