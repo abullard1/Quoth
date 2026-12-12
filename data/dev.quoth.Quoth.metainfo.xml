@@ -79,6 +79,18 @@
   </screenshots>
 
   <releases>
+    <release version="0.3.1" date="2026-12-12" type="stable">
+      <url type="details">https://github.com/abullard1/Quoth/releases/tag/v0.3.1</url>
+      <description>
+        <p>Reliability and usability fixes for the custom dictionary and local Whisper engine.</p>
+        <ul>
+          <li>Preferred spellings stay protected when overlapping terms, affixes or complex Unicode sequences meet an alias</li>
+          <li>The Custom dictionary editor keeps unsaved add and bulk-list drafts across row edits, asks before discarding unsaved changes, and avoids copying populated fields into the primary selection when tabbing</li>
+          <li>Screen-reader announcements no longer crash on GTK 4.14 environments without an active accessibility bus</li>
+          <li>Local audio validation checks array shape and size before native transcription, and prompt packing stops once the token budget is full</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-11" type="stable">
       <url type="details">https://github.com/abullard1/Quoth/releases/tag/v0.3.0</url>
       <description>
