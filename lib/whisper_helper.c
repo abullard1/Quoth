@@ -93,7 +93,7 @@ static int pack_terms(
     char *candidate = NULL;
     size_t accepted_len = 0;
     int n_packed = 0;
-    for (int i = 0; i < n_terms && budget > 0; i++) {
+    for (int i = 0; i < n_terms && n_packed < budget; i++) {
         if (whisper_helper_is_aborted(abort_flag)) {
             break;
         }

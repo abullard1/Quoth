@@ -449,6 +449,10 @@ def _open(
 
     def transcribe(*args):
         calls["transcribe"].append(args)
+        if 0 < args[2].value <= 16:
+            calls.setdefault("samples", []).append(
+                [args[1][i] for i in range(args[2].value)]
+            )
         reply = replies.pop(0)
         if reply is _CANCELLED:
             context.cancel()
@@ -559,6 +563,48 @@ class TestNativeCalls:
             32,
             200,
         )
+
+    @pytest.mark.parametrize(
+        ("slice_spec", "expected"),
+        [
+            (slice(4, 0, -1), [4.0, 3.0, 2.0, 1.0]),
+            (slice(1, 5, 2), [1.0, 3.0]),
+        ],
+        ids=["reversed", "strided"],
+    )
+    def test_non_contiguous_audio_views_are_copied_contiguously_for_c(
+        self, tmp_path, monkeypatch, slice_spec, expected
+    ):
+        # Padded with sentinels so a broken forward read from a reversed view
+        # returns 99.0 safely instead of reading past the allocation.
+        padded = np.array(
+            [99.0, 1.0, 2.0, 3.0, 4.0, 99.0, 99.0, 99.0, 99.0], dtype=np.float32
+        )
+        context, calls = _open(tmp_path, monkeypatch, vad=False)
+        context.transcribe_buffer(padded[slice_spec])
+        assert calls["samples"] == [expected]
+
+    def test_oversized_broadcast_audio_is_refused_before_copy(
+        self, tmp_path, monkeypatch
+    ):
+        from quoth import whisper
+
+        context, calls = _open(tmp_path, monkeypatch, vad=False)
+        oversized = np.broadcast_to(np.float32(0), (1 << 31,))
+        monkeypatch.setattr(
+            whisper.np,
+            "require",
+            lambda *_a, **_kw: pytest.fail("np.require ran before size check"),
+        )
+        with pytest.raises(ValueError, match="native sample limit"):
+            context.transcribe_buffer(oversized)
+        assert calls["transcribe"] == []
+
+    def test_multidimensional_audio_is_refused_before_c(self, tmp_path, monkeypatch):
+        context, calls = _open(tmp_path, monkeypatch, vad=False)
+        with pytest.raises(ValueError, match="1-D mono audio"):
+            context.transcribe_buffer(np.zeros((2, 4), dtype=np.float32))
+        assert calls["transcribe"] == []
 
     def test_the_decoder_gets_a_thread_per_usable_cpu(self, tmp_path, monkeypatch):
         from quoth import whisper

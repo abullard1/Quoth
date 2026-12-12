@@ -450,11 +450,14 @@ class WhisperContext:
     def _transcribe(
         self, audio: np.ndarray, language: str, translate: bool, terms: tuple[str, ...]
     ) -> str:
-        if audio.dtype != np.float32:
-            audio = audio.astype(np.float32)
+        if audio.ndim != 1:
+            raise ValueError(f"Expected 1-D mono audio, got {audio.ndim}-D")
+        n_samples = len(audio)
+        if n_samples > (1 << 31) - 1:
+            raise ValueError("Audio buffer exceeds native sample limit")
+        audio = np.require(audio, dtype=np.float32, requirements=["C", "A"])
 
         samples = audio.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
-        n_samples = len(audio)
         lang_bytes = language.encode("utf-8") if language else b"auto"
         vad_bytes = (
             self._vad_model_path.encode("utf-8") if self._vad_model_path else None
