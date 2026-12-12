@@ -19,10 +19,23 @@ from quoth.dictionary import (
 
 def test_shared_preferred_spellings_make_one_ordered_hint():
     entries = validate_dictionary(
-        [(" Cafe\u0301\t API ", "cafe api"), ("Go", ""), ("Café API", "coffee api")]
+        [
+            (" Cafe\u0301\t API ", "cafe api"),
+            ("Go", ""),
+            ("Café API", "coffee api"),
+            ("café api", "kafe api"),
+        ]
     )
     assert preferred_terms(entries) == ("Café API", "Go")
     assert entries[0] == DictionaryEntry("Café API", "cafe api")
+
+
+def test_oversized_raw_fields_fail_fast_while_valid_decomposed_fields_pass():
+    decomposed = "e\u0301" * 96
+    assert validate_dictionary([(decomposed, "")]) == (DictionaryEntry("é" * 96),)
+    # Would normalise to "A" (length 1) if the pre-NFC raw-length cap were removed.
+    with pytest.raises(ValueError, match="too long"):
+        validate_dictionary([(" " * 1024 + "A", "")])
 
 
 @pytest.mark.parametrize(
@@ -127,11 +140,17 @@ def test_only_the_first_128_valid_rows_fit():
 
 
 def test_longest_whole_alias_wins_without_rescanning_replacements():
-    stage = vocabulary_stage(
+    validated = validate_dictionary(
+        [("blue", "red"), ("X", "blue fox"), ("Y", "red dog")]
+    )
+    assert vocabulary_stage(validated)("red dog, RED fox!") == "Y, blue fox!"
+    assert vocabulary_stage([DictionaryEntry("red")])("RED") == "RED"
+
+    # Lower-level non-recursion stress case where one replacement equals another alias.
+    raw_stage = vocabulary_stage(
         [DictionaryEntry("X", "red"), DictionaryEntry("red", "red fox")]
     )
-    assert stage("red fox, RED!") == "red, X!"
-    assert vocabulary_stage([DictionaryEntry("red")])("RED") == "RED"
+    assert raw_stage("red fox, RED!") == "red, X!"
 
 
 @pytest.mark.parametrize(
@@ -143,14 +162,24 @@ def test_longest_whole_alias_wins_without_rescanning_replacements():
             "Acme Cloud and Acme Cloud",
         ),
         (
+            [DictionaryEntry("Acme Cloud", "Acme")],
+            "Acme Cloud's API, Acme Cloud\u2019s docs, Acme Cloud-based, Acme's API, Acme-based",
+            "Acme Cloud's API, Acme Cloud\u2019s docs, Acme Cloud-based, Acme's API, Acme-based",
+        ),
+        (
+            [DictionaryEntry("Acme Cloud", "Acme")],
+            "Acme Cloud's Acme",
+            "Acme Cloud's Acme Cloud",
+        ),
+        (
             [DictionaryEntry("Acme Cloud", "Cloud")],
-            "Acme Cloud and Cloud",
-            "Acme Cloud and Acme Cloud",
+            "Acme Cloud, pre-Acme Cloud, pre-Cloud, and Cloud",
+            "Acme Cloud, pre-Acme Cloud, pre-Cloud, and Acme Cloud",
         ),
         (
             [DictionaryEntry("New Acme Cloud", "Acme")],
-            "New Acme Cloud and Acme",
-            "New Acme Cloud and New Acme Cloud",
+            "New Acme Cloud, pre-New Acme Cloud-based, and Acme",
+            "New Acme Cloud, pre-New Acme Cloud-based, and New Acme Cloud",
         ),
         (
             [DictionaryEntry("Acme Cloud", ""), DictionaryEntry("Beta", "Acme")],
@@ -158,6 +187,14 @@ def test_longest_whole_alias_wins_without_rescanning_replacements():
             "Acme Cloud and Beta",
         ),
         (
+            validate_dictionary(
+                [("New York", "NY"), ("York City", "YC"), ("Metro", "City")]
+            ),
+            "New York City and City",
+            "New York City and Metro",
+        ),
+        (
+            # Lower-level tie case: an alias equals another entry's preferred form.
             [DictionaryEntry("Foo", "Bar"), DictionaryEntry("Bar", "Baz")],
             "Foo, Bar, Baz",
             "Foo, Foo, Bar",
@@ -198,6 +235,13 @@ def test_complete_preferred_spellings_are_not_rewritten_by_shorter_aliases(
         ("key", "a_key key2 key's (KEY)", "a_key key2 key's (X)"),
         ("go", "a\r\ngo", "a\r\nX"),
         ("go", "\u0600", "\u0600"),
+        ("go", "क्\u200d go", "क्\u200d X"),
+        ("go", "👩\u200dago", "👩\u200dago"),
+        (
+            "\U0001f3f4",
+            "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f \U0001f3f4",
+            "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f X",
+        ),
     ],
 )
 def test_only_complete_cluster_bounded_aliases_are_replaced(alias, text, expected):
@@ -212,6 +256,13 @@ def test_only_complete_cluster_bounded_aliases_are_replaced(alias, text, expecte
         ("Cafe\u0301 CAFÉ", "Café", 1),
         ("한", "\u1112\u1161\u11ab", 1),
         ("\u1112\u1161\u11ab", "한", 1),
+        ("क्\u200d go", "go", 1),
+        ("👩\u200dago", "go", 0),
+        (
+            "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
+            "\U0001f3f4",
+            0,
+        ),
         ("anything", "", 0),
     ],
 )
@@ -234,6 +285,7 @@ def test_a_term_list_counts_canonical_repeats_and_preserves_existing_aliases():
         ("second\nSTREET", "Alias conflicts"),
         ("second\nprivate\u200b", "prohibited character"),
         ("\n".join(str(i) for i in range(128)), "Too many dictionary entries"),
+        ("a\n" * 20_000, "List is too long"),
     ],
 )
 def test_a_term_list_refuses_a_conflict_invalid_field_or_overflow_as_one(text, message):

@@ -5,13 +5,18 @@
 
 import unicodedata
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from quoth.textproc import TextStage
 
 MAX_ENTRIES = 128
 MAX_FIELD_LENGTH = 96
+MAX_LIST_LENGTH = 32_768
+# Bound raw input before splitting and NFC canonical ordering while still accepting
+# decomposed spellings and surrounding whitespace near MAX_FIELD_LENGTH.
+_MAX_RAW_FIELD_LENGTH = 1024
+
 _JOINERS = ("\u200c", "\u200d")
 _CONNECTORS = ("-", "'", "\u2019", "\u2010", "\u2011")
 # Characters whose Unicode category is Letter/Symbol yet render blank.
@@ -34,14 +39,21 @@ class DictionaryEvaluation:
     rejected: int
 
 
-def _caseless_key(text: str) -> str:
+def caseless_key(text: str) -> str:
     """Return the Unicode canonical caseless key (D145) using stdlib unicodedata."""
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+
+
+def entries_to_pairs(entries: Sequence[DictionaryEntry]) -> list[tuple[str, str]]:
+    """Return entries as `(preferred, heard_as)` pairs for GSettings storage."""
+    return [(entry.preferred, entry.heard_as) for entry in entries]
 
 
 def _normalize_field(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Dictionary fields must be strings")
+    if len(value) > _MAX_RAW_FIELD_LENGTH:
+        raise ValueError("Dictionary field is too long")
     if any(
         unicodedata.category(c) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
         and c not in ("\t", *_JOINERS)
@@ -60,7 +72,8 @@ def _normalize_field(value: str) -> str:
 
 
 def _evaluate(raw_entries: Iterable, *, strict: bool) -> DictionaryEvaluation:
-    entries = []
+    """Validate rows in order, either raising on the first error or counting skips."""
+    entries: list[DictionaryEntry] = []
     rejected = 0
     spellings: set[str] = set()
     hints_only: set[str] = set()
@@ -74,7 +87,7 @@ def _evaluate(raw_entries: Iterable, *, strict: bool) -> DictionaryEvaluation:
             preferred, heard_as = map(_normalize_field, pair)
             if not preferred:
                 raise ValueError("A preferred spelling is required")
-            spelling, alias = _caseless_key(preferred), _caseless_key(heard_as)
+            spelling, alias = caseless_key(preferred), caseless_key(heard_as)
             if spelling in hints_only or (not alias and spelling in spellings):
                 raise ValueError("Duplicate hint-only entry")
             if alias == spelling or alias in spellings or spelling in aliases:
@@ -109,14 +122,16 @@ def prepare_term_list(
     entries: Sequence[DictionaryEntry], text: str
 ) -> tuple[tuple[DictionaryEntry, ...], int]:
     """Prepare one atomic addition of newline-separated hints, counting repeats."""
-    seen = {_caseless_key(entry.preferred) for entry in entries}
-    pairs = [(e.preferred, e.heard_as) for e in entries]
+    if len(text) > MAX_LIST_LENGTH:
+        raise ValueError("List is too long")
+    seen = {caseless_key(entry.preferred) for entry in entries}
+    pairs = entries_to_pairs(entries)
     repeated = 0
     for line in text.replace("\r\n", "\n").split("\n"):
         term = _normalize_field(line)
         if not term:
             continue
-        key = _caseless_key(term)
+        key = caseless_key(term)
         if key in seen:
             repeated += 1
         else:
@@ -128,13 +143,21 @@ def prepare_term_list(
 
 
 def preferred_terms(entries: Sequence[DictionaryEntry]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(entry.preferred for entry in entries))
+    """Return distinct preferred spellings in order for Whisper's prompt."""
+    seen: set[str] = set()
+    terms: list[str] = []
+    for entry in entries:
+        key = caseless_key(entry.preferred)
+        if key not in seen:
+            seen.add(key)
+            terms.append(entry.preferred)
+    return tuple(terms)
 
 
 type _Cluster = tuple[int, int, str]
 
 
-def _is_ri(cp: int) -> bool:
+def _is_regional_indicator(cp: int) -> bool:
     return 0x1F1E6 <= cp <= 0x1F1FF
 
 
@@ -144,6 +167,7 @@ def _is_extend(char: str) -> bool:
         unicodedata.category(char)[0] == "M"
         or 0x1F3FB <= cp <= 0x1F3FF
         or 0xFE00 <= cp <= 0xFE0F
+        or 0xE0020 <= cp <= 0xE007F
         or 0xE0100 <= cp <= 0xE01EF
         or char == "\u200d"
     )
@@ -171,7 +195,12 @@ def _hangul_join(prev_cp: int, next_cp: int) -> bool:
 
 
 def _clusters(text: str) -> list[_Cluster]:
-    """Split text into user-perceived character clusters, preserving source offsets."""
+    """Split text into character clusters with source offsets for boundary checks.
+
+    Covers the UAX #29 subset needed for whole-term matching: CRLF, Prepend signs,
+    Regional Indicator pairs, Hangul syllables, Extend marks and emoji tag sequences,
+    and emoji ZWJ sequences (GB11).
+    """
     clusters: list[_Cluster] = []
     n = len(text)
     i = 0
@@ -186,22 +215,27 @@ def _clusters(text: str) -> list[_Cluster]:
         if i == n:
             clusters.append((start, i, text[start:i]))
             break
-        if _is_ri(ord(text[i])):
+        base = text[i]
+        if _is_regional_indicator(ord(base)):
             i += 1
-            if i < n and _is_ri(ord(text[i])):
+            if i < n and _is_regional_indicator(ord(text[i])):
                 i += 1
         else:
             i += 1
             while i < n and _hangul_join(ord(text[i - 1]), ord(text[i])):
                 i += 1
-        while i < n:
-            if _is_extend(text[i]):
-                is_zwj = text[i] == "\u200d"
+        while i < n and _is_extend(text[i]):
+            is_zwj = text[i] == "\u200d"
+            i += 1
+            # Only join across ZWJ inside symbol/emoji sequences (GB11), so a ZWJ
+            # never swallows a space or an ordinary word letter after it.
+            if (
+                is_zwj
+                and i < n
+                and unicodedata.category(base) == "So"
+                and unicodedata.category(text[i]) == "So"
+            ):
                 i += 1
-                if is_zwj and i < n and unicodedata.category(text[i])[0] != "C":
-                    i += 1
-            else:
-                break
         clusters.append((start, i, text[start:i]))
     return clusters
 
@@ -224,39 +258,55 @@ def _is_word_cluster(cluster: str) -> bool:
     )
 
 
-def _boundary(clusters: list[_Cluster], outside_idx: int, inside_idx: int) -> bool:
+def _is_boundary(
+    clusters: list[_Cluster],
+    inside_idx: int,
+    step: int,
+    *,
+    allow_connector: bool = False,
+) -> bool:
+    """Return whether the edge one `step` (-1 or +1) from `inside_idx` ends a term."""
+    outside_idx = inside_idx + step
     if not 0 <= outside_idx < len(clusters):
         return True
     outside = clusters[outside_idx][2]
     if _is_word_cluster(outside):
         return False
-    beyond = 2 * outside_idx - inside_idx
+    if allow_connector:
+        return True
+    beyond_idx = outside_idx + step
     return not (
         _cluster_base(outside) in _CONNECTORS
         and _is_word_cluster(clusters[inside_idx][2])
-        and 0 <= beyond < len(clusters)
-        and _is_word_cluster(clusters[beyond][2])
+        and 0 <= beyond_idx < len(clusters)
+        and _is_word_cluster(clusters[beyond_idx][2])
     )
+
+
+def _index_terms(
+    terms: Iterable[tuple[str, str | None]], key_fn: Callable[[str], str]
+) -> dict[str, list[tuple[str, str | None]]]:
+    """Bucket normalised needles by their first character, longest first."""
+    buckets: dict[str, list[tuple[str, str | None]]] = defaultdict(list)
+    for term, replacement in terms:
+        needle = "".join(key_fn(cluster) for _, _, cluster in _clusters(term))
+        if needle:
+            buckets[needle[0]].append((needle, replacement))
+    for bucket in buckets.values():
+        bucket.sort(key=lambda pair: len(pair[0]), reverse=True)
+    return buckets
 
 
 def _matches(
     text: str, terms: Iterable[tuple[str, str | None]], *, fold: bool
-) -> Iterator[tuple[int, int, str | None]]:
-    def key(cluster: str) -> str:
-        return _caseless_key(cluster) if fold else unicodedata.normalize("NFC", cluster)
-
-    buckets = defaultdict(list)
-    for term, replacement in terms:
-        needle = "".join(key(cluster) for _, _, cluster in _clusters(term))
-        if needle:
-            buckets[needle[0]].append((needle, replacement))
+) -> Iterator[tuple[int, int, str]]:
+    key_fn = caseless_key if fold else lambda c: unicodedata.normalize("NFC", c)
+    buckets = _index_terms(terms, key_fn)
     if not buckets:
         return
-    for bucket in buckets.values():
-        bucket.sort(key=lambda pair: len(pair[0]), reverse=True)
 
     clusters = _clusters(text)
-    keys = [key(cluster) for _, _, cluster in clusters]
+    keys = [key_fn(cluster) for _, _, cluster in clusters]
     searchable = "".join(keys)
     # Only cluster edges have a source offset. A match cannot split a folded
     # sharp s or leave a combining mark behind.
@@ -264,22 +314,36 @@ def _matches(
     for part in keys:
         offsets.append(offsets[-1] + len(part))
     edges = {offset: i for i, offset in enumerate(offsets)}
+
     i = 0
+    protected_until = 0
     while i < len(clusters):
+        if i > 0 and _is_word_cluster(clusters[i - 1][2]):
+            i += 1
+            continue
         offset = offsets[i]
-        if _boundary(clusters, i - 1, i):
-            for needle, replacement in buckets.get(searchable[offset], ()):
-                end = edges.get(offset + len(needle))
-                if (
-                    end is not None
-                    and searchable.startswith(needle, offset)
-                    and _boundary(clusters, end, end - 1)
-                ):
+        for needle, replacement in buckets.get(searchable[offset], ()):
+            if replacement is not None and i < protected_until:
+                continue
+            end = edges.get(offset + len(needle))
+            if end is None or not searchable.startswith(needle, offset):
+                continue
+            # Preferred-spelling guards (`replacement is None`) still protect names
+            # attached to a possessive or hyphenated affix, while aliases require
+            # strict boundaries on both sides.
+            allow_connector = replacement is None
+            if _is_boundary(
+                clusters, i, -1, allow_connector=allow_connector
+            ) and _is_boundary(clusters, end - 1, 1, allow_connector=allow_connector):
+                if replacement is None:
+                    # Step by one cluster so an overlapping preferred spelling
+                    # starting inside this guard can extend protection.
+                    protected_until = max(protected_until, end)
+                    i += 1
+                else:
                     yield clusters[i][0], clusters[end - 1][1], replacement
                     i = end
-                    break
-            else:
-                i += 1
+                break
         else:
             i += 1
 
@@ -290,26 +354,23 @@ def apply_aliases(text: str, entries: Sequence[DictionaryEntry]) -> str:
     if not aliases:
         return text
     # Guard complete preferred spellings so a shorter alias cannot rewrite them
-    # (for example, ("Acme Cloud", "Acme") on "Acme Cloud"). Aliases come first
-    # so explicit whole-term rewrites still win on equal-length ties.
+    # (for example, ("Acme Cloud", "Acme") on "Acme Cloud" or "Acme Cloud's").
+    # Aliases come first so explicit whole-term rewrites still win on ties.
     terms: list[tuple[str, str | None]] = [
         *aliases,
         *((entry.preferred, None) for entry in entries),
     ]
-    parts = []
+    parts: list[str] = []
     last = 0
     for start, end, replacement in _matches(text, terms, fold=True):
-        if replacement is None:
-            continue
         parts.extend((text[last:start], replacement))
         last = end
     return "".join((*parts, text[last:]))
 
 
 def vocabulary_stage(entries: Sequence[DictionaryEntry]) -> TextStage:
-    if any(entry.heard_as for entry in entries):
-        return lambda text: apply_aliases(text, entries)
-    return lambda text: text
+    """Build a text stage that applies alias replacements from `entries`."""
+    return lambda text: apply_aliases(text, entries)
 
 
 def count_term_matches(text: str, term: str) -> int:

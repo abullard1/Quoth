@@ -6,36 +6,18 @@
 import wave
 
 import numpy as np
-import pytest
 
 from scripts import bench_dictionary as bench
 
 
-@pytest.mark.parametrize(
-    ("decoded", "expected", "term", "hits", "misses", "insertions"),
-    [
-        ("Go\u0301", "Go", "Go", 0, 1, 0),
-        ("Go\u2019s", "Go", "Go", 0, 1, 0),
-        ("\u0600\u0661\u0662\u0663", "\u0662\u0663", "\u0662\u0663", 0, 1, 0),
-        ("🇩🇪", "🇩", "🇩", 0, 1, 0),
-        ("🇩🇪 🇩🇪", "🇩🇪", "🇩🇪", 1, 0, 1),
-        ("👩🏽", "🏽", "🏽", 0, 1, 0),
-        ("👩🏽", "👩🏽", "👩🏽", 1, 0, 0),
-        ("👨‍👩‍👧‍👦", "👧", "👧", 0, 1, 0),
-        ("go-\u0301on", "go", "go", 0, 1, 0),
-        ("한", "\u1112\u1161\u11ab", "\u1112\u1161\u11ab", 1, 0, 0),
-        ("\u1112\u1161\u11ab", "한", "한", 1, 0, 0),
-        ("(c++) c++", "c++", "c++", 1, 0, 1),
-    ],
-)
-def test_scores_count_complete_preferred_spellings(
-    decoded, expected, term, hits, misses, insertions
-):
-    assert bench._score(decoded, expected, (term,)) == {
-        "hits": hits,
-        "misses": misses,
-        "insertions": insertions,
-    }
+def test_scores_count_hits_misses_and_insertions_per_term():
+    # Exact cluster-edge segmentation is exercised in test_dictionary.py;
+    # this checks how decoded vs reference counts map into hits/misses/insertions.
+    assert bench._score(
+        "Valkey Valkey Go\u2019s",
+        "Valkey Go",
+        ("Valkey", "Go"),
+    ) == {"hits": 1, "misses": 1, "insertions": 1}
 
 
 def test_a_bilingual_control_exposes_insertions_from_prompting_the_retry(
