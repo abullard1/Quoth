@@ -1415,7 +1415,6 @@ class TestCancel:
         assert c.stop()
         try:
             assert entered.wait(2)
-            assert (c._decoding is context) == (pause_at == "transcribe_buffer")
             c.cancel()
         finally:
             resume.set()

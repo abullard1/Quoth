@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Samuel Ruairí Bullard
 
-"""Edit local vocabulary on a private Settings subpage."""
+"""Settings > Dictation > Custom dictionary: local vocabulary editor."""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import gi
 
@@ -16,6 +20,10 @@ from quoth.config import Config
 from quoth.dictionary import (
     MAX_ENTRIES,
     MAX_FIELD_LENGTH,
+    MAX_LIST_LENGTH,
+    DictionaryEntry,
+    caseless_key,
+    entries_to_pairs,
     evaluate_dictionary,
     preferred_terms,
     prepare_term_list,
@@ -23,127 +31,198 @@ from quoth.dictionary import (
 )
 
 _PRIVATE_HINTS = Gtk.InputHints.PRIVATE | Gtk.InputHints.NO_SPELLCHECK
-_CHANGED = "Dictionary changed. Review your edit."
-_LOCKED = "Your settings administrator has locked this dictionary."
+_HINT_TOKEN_BUDGET = 48
+_TOKEN_RUN = re.compile(r"[^\W\d_]+|\d+|[^\w\s]")
+_CHANGED_NOTICE = "Dictionary changed. Review your edit."
+_LOCKED_NOTICE = "Your settings administrator has locked this dictionary."
+_FULL_NOTICE = f"All {MAX_ENTRIES} entries are in use."
 
 
-def _hint_estimate(terms: tuple[str, ...]) -> tuple[float, set[str]]:
-    """Estimate which whole terms fit in 48 tokens at four UTF-8 bytes per token."""
-    budget = 192
+def _estimate_hint_budget(terms: tuple[str, ...]) -> tuple[float, set[str]]:
+    """Estimate prompt-budget use against Whisper's 48-token cap.
+
+    Combines UTF-8 byte length with word/digit runs so short identifiers like
+    `A1` are not underestimated without mirroring the native BPE tokenizer.
+    """
     used = 0
-    skipped = set()
+    skipped: set[str] = set()
     for term in terms:
-        size = len(term.encode("utf-8")) + (2 if used else 1)
-        if used + size <= budget:
-            used += size
+        sep_bytes = 2 if used else 1
+        byte_tokens = (len(term.encode("utf-8")) + sep_bytes + 3) // 4
+        run_tokens = len(_TOKEN_RUN.findall(term)) + (1 if used else 0)
+        cost = max(byte_tokens, run_tokens, 1)
+        if used + cost <= _HINT_TOKEN_BUDGET:
+            used += cost
         else:
-            skipped.add(term)
-    return used / budget, skipped
+            skipped.add(caseless_key(term))
+    return used / _HINT_TOKEN_BUDGET, skipped
 
 
-def _field(title: str) -> Adw.EntryRow:
-    row = Adw.EntryRow(title=title, input_hints=_PRIVATE_HINTS)
-    row.get_delegate().set_max_length(MAX_FIELD_LENGTH)
-    return row
+def _set_caption(label: Gtk.Label, text: str, *, error: bool) -> None:
+    """Update a plain-text caption label's copy, visibility and tone."""
+    label.set_text(text)
+    label.set_visible(bool(text))
+    if error:
+        label.remove_css_class("dim-label")
+        label.add_css_class("error")
+    else:
+        label.remove_css_class("error")
+        label.add_css_class("dim-label")
+
+
+class _PrivateEntryRow(Adw.EntryRow):
+    """Entry row that keeps private text off the desktop PRIMARY selection on focus.
+
+    GTK selects an entry's contents on keyboard focus by default, which offers the
+    text to PRIMARY. Entering without selecting keeps Tab and Shift+Tab safe.
+    """
+
+    def __init__(self, title: str) -> None:
+        super().__init__(title=title, input_hints=_PRIVATE_HINTS)
+        self.get_delegate().set_max_length(MAX_FIELD_LENGTH)
+
+    def do_focus(self, direction: Gtk.DirectionType) -> bool:
+        if not self.is_sensitive() or not self.get_mapped():
+            return False
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        if focus is not None and focus.is_ancestor(self):
+            return Adw.EntryRow.do_focus(self, direction)
+        return self.grab_focus_without_selecting()
+
+
+@dataclass(frozen=True)
+class _RowControls:
+    row: Adw.ActionRow
+    edit: Gtk.Button
+    remove: Gtk.Button
 
 
 class DictionaryPage(Adw.NavigationPage):
-    def __init__(self, config: Config, window: Adw.PreferencesWindow):
+    """Subpage for viewing, adding, editing and bulk-importing dictionary entries."""
+
+    def __init__(
+        self,
+        config: Config,
+        window: Adw.PreferencesWindow,
+        *,
+        toast: Callable[[str], None],
+    ) -> None:
         toolbar = Adw.ToolbarView()
         super().__init__(title="Custom dictionary", child=toolbar)
         toolbar.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
         toolbar.set_content(page)
-        self._config = config
-        self._window = window
-        self._restore_search = window.get_search_enabled()
-        self._editing: tuple[str, str] | None = None
-        self._rows = []
-        self._row_actions: dict[tuple[str, str], dict[str, Gtk.Widget]] = {}
-        self._undo: Adw.Toast | None = None
 
-        self._translation = Adw.Banner(
+        self._config = config
+        self._window: Adw.PreferencesWindow | None = window
+        self._toast = toast
+        self._restore_search = window.get_search_enabled()
+        self._raw_pairs: list[tuple[str, str]] = []
+        self._entries: tuple[DictionaryEntry, ...] = ()
+        self._rejected = 0
+        self._editing: tuple[str, str] | None = None
+        self._pending_add: tuple[str, str] | None = None
+        self._rows: dict[tuple[str, str], _RowControls] = {}
+        self._undo_toast: Adw.Toast | None = None
+        self._writing = False
+
+        self._translate_banner = Adw.Banner(
             title="Dictionary hints and replacements pause while Translate to English is on."
         )
-        toolbar.add_top_bar(self._translation)
-        self._lock = Adw.Banner(title=_LOCKED)
-        toolbar.add_top_bar(self._lock)
-        self._review = Adw.Banner(button_label="Review list…")
-        self._review.connect("button-clicked", self._confirm_repair)
-        toolbar.add_top_bar(self._review)
+        self._lock_banner = Adw.Banner(title=_LOCKED_NOTICE)
+        self._repair_banner = Adw.Banner(button_label="Review list…")
+        self._repair_banner.connect("button-clicked", self._confirm_repair)
+        for banner in (self._translate_banner, self._lock_banner, self._repair_banner):
+            toolbar.add_top_bar(banner)
 
-        self._form = Adw.PreferencesGroup(
-            title="Add term",
-            description="Add names and words Quoth often misses. A short list helps "
-            "it focus on the spellings you need. Terms stay on this device.",
+        self._form_group = self._build_single_editor()
+        self._list_group = self._build_list_editor()
+        # Shared below both editors so save errors stay visible in list mode too.
+        self._status_group = Adw.PreferencesGroup(visible=False)
+        self._status_label = Gtk.Label(
+            visible=False, wrap=True, xalign=0, use_markup=False
         )
-        page.add(self._form)
-        self._list_button = Gtk.Button(label="Add a list…")
-        self._list_button.add_css_class("flat")
-        self._list_button.connect("clicked", lambda _b: self._show_list(True))
-        self._form.set_header_suffix(self._list_button)
-        self._spelling = _field("New term")
-        self._alias = _field("Heard as (optional)")
-        for field in (self._spelling, self._alias):
-            self._form.add(field)
-            field.connect("changed", self._draft_changed)
-            field.connect("entry-activated", self._submit)
+        self._status_label.add_css_class("caption")
+        self._status_group.add(self._status_label)
 
-        self._message = Gtk.Label(
-            visible=False, wrap=True, xalign=0, use_markup=False, margin_top=8
-        )
-        self._message.add_css_class("caption")
-        self._form.add(self._message)
-        self._save = Gtk.Button(label="Add")
-        self._save.add_css_class("suggested-action")
-        self._save.connect("clicked", self._submit)
-        self._cancel = Gtk.Button(label="Cancel", visible=False)
-        self._cancel.connect("clicked", lambda _button: self._reset_form())
-        form_actions = brand.action_row([self._cancel, self._save])
-        form_actions.set_margin_end(0)
-        self._form.add(form_actions)
-
-        self._list_group = self._build_list()
-        page.add(self._list_group)
-
-        self._space = Adw.PreferencesGroup(visible=False)
-        page.add(self._space)
-        self._meter = Gtk.ProgressBar(show_text=True)
-        self._meter.update_property(
+        self._hint_group = Adw.PreferencesGroup(visible=False)
+        self._hint_meter = Gtk.ProgressBar(show_text=True)
+        self._hint_meter.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Estimated hint space"]
         )
-        self._space.add(self._meter)
+        self._hint_group.add(self._hint_meter)
 
-        self._saved = Adw.PreferencesGroup(title="Saved terms")
-        page.add(self._saved)
-        self._clear = Gtk.Button(label="Clear all")
-        self._clear.add_css_class("flat")
-        self._clear.add_css_class("dim-label")
-        self._clear.connect("clicked", self._confirm_clear)
-        self._saved.set_header_suffix(self._clear)
+        self._saved_group = Adw.PreferencesGroup(title="Saved terms")
+        self._clear_button = Gtk.Button(label="Clear all")
+        self._clear_button.add_css_class("flat")
+        self._clear_button.add_css_class("dim-label")
+        self._clear_button.connect("clicked", self._confirm_clear)
+        self._saved_group.set_header_suffix(self._clear_button)
+
+        for group in (
+            self._form_group,
+            self._list_group,
+            self._status_group,
+            self._hint_group,
+            self._saved_group,
+        ):
+            page.add(group)
 
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._on_key)
+        keys.connect("key-pressed", self._on_key_pressed)
         self.add_controller(keys)
-        self.connect("shown", lambda _page: self._spelling.grab_focus())
+        self.connect(
+            "shown", lambda _page: self._spelling_row.grab_focus_without_selecting()
+        )
 
-        self._changed = config.connect_changed(self._on_setting)
-        self._writable = config.settings.connect(
+        self._changed_id = config.connect_changed(self._on_setting_changed)
+        self._writable_id = config.settings.connect(
             "writable-changed::custom-dictionary", lambda *_: self._refresh_controls()
         )
-        self._read()
-        self._translation.set_revealed(config.translate)
+        self._sync_from_config()
+        self._translate_banner.set_revealed(config.translate)
         window.set_search_enabled(False)
         self.connect("map", brand.pointer_cursors)
 
-    def _build_list(self) -> Adw.PreferencesGroup:
+    def _build_single_editor(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="Add term",
+            description=(
+                "Add names and words Quoth often misses. A short list helps it focus "
+                "on the spellings you need. Terms stay on this device."
+            ),
+        )
+        self._list_button = Gtk.Button(label="Add a list…")
+        self._list_button.add_css_class("flat")
+        self._list_button.connect("clicked", lambda _b: self._show_list(True))
+        group.set_header_suffix(self._list_button)
+
+        self._spelling_row = _PrivateEntryRow("New term")
+        self._alias_row = _PrivateEntryRow("Heard as (optional)")
+        for field in (self._spelling_row, self._alias_row):
+            group.add(field)
+            field.connect("changed", self._on_draft_changed)
+            field.connect("entry-activated", self._submit_form)
+
+        self._save_button = Gtk.Button(label="Add")
+        self._save_button.add_css_class("suggested-action")
+        self._save_button.connect("clicked", self._submit_form)
+        self._cancel_button = Gtk.Button(label="Cancel", visible=False)
+        self._cancel_button.connect("clicked", lambda _b: self._exit_edit())
+        actions = brand.action_row([self._cancel_button, self._save_button])
+        actions.set_margin_end(0)
+        group.add(actions)
+        return group
+
+    def _build_list_editor(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
             title="Add a list",
             description="Paste one spelling per line.",
             visible=False,
         )
-        self._list = Gtk.TextView(
+        self._list_view = Gtk.TextView(
             accepts_tab=False,
             input_hints=_PRIVATE_HINTS,
             wrap_mode=Gtk.WrapMode.WORD_CHAR,
@@ -152,105 +231,47 @@ class DictionaryPage(Adw.NavigationPage):
             left_margin=12,
             right_margin=12,
         )
-        self._list.update_property(
+        self._list_view.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Spellings, one per line"]
         )
         scroll = Gtk.ScrolledWindow(
-            child=self._list, min_content_height=120, overflow=Gtk.Overflow.HIDDEN
+            child=self._list_view, min_content_height=120, overflow=Gtk.Overflow.HIDDEN
         )
         scroll.add_css_class("card")
         scroll.add_css_class("quoth-text-card")
         group.add(scroll)
-        self._preview = Gtk.Label(
+
+        self._preview_label = Gtk.Label(
             xalign=0, wrap=True, use_markup=False, visible=False, margin_top=8
         )
-        self._preview.add_css_class("caption")
-        self._preview.add_css_class("dim-label")
-        group.add(self._preview)
-        self._list.get_buffer().connect("changed", lambda _buf: self._preview_list())
-        self._add_terms = Gtk.Button(
+        self._preview_label.add_css_class("caption")
+        self._preview_label.add_css_class("dim-label")
+        group.add(self._preview_label)
+        self._list_view.get_buffer().connect("changed", lambda _b: self._refresh_list())
+
+        self._add_terms_button = Gtk.Button(
             label="Add terms", tooltip_text="Add terms (Ctrl+Enter)"
         )
-        self._add_terms.add_css_class("suggested-action")
-        self._add_terms.connect("clicked", lambda _button: self._submit_list())
+        self._add_terms_button.add_css_class("suggested-action")
+        self._add_terms_button.connect("clicked", lambda _b: self._submit_list())
         cancel = Gtk.Button(label="Cancel")
         cancel.connect("clicked", lambda _b: self._show_list(False, clear=True))
-        list_actions = brand.action_row([cancel, self._add_terms])
-        list_actions.set_margin_end(0)
-        group.add(list_actions)
+        actions = brand.action_row([cancel, self._add_terms_button])
+        actions.set_margin_end(0)
+        group.add(actions)
         return group
 
-    def _show_list(self, visible: bool, *, clear: bool = False):
-        self._list_group.set_visible(visible)
-        self._form.set_visible(not visible)
-        self._tell("")
-        if visible:
-            self._preview_list()
-            self._list.grab_focus()
-        else:
-            if clear:
-                self._list.get_buffer().set_text("")
-            self._spelling.grab_focus_without_selecting()
+    def close(self) -> None:
+        """Release signals, dismiss any Undo toast and restore Settings search."""
+        if self._undo_toast is not None:
+            self._undo_toast.dismiss()
+        self._config.settings.disconnect(self._changed_id)
+        self._config.settings.disconnect(self._writable_id)
+        if self._window is not None:
+            self._window.set_search_enabled(self._restore_search)
+            self._window = None
 
-    def _preview_list(self):
-        buf = self._list.get_buffer()
-        text = buf.get_text(*buf.get_bounds(), False)
-        if not text.strip():
-            self._preview.set_text("")
-            self._preview.set_visible(False)
-            self._preview.remove_css_class("error")
-            self._preview.add_css_class("dim-label")
-            self._add_terms.set_sensitive(False)
-            return ()
-        try:
-            added, repeated = prepare_term_list(self._entries, text)
-        except ValueError as error:
-            self._preview.remove_css_class("dim-label")
-            self._preview.add_css_class("error")
-            self._preview.set_text(str(error))
-            self._preview.set_visible(True)
-            added = ()
-        else:
-            self._preview.remove_css_class("error")
-            self._preview.add_css_class("dim-label")
-            count = len(added)
-            if count and repeated:
-                head = "1 new term" if count == 1 else f"{count} new terms"
-                label = f"{head}, {repeated} already saved or repeated"
-            elif count:
-                label = "1 new term" if count == 1 else f"{count} new terms"
-            else:
-                label = (
-                    "Already saved or repeated"
-                    if repeated == 1
-                    else f"All {repeated} already saved or repeated"
-                )
-            self._preview.set_text(label)
-            self._preview.set_visible(True)
-        self._add_terms.set_sensitive(bool(added))
-        return added
-
-    def _submit_list(self):
-        if self._rejected or not (added := self._preview_list()):
-            return
-        pairs = self._pairs + [(e.preferred, e.heard_as) for e in added]
-        if self._write(pairs, expected=self._raw):
-            count = len(added)
-            title = "1 term added" if count == 1 else f"{count} terms added"
-            self._show_list(False, clear=True)
-            if self._window is not None:
-                self._window.add_toast(Adw.Toast(title=title, use_markup=False))
-            self.announce(title, Gtk.AccessibleAnnouncementPriority.MEDIUM)
-
-    def close(self):
-        if self._undo is not None:
-            self._undo.dismiss()
-        self._config.settings.disconnect(self._changed)
-        self._config.settings.disconnect(self._writable)
-        self._window.set_search_enabled(self._restore_search)
-        self._window = None
-
-    def _on_key(self, _keys, keyval, _code, state) -> bool:
+    def _on_key_pressed(self, _keys, keyval: int, _code: int, state) -> bool:
         if self._list_group.get_visible():
             if keyval == Gdk.KEY_Escape:
                 self._show_list(False, clear=True)
@@ -262,80 +283,74 @@ class DictionaryPage(Adw.NavigationPage):
                 self._submit_list()
                 return True
         if keyval == Gdk.KEY_Escape and self._editing is not None:
-            self._reset_form()
+            self._exit_edit()
             return True
         return False
 
-    def _on_setting(self, name: str):
+    def _on_setting_changed(self, name: str) -> None:
         if name == "translate":
-            self._translation.set_revealed(self._config.translate)
-        elif name == "custom_dictionary":
-            self._tell("")
-            self._read()
-            if (
-                self._editing
-                or self._spelling.get_text()
-                or self._alias.get_text()
-                or self._list_group.get_visible()
-            ):
-                self._tell(_CHANGED)
+            self._translate_banner.set_revealed(self._config.translate)
+            return
+        if name != "custom_dictionary":
+            return
+        self._set_status("")
+        self._sync_from_config()
+        if not self._writing and self._has_unsaved_draft():
+            self._set_status(_CHANGED_NOTICE)
 
-    def _read(self):
-        self._raw = self._config.custom_dictionary
-        evaluation = evaluate_dictionary(self._raw)
+    def _has_unsaved_draft(self) -> bool:
+        return (
+            self._editing is not None
+            or any(self._draft())
+            or (
+                self._list_group.get_visible()
+                and self._list_view.get_buffer().get_char_count() > 0
+            )
+        )
+
+    def _sync_from_config(self) -> None:
+        """Read settings once, evaluate rows and repaint every derived widget."""
+        focus_key = self._capture_row_focus()
+        self._raw_pairs = self._config.custom_dictionary
+        evaluation = evaluate_dictionary(self._raw_pairs)
         self._entries = evaluation.entries
-        self._pairs = [(e.preferred, e.heard_as) for e in self._entries]
-        fraction, skipped = _hint_estimate(preferred_terms(self._entries))
-        self._meter.set_fraction(fraction)
-        self._meter.set_text(f"Estimated hint space: {fraction:.0%} used")
-        self._space.set_description(
+        self._rejected = evaluation.rejected
+
+        fraction, skipped = _estimate_hint_budget(preferred_terms(self._entries))
+        self._hint_meter.set_fraction(fraction)
+        self._hint_meter.set_text(f"Estimated hint space: {fraction:.0%} used")
+        self._hint_group.set_description(
             "Almost full. Earlier terms take priority as recognition hints."
             if fraction >= 0.8
-            else ""
+            else "Estimated from Whisper's prompt limit. Earlier terms take priority "
+            "as recognition hints."
         )
-        self._space.set_visible(
-            bool(self._pairs) and (fraction >= 0.6 or bool(skipped))
+        self._hint_group.set_visible(
+            bool(self._entries) and (fraction >= 0.6 or bool(skipped))
         )
+
         if self._list_group.get_visible():
-            self._preview_list()
-        self._rejected = evaluation.rejected
-        self._review.set_title(f"Unusable entries: {self._rejected}")
-        self._review.set_revealed(bool(self._rejected))
-        focus_key = self._focused_row_action()
-        for row in self._rows:
-            self._saved.remove(row)
-        self._rows.clear()
-        self._row_actions.clear()
-        for pair in self._pairs:
-            row, actions = self._term_row(pair, beyond=pair[0] in skipped)
-            self._saved.add(row)
-            self._rows.append(row)
-            self._row_actions[pair] = actions
-            brand.pointer_cursors(row)
-        self._saved.set_visible(bool(self._raw))
+            self._refresh_list()
+        self._repair_banner.set_title(f"Unusable entries: {self._rejected}")
+        self._repair_banner.set_revealed(bool(self._rejected))
+        self._render_rows(skipped)
         self._refresh_controls()
-        if focus_key is not None:
-            pair, index, role = focus_key
-            target = self._row_actions.get(pair, {}).get(role)
-            if target is None and self._pairs:
-                fallback = self._pairs[min(index, len(self._pairs) - 1)]
-                target = self._row_actions.get(fallback, {}).get(role)
-            if target is not None and target.is_sensitive():
-                target.grab_focus()
-            elif not self._pairs and self._form.is_sensitive():
-                self._spelling.grab_focus_without_selecting()
+        self._restore_row_focus(focus_key)
 
-    def _focused_row_action(self) -> tuple[tuple[str, str], int, str] | None:
-        focused = self._window.get_focus() if self._window is not None else None
-        if focused is None:
-            return None
-        for index, (pair, actions) in enumerate(self._row_actions.items()):
-            for role, widget in actions.items():
-                if focused is widget or focused.is_ancestor(widget):
-                    return pair, index, role
-        return None
+    def _render_rows(self, skipped: set[str]) -> None:
+        for controls in self._rows.values():
+            self._saved_group.remove(controls.row)
+        self._rows.clear()
+        for pair in entries_to_pairs(self._entries):
+            controls = self._build_term_row(
+                pair, beyond=caseless_key(pair[0]) in skipped
+            )
+            self._saved_group.add(controls.row)
+            self._rows[pair] = controls
+            brand.pointer_cursors(controls.row)
+        self._saved_group.set_visible(bool(self._raw_pairs))
 
-    def _term_row(self, pair, *, beyond: bool):
+    def _build_term_row(self, pair: tuple[str, str], *, beyond: bool) -> _RowControls:
         spelling, alias = pair
         row = Adw.ActionRow(use_markup=False, use_underline=False, activatable=True)
         row.set_title(spelling)
@@ -345,116 +360,248 @@ class DictionaryPage(Adw.NavigationPage):
                 "Alias only (estimated)" if alias else "Beyond hint limit (estimated)"
             )
         row.set_subtitle("\n".join(detail))
-        row.connect("activated", lambda _row: self._edit(pair))
-        actions: dict[str, Gtk.Widget] = {}
-        target_name = f"{spelling} (heard as {alias})" if alias else spelling
-        for verb, icon, action in (
-            ("Edit", "document-edit-symbolic", self._edit),
-            ("Remove", "user-trash-symbolic", self._remove),
+        row.connect("activated", lambda _row: self._request_edit(pair))
+
+        target = f"{spelling} (heard as {alias})" if alias else spelling
+        buttons: list[Gtk.Button] = []
+        for verb, icon, handler in (
+            ("Edit", "document-edit-symbolic", self._request_edit),
+            ("Remove", "user-trash-symbolic", self._remove_entry),
         ):
-            button = Gtk.Button(
-                icon_name=icon, tooltip_text=verb, valign=Gtk.Align.CENTER
-            )
-            button.add_css_class("flat")
+            btn = Gtk.Button(icon_name=icon, tooltip_text=verb, valign=Gtk.Align.CENTER)
+            btn.add_css_class("flat")
             if verb == "Remove":
-                button.add_css_class("dim-label")
-            button.update_property(
-                [Gtk.AccessibleProperty.LABEL], [f"{verb} {target_name}"]
-            )
-            button.connect("clicked", lambda _b, act=action: act(pair))
-            row.add_suffix(button)
-            actions[verb] = button
-        actions["row"] = row
-        return row, actions
+                btn.add_css_class("dim-label")
+            btn.update_property([Gtk.AccessibleProperty.LABEL], [f"{verb} {target}"])
+            btn.connect("clicked", lambda _b, fn=handler: fn(pair))
+            row.add_suffix(btn)
+            buttons.append(btn)
+        return _RowControls(row=row, edit=buttons[0], remove=buttons[1])
 
-    def _refresh_controls(self):
+    def _capture_row_focus(self) -> tuple[tuple[str, str], int, str] | None:
+        focused = self._window.get_focus() if self._window is not None else None
+        if focused is None:
+            return None
+        for index, (pair, controls) in enumerate(self._rows.items()):
+            for role in ("edit", "remove", "row"):
+                widget = getattr(controls, role)
+                if focused is widget or focused.is_ancestor(widget):
+                    return pair, index, role
+        return None
+
+    def _restore_row_focus(
+        self, focus_key: tuple[tuple[str, str], int, str] | None
+    ) -> None:
+        if focus_key is None:
+            return
+        pair, index, role = focus_key
+        controls = self._rows.get(pair)
+        if controls is None and self._rows:
+            pairs = list(self._rows)
+            controls = self._rows[pairs[min(index, len(pairs) - 1)]]
+        if controls is not None:
+            target = getattr(controls, role)
+            if target.is_sensitive():
+                target.grab_focus()
+            return
+        if self._list_group.get_visible() and self._list_group.is_sensitive():
+            self._list_view.grab_focus()
+        elif self._form_group.get_visible() and self._form_group.is_sensitive():
+            self._spelling_row.grab_focus_without_selecting()
+
+    def _refresh_controls(self) -> None:
         writable = self._config.is_writable("custom_dictionary")
-        if (not writable or self._rejected) and self._undo is not None:
-            self._undo.dismiss()
+        if (not writable or self._rejected) and self._undo_toast is not None:
+            self._undo_toast.dismiss()
         editable = writable and not self._rejected
-        self._lock.set_revealed(not writable)
-        self._review.set_sensitive(writable)
-        self._clear.set_sensitive(writable)
-        self._form.set_sensitive(editable)
+        self._lock_banner.set_revealed(not writable)
+        self._repair_banner.set_sensitive(writable)
+        self._clear_button.set_sensitive(writable)
+        self._form_group.set_sensitive(editable)
         self._list_group.set_sensitive(editable)
-        for row in self._rows:
-            row.set_sensitive(editable)
-        self._refresh_save()
+        for controls in self._rows.values():
+            controls.row.set_sensitive(editable)
+        self._refresh_save_state()
 
-    def _refresh_save(self):
-        full = len(self._pairs) >= MAX_ENTRIES and self._editing is None
-        self._save.set_sensitive(bool(self._spelling.get_text().strip()) and not full)
+    def _refresh_save_state(self) -> None:
+        full = len(self._entries) >= MAX_ENTRIES and self._editing is None
+        has_spelling = bool(self._spelling_row.get_text().strip())
+        self._save_button.set_sensitive(has_spelling and not full)
         self._list_button.set_visible(self._editing is None)
         self._list_button.set_sensitive(not full)
         if full:
-            self._tell(f"All {MAX_ENTRIES} entries are in use.", error=False)
+            if not self._status_label.get_visible():
+                self._set_status(_FULL_NOTICE, error=False)
+        elif self._status_label.get_text() == _FULL_NOTICE:
+            self._set_status("")
 
-    def _tell(self, message: str, *, announce: bool = False, error: bool = True):
-        self._message.set_text(message)
-        self._message.set_visible(bool(message))
-        if error:
-            self._message.remove_css_class("dim-label")
-            self._message.add_css_class("error")
+    def _set_status(
+        self, message: str, *, announce: bool = False, error: bool = True
+    ) -> None:
+        _set_caption(self._status_label, message, error=error)
+        self._status_group.set_visible(bool(message))
+        if announce and message:
+            brand.announce(self, message)
+
+    def _set_edit_target(
+        self,
+        target: tuple[str, str] | None,
+        draft: tuple[str, str],
+        *,
+        focus: bool = True,
+    ) -> None:
+        """Switch the single-term form between Add and Edit with one consistent tail."""
+        self._editing = target
+        editing = target is not None
+        self._form_group.set_title("Edit term" if editing else "Add term")
+        self._spelling_row.set_title("Preferred spelling" if editing else "New term")
+        self._save_button.set_label("Save" if editing else "Add")
+        self._cancel_button.set_visible(editing)
+        self._spelling_row.set_text(draft[0])
+        self._alias_row.set_text(draft[1])
+        self._set_status("")
+        self._refresh_controls()
+        if focus:
+            self._spelling_row.grab_focus_without_selecting()
+
+    def _draft(self) -> tuple[str, str]:
+        return (self._spelling_row.get_text(), self._alias_row.get_text())
+
+    def _on_draft_changed(self, _field) -> None:
+        self._set_status("")
+        self._refresh_save_state()
+
+    def _show_list(self, visible: bool, *, clear: bool = False) -> None:
+        self._list_group.set_visible(visible)
+        self._form_group.set_visible(not visible)
+        self._set_status("")
+        if visible:
+            self._refresh_list()
+            self._list_view.grab_focus()
         else:
-            self._message.remove_css_class("error")
-            self._message.add_css_class("dim-label")
-        if announce:
-            self.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+            if clear:
+                self._list_view.get_buffer().set_text("")
+            self._spelling_row.grab_focus_without_selecting()
 
-    def _draft_changed(self, _field):
-        self._tell("")
-        self._refresh_save()
+    def _prepare_list_draft(
+        self,
+    ) -> tuple[tuple[DictionaryEntry, ...], int, str | None]:
+        """Parse the bulk editor's current text without mutating any widget."""
+        buf = self._list_view.get_buffer()
+        if buf.get_char_count() > MAX_LIST_LENGTH:
+            return (), 0, "List is too long"
+        text = buf.get_text(*buf.get_bounds(), False)
+        if not text.strip():
+            return (), 0, None
+        try:
+            added, repeated = prepare_term_list(self._entries, text)
+        except ValueError as error:
+            return (), 0, str(error)
+        return added, repeated, None
 
-    def _edit(self, pair):
+    def _refresh_list(self) -> None:
+        added, repeated, error = self._prepare_list_draft()
+        if error is not None:
+            _set_caption(self._preview_label, error, error=True)
+        elif not added and not repeated:
+            _set_caption(self._preview_label, "", error=False)
+        else:
+            count = len(added)
+            head = "1 new term" if count == 1 else f"{count} new terms"
+            if count and repeated:
+                label = f"{head}, {repeated} already saved or repeated"
+            elif count:
+                label = head
+            elif repeated == 1:
+                label = "Already saved or repeated"
+            else:
+                label = f"All {repeated} already saved or repeated"
+            _set_caption(self._preview_label, label, error=False)
+        self._add_terms_button.set_sensitive(bool(added))
+
+    def _submit_list(self) -> None:
+        if self._rejected:
+            return
+        added, _repeated, error = self._prepare_list_draft()
+        if error is not None or not added:
+            return
+        pairs = entries_to_pairs(self._entries) + entries_to_pairs(added)
+        if self._write_pairs(pairs, expected=self._raw_pairs):
+            count = len(added)
+            title = "1 term added" if count == 1 else f"{count} terms added"
+            self._show_list(False, clear=True)
+            self._toast(title)
+
+    def _request_edit(self, pair: tuple[str, str]) -> None:
+        if self._window is None:
+            return
+        if self._editing == pair:
+            self._spelling_row.grab_focus_without_selecting()
+            return
+        if self._editing is not None and self._draft() != self._editing:
+            brand.confirm(
+                self._window,
+                "Discard changes?",
+                "Switching to another term discards your unsaved edit.",
+                "Discard",
+                lambda: self._open_edit(pair),
+            )
+            return
+        self._open_edit(pair)
+
+    def _open_edit(self, pair: tuple[str, str]) -> None:
+        if (
+            self._window is None
+            or self._rejected
+            or not self._config.is_writable("custom_dictionary")
+        ):
+            return
+        if pair not in self._rows:
+            self._set_status(_CHANGED_NOTICE, announce=True)
+            return
         if self._list_group.get_visible():
             self._show_list(False)
-        self._editing = pair
-        self._form.set_title("Edit term")
-        self._spelling.set_title("Preferred spelling")
-        self._spelling.set_text(pair[0])
-        self._alias.set_text(pair[1])
-        self._tell("")
-        self._save.set_label("Save")
-        self._cancel.set_visible(True)
-        self._refresh_controls()
-        self._spelling.grab_focus_without_selecting()
+        if self._editing is None:
+            self._pending_add = self._draft()
+        self._set_edit_target(pair, pair)
 
-    def _reset_form(self):
-        self._editing = None
-        self._form.set_title("Add term")
-        self._spelling.set_title("New term")
-        self._spelling.set_text("")
-        self._alias.set_text("")
-        self._save.set_label("Add")
-        self._cancel.set_visible(False)
-        self._tell("")
-        self._refresh_controls()
-        self._spelling.grab_focus()
+    def _exit_edit(self, *, focus: bool = True) -> None:
+        draft = self._pending_add or ("", "")
+        self._pending_add = None
+        self._set_edit_target(None, draft, focus=focus)
 
-    def _write(self, pairs, *, expected) -> bool:
+    def _write_pairs(
+        self, pairs: list[tuple[str, str]], *, expected: list[tuple[str, str]]
+    ) -> bool:
         if self._window is None or not self._config.is_writable("custom_dictionary"):
             return False
+        # Re-check immediately before setting: GSettings has no cross-process
+        # compare-and-swap, so this narrows the window without claiming atomicity.
         if self._config.custom_dictionary != expected:
-            self._tell(_CHANGED, announce=True)
+            self._set_status(_CHANGED_NOTICE, announce=True)
             return False
         try:
             entries = validate_dictionary(pairs)
         except ValueError as error:
-            # The domain reports the rule without quoting the private field.
-            self._tell(str(error), announce=True)
+            # Domain errors name the rule without quoting the private field.
+            self._set_status(str(error), announce=True)
             return False
-        normalized = [(e.preferred, e.heard_as) for e in entries]
-        self._config.custom_dictionary = normalized
+        normalized = entries_to_pairs(entries)
+        self._writing = True
+        try:
+            self._config.custom_dictionary = normalized
+        finally:
+            self._writing = False
         if self._config.custom_dictionary != normalized:
-            self._tell("Couldn't save the dictionary. Try again.", announce=True)
+            self._set_status("Couldn't save the dictionary. Try again.", announce=True)
             return False
         return True
 
-    def _submit(self, _widget):
+    def _submit_form(self, _widget) -> None:
         if self._rejected:
             return
-        pair = (self._spelling.get_text(), self._alias.get_text())
-        pairs = self._pairs.copy()
+        pair = self._draft()
+        pairs = entries_to_pairs(self._entries)
         if self._editing is None:
             pairs.append(pair)
             message = "Term added"
@@ -462,47 +609,63 @@ class DictionaryPage(Adw.NavigationPage):
             pairs[pairs.index(self._editing)] = pair
             message = "Term saved"
         else:
-            self._tell(
+            self._set_status(
                 "This entry changed. Cancel to review the saved terms.", announce=True
             )
             return
-        if self._write(pairs, expected=self._raw):
-            self._reset_form()
-            self.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        if self._write_pairs(pairs, expected=self._raw_pairs):
+            self._exit_edit()
+            brand.announce(self, message)
 
-    def _remove(self, pair):
-        if self._rejected or pair not in self._pairs:
+    def _remove_entry(self, pair: tuple[str, str]) -> None:
+        if self._window is None or self._rejected:
             return
-        pairs = self._pairs.copy()
+        if self._editing == pair and self._draft() != pair:
+            brand.confirm(
+                self._window,
+                "Discard changes?",
+                "Removing this term discards your unsaved edit.",
+                "Remove",
+                lambda: self._perform_remove(pair),
+            )
+            return
+        self._perform_remove(pair)
+
+    def _perform_remove(self, pair: tuple[str, str]) -> None:
+        pairs = entries_to_pairs(self._entries)
+        if self._rejected or pair not in pairs:
+            return
         index = pairs.index(pair)
         pairs.pop(index)
-        if not self._write(pairs, expected=self._raw):
+        if not self._write_pairs(pairs, expected=self._raw_pairs):
             return
         if self._editing == pair:
-            self._reset_form()
-        if self._undo is not None:
-            self._undo.dismiss()
+            self._exit_edit(focus=False)
+        if self._undo_toast is not None:
+            self._undo_toast.dismiss()
+
         toast = Adw.Toast(title="Term removed", button_label="Undo", use_markup=False)
 
-        def undo(_toast):
+        def undo(_toast) -> None:
             if not self._rejected:
-                restored = self._pairs.copy()
+                restored = entries_to_pairs(self._entries)
                 restored.insert(index, pair)
-                self._write(restored, expected=self._raw)
+                self._write_pairs(restored, expected=self._raw_pairs)
+
+        def forget(dismissed: Adw.Toast) -> None:
+            if dismissed is self._undo_toast:
+                self._undo_toast = None
 
         toast.connect("button-clicked", undo)
-        toast.connect("dismissed", self._forget_undo)
-        self._undo = toast
-        self._window.add_toast(toast)
-        if Adw.get_minor_version() < 6:
-            self.announce(toast.get_title(), Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        toast.connect("dismissed", forget)
+        self._undo_toast = toast
+        if self._window is not None:
+            self._window.add_toast(toast)
+        if (Adw.get_major_version(), Adw.get_minor_version()) < (1, 6):
+            brand.announce(self, toast.get_title())
 
-    def _forget_undo(self, toast):
-        if toast is self._undo:
-            self._undo = None
-
-    def _confirm_clear(self, _button):
-        self._confirm(
+    def _confirm_clear(self, _button) -> None:
+        self._confirm_write(
             "Clear the dictionary?",
             "Remove all saved entries from this device?",
             "Clear",
@@ -510,28 +673,34 @@ class DictionaryPage(Adw.NavigationPage):
             exit_edit=True,
         )
 
-    def _confirm_repair(self, _banner):
-        self._confirm(
+    def _confirm_repair(self, _banner) -> None:
+        self._confirm_write(
             "Remove unusable entries?",
-            f"Remove {self._rejected} unusable entries and keep {len(self._pairs)} valid entries.",
+            f"Unusable entries to remove: {self._rejected}. "
+            f"Valid entries to keep: {len(self._entries)}.",
             "Remove",
-            self._pairs,
+            entries_to_pairs(self._entries),
         )
 
-    def _confirm(self, title, body, verb, pairs, *, exit_edit: bool = False):
-        expected = self._raw
+    def _confirm_write(
+        self,
+        title: str,
+        body: str,
+        verb: str,
+        pairs: list[tuple[str, str]],
+        *,
+        exit_edit: bool = False,
+    ) -> None:
+        if self._window is None:
+            return
+        expected = self._raw_pairs
 
-        def confirmed():
-            if self._write(pairs, expected=expected):
-                if self._undo is not None:
-                    self._undo.dismiss()
-                if exit_edit and self._editing is not None:
-                    self._editing = None
-                    self._form.set_title("Add term")
-                    self._spelling.set_title("New term")
-                    self._save.set_label("Add")
-                    self._cancel.set_visible(False)
-                    self._tell("")
-                    self._refresh_controls()
+        def confirmed() -> None:
+            if not self._write_pairs(pairs, expected=expected):
+                return
+            if self._undo_toast is not None:
+                self._undo_toast.dismiss()
+            if exit_edit and self._editing is not None:
+                self._exit_edit(focus=False)
 
-        brand.confirm(self._window, title, body, verb, confirmed, use_markup=False)
+        brand.confirm(self._window, title, body, verb, confirmed)

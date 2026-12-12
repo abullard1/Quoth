@@ -482,20 +482,32 @@ def action_row(buttons: list[Gtk.Button]) -> Gtk.Box:
     return row
 
 
+def announce(widget: Gtk.Widget, message: str) -> None:
+    """Speak `message` to assistive tech without hitting GTK 4.14's null-vfunc crash.
+
+    In GTK 4.14, GtkTestATContext (used by tests and when no AT-SPI bus is running)
+    leaves GtkATContextClass.announce unset, so announcing on a realized window
+    dereferences NULL.
+    """
+    at_context = widget.get_at_context()
+    gtype = getattr(at_context, "__gtype__", None)
+    if at_context is None or (gtype is not None and gtype.name == "GtkTestATContext"):
+        return
+    widget.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+
+
 def confirm(
     window: Gtk.Widget,
     heading: str,
     body: str,
     verb: str,
     on_confirm: Callable[[], None],
-    *,
-    use_markup: bool = False,
 ) -> None:
     """Ask before a destructive change; `on_confirm` runs only when `verb` is chosen."""
     response = verb.lower()
     dialog = Adw.AlertDialog(
-        heading_use_markup=use_markup,
-        body_use_markup=use_markup,
+        heading_use_markup=False,
+        body_use_markup=False,
         heading=heading,
         body=body,
     )

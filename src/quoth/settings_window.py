@@ -739,7 +739,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         """
         self.add_toast(Adw.Toast(title=message, use_markup=False))
         if (Adw.get_major_version(), Adw.get_minor_version()) < (1, 6):
-            self.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+            brand.announce(self, message)
 
     def _on_config_changed(self, name: str) -> None:
         """Show a changed setting on its row, whoever wrote it.

@@ -9,6 +9,7 @@ static int default_ctx = 128;
 static const char *expected_prompt;
 static bool expected_carry;
 static int decode_calls;
+static int tokenize_calls;
 static volatile int *cancel_during_tokenization;
 
 ggml_abort_callback_t ggml_set_abort_callback(ggml_abort_callback_t callback) {
@@ -42,6 +43,7 @@ int whisper_n_text_ctx(struct whisper_context *ctx) {
 
 int whisper_tokenize(struct whisper_context *ctx, const char *text, whisper_token *tokens, int capacity) {
     assert(ctx == &model);
+    tokenize_calls++;
     int n = (int)strlen(text);
     assert(capacity >= n);
     for (int i = 0; i < n; i++) {
@@ -100,10 +102,12 @@ static void packing(void) {
     fits[47] = 0;
     memset(oversized, 'y', 48);
     oversized[48] = 0;
-    const char *long_terms[] = {oversized, fits};
+    const char *long_terms[] = {oversized, fits, "never-reached"};
     char packed[49] = " ";
     strcat(packed, fits);
-    expect(long_terms, 2, true, packed);
+    tokenize_calls = 0;
+    expect(long_terms, 3, true, packed);
+    assert(tokenize_calls == 2);
 
     expect(NULL, 0, true, "");
     const char *empty[] = {NULL, ""};

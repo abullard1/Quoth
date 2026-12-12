@@ -14,7 +14,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from loguru import logger  # noqa: E402
 
 from quoth import APP_ID  # noqa: E402
-from quoth.dictionary import validate_dictionary  # noqa: E402
+from quoth.dictionary import entries_to_pairs, validate_dictionary  # noqa: E402
 
 # A source checkout compiles the schema beside its XML (`make schemas`); packages
 # install it system-wide.
@@ -26,7 +26,7 @@ _PY_TYPES = {"b": bool, "s": str, "u": int, "a(ss)": list}
 
 
 def _validate_custom_dictionary(value: list) -> list[tuple[str, str]]:
-    return [(e.preferred, e.heard_as) for e in validate_dictionary(value)]
+    return entries_to_pairs(validate_dictionary(value))
 
 
 _KEY_VALIDATORS = {"custom-dictionary": _validate_custom_dictionary}
