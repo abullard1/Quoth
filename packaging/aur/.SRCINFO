@@ -1,6 +1,6 @@
 pkgbase = quoth
 	pkgdesc = Offline, private, instant voice dictation for Linux (Wayland; GPU via Vulkan, Intel NPU via OpenVINO)
-	pkgver = 0.3.0
+	pkgver = 0.3.1
 	pkgrel = 1
 	url = https://quoth.dev
 	install = quoth.install
@@ -50,7 +50,7 @@ pkgbase = quoth
 	optdepends = nvidia-utils: GPU acceleration on NVIDIA graphics
 	optdepends = gnome-shell-extension-appindicator: tray icon on GNOME
 	options = !debug
-	source = https://github.com/abullard1/Quoth/releases/download/v0.3.0/quoth-0.3.0.tar.gz
+	source = https://github.com/abullard1/Quoth/releases/download/v0.3.1/quoth-0.3.1.tar.gz
 	source = whisper.cpp-v1.9.5.tar.gz::https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.5.tar.gz
 	source = https://files.pythonhosted.org/packages/c4/57/b2d53cfb56be03449a95df18a76fe443ae94b16b3ae15128ca65e08dcd91/openvino-2026.4.1-22982-cp310-cp310-manylinux_2_28_x86_64.whl
 	source = thorvg-v1.1.3.tar.gz::https://github.com/thorvg/thorvg/archive/refs/tags/v1.1.3.tar.gz

@@ -1,3 +1,13 @@
+quoth (0.3.1) unstable; urgency=medium
+
+  * Bug-fix release for the custom dictionary, Settings editor and Whisper
+    bridge: harden preferred-spelling protection and Unicode grapheme bounds,
+    keep drafts and keyboard focus stable in the Custom dictionary page, guard
+    GTK 4.14 accessibility announcements when no AT-SPI bus is active, and
+    enforce 1-D contiguous audio bounds before native transcription.
+
+ -- Samuel Ruairí Bullard <samuel.ruairi.bullard@gmail.com>  Sat, 12 Dec 2026 00:00:00 +0000
+
 quoth (0.3.0) unstable; urgency=medium
 
   * New upstream release: local custom dictionary for preferred spellings,

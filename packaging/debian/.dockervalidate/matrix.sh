@@ -9,7 +9,7 @@
 # declared compatibility floors are unavailable (Ubuntu 22.04, Debian 12). It installs
 # the prebuilt .deb only.
 #
-# Usage: matrix.sh /path/to/quoth_0.3.0_amd64.deb <release> <environment>
+# Usage: matrix.sh /path/to/quoth_0.3.1_amd64.deb <release> <environment>
 set -uo pipefail
 
 DEB="${1:?usage: matrix.sh <path-to-quoth_*.deb> <release> <environment>}"
