@@ -4,26 +4,26 @@ Hash: SHA512
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Fri, 11 Dec 2026 16:13:00 +0000
+Date: Sat, 12 Dec 2026 03:36:04 +0000
 Label: Quoth
 Origin: Quoth
 Suite: stable
 MD5Sum:
- 08d64cf7499a35f47edf55bde9d5d1c9             6167 main/binary-amd64/Packages
- d64a160e0af67955680984038c73fb0d             1692 main/binary-amd64/Packages.gz
+ 9a2296f955f603ea249c7c7df32ae1e2             8228 main/binary-amd64/Packages
+ 4a1804822af003c8bcf38783df4ce7c2             1900 main/binary-amd64/Packages.gz
 SHA1:
- fbe38c64e7043d4d3ab11a389d755f38077dc560             6167 main/binary-amd64/Packages
- 0b645709d25b981abfff297c8379ca7878239f30             1692 main/binary-amd64/Packages.gz
+ 9b5050a22aaae85f141d8d72ddd702e13bb45a4d             8228 main/binary-amd64/Packages
+ 6fe7ad6a15e77764a151de1f891abe7d81e87db6             1900 main/binary-amd64/Packages.gz
 SHA256:
- fd8cf305e959ade2c7b593dc59836939be2332561907317a8e3929585740045a             6167 main/binary-amd64/Packages
- a9b863d4a852f8d59624c4c8d02f3eb1948975f86dccdb81dd9d120d5607abf2             1692 main/binary-amd64/Packages.gz
+ d053b1be58cd86040babd01918e78cd44c2e8b3b1e00ee8b7d910f708217efca             8228 main/binary-amd64/Packages
+ 6efb9fffe3a204b35c2e1c65361595e6215577c7ed96cabbeca0b3b3e52733a6             1900 main/binary-amd64/Packages.gz
 SHA512:
- edc569864a745a482684f42b8e0bc6794f1724cd964067e445e75829dda1ed29ceb0baffd5eb48f10a46f79c961453c7d7d69db4d5b91e160229877c7b038d9f             6167 main/binary-amd64/Packages
- badd242e4981f8a82bf2a5d43216d44743934b269803eae31c2f0f49599daf6ee94044546cf2d94ff1919269da26d77d97a842a12081e8b5cc3fc9e72614a4cf             1692 main/binary-amd64/Packages.gz
+ f28b947097f62e605552d454867d6cd5289306388ca01ecfd4a0abf573bf054c51a18b373b19808e1e0676a17c4f9bb4f7b7b99e21fd24758d6e8789db9419c3             8228 main/binary-amd64/Packages
+ 144e5ad43c15c3f952c18d8a935735fc8fa56b7bdcb3279b2f923784c3c8c3095e66a310cacaee09d9a28913d0c3947a93a3c9041cc73f8b389031e95778e62b             1900 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQRP35stlTbTWWWxKy4UITxWMPxFVAUCaxwhDAAKCRAUITxWMPxF
-VOKLAQCUpkxhm2zIHieog9jNx45AZJ4gVX/hsfaEQgxWO1tz8gD8DeSHEXJfa0Hh
-qBGIlsPZQzIdY/R4vovWGOmZRxa5bQc=
-=OE+0
+iHUEARYKAB0WIQRP35stlTbTWWWxKy4UITxWMPxFVAUCaxzBJAAKCRAUITxWMPxF
+VHtgAQCfa74wrXtMsHDO4cL+AhOxyLgYrksN9wl1ZWUnIC/MjgEA5avi6BlR/OsM
+PlMnr/S9FpJI6Yl6OGpOv8kHQI40LQg=
+=dif2
 -----END PGP SIGNATURE-----

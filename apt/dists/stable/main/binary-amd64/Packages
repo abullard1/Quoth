@@ -94,3 +94,35 @@ Description: Offline, private, instant voice dictation for Linux
  newer). On Ubuntu 22.04 or Debian 12, apt will refuse to install it; use the
  Flatpak instead, which bundles its own runtime.
 
+Package: quoth
+Architecture: amd64
+Version: 0.3.1
+Priority: optional
+Section: sound
+Maintainer: Samuel Ruairí Bullard <samuel.ruairi.bullard@gmail.com>
+Installed-Size: 223390
+Depends: python3 (>= 3~), python3:any, dconf-gsettings-backend | gsettings-backend, python3-gi, python3-gi-cairo, gir1.2-glib-2.0 (>= 2.80), libglib2.0-bin, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-pango-1.0, libgtk-4-1, libgtk-4-media-gstreamer, libadwaita-1-0, python3-numpy, python3-evdev, python3-loguru, python3-cairo, python3-certifi, python3-urllib3 (>= 1.26.11), gir1.2-gstreamer-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-pipewire, libc6, libgcc-s1, libstdc++6, libgomp1, libvulkan1, libwayland-client0, libzstd1, zlib1g, wtype, desktop-file-utils, hicolor-icon-theme
+Suggests: gnome-shell-extension-appindicator
+Filename: pool/main/q/quoth/quoth_0.3.1_amd64.deb
+Size: 53555882
+MD5sum: ec5234ca26f9982ac3a1b5ba1550c90a
+SHA1: acb87a168a562f8e2fbc87eff6889b7ffc0fc2b5
+SHA256: 016f13bcefb7c0871281100a27efec6785af3cf72a3eb1f174dc195f96e94eeb
+SHA512: cafca3d4277ef3df68e7b4d7dcb90a77683f90f48d6dd4a1b60f48cc242754fd6d57151e8d5c66021e22e23a1166f767b2432643d722025d9b1037bc7637e4b8
+Homepage: https://quoth.dev
+Description: Offline, private, instant voice dictation for Linux
+ Quoth turns speech into text entirely on-device. Press a key, speak, and the
+ transcription appears in the focused window. Your voice and text never leave
+ the machine.
+ .
+ It runs whisper.cpp with a Vulkan GPU backend (AMD / NVIDIA / Intel) and CPU
+ always, plus an optional Intel-NPU encoder offload via a bundled OpenVINO
+ runtime and Intel's user-space NPU driver. The overlay uses a bundled
+ gtk4-layer-shell for precise positioning on compositors that offer
+ layer-shell, and elsewhere suppresses the pill and shows recording state via
+ the system tray.
+ .
+ This package needs libadwaita 1.5 or newer (Ubuntu 24.04 or newer, Debian 13 or
+ newer). On Ubuntu 22.04 or Debian 12, apt will refuse to install it; use the
+ Flatpak instead, which bundles its own runtime.
+
