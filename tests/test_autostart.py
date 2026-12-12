@@ -20,7 +20,7 @@ def _desktop_file():
 
 def test_enable_writes_desktop_file(monkeypatch, caplog):
     monkeypatch.setattr(autostart.shutil, "which", lambda name: f"/opt/bin/{name}")
-    autostart.set_enabled(True)
+    autostart.Autostart().set_enabled(True)
     desktop = _desktop_file()
     assert desktop.exists()
     assert "Exec=quoth --background\n" in desktop.read_text()
@@ -30,15 +30,15 @@ def test_enable_writes_desktop_file(monkeypatch, caplog):
 
 
 def test_disable_removes_desktop_file():
-    autostart.set_enabled(True)
-    autostart.set_enabled(False)
+    autostart.Autostart().set_enabled(True)
+    autostart.Autostart().set_enabled(False)
     assert not _desktop_file().exists()
     assert autostart.is_enabled() is False
 
 
 @pytest.mark.parametrize("switch", ["Hidden=true", "X-GNOME-Autostart-enabled=false"])
 def test_an_entry_the_desktop_switched_off_reads_as_off(switch):
-    autostart.set_enabled(True)
+    autostart.Autostart().set_enabled(True)
     desktop = _desktop_file()
     desktop.write_text(
         desktop.read_text().replace("X-GNOME-Autostart-enabled=true", switch)
@@ -47,15 +47,15 @@ def test_an_entry_the_desktop_switched_off_reads_as_off(switch):
 
 
 def test_disable_leaves_an_entry_the_desktop_switched_off():
-    autostart.set_enabled(True)
+    autostart.Autostart().set_enabled(True)
     desktop = _desktop_file()
     desktop.write_text(desktop.read_text() + "Hidden=true\n")
-    autostart.set_enabled(False)
+    autostart.Autostart().set_enabled(False)
     assert "Hidden=true" in desktop.read_text()
 
 
 def test_disable_when_absent_is_noop():
-    autostart.set_enabled(False)  # should not raise
+    autostart.Autostart().set_enabled(False)  # should not raise
     assert autostart.is_enabled() is False
 
 
@@ -67,7 +67,7 @@ def test_set_enabled_swallows_and_logs_oserror(caplog):
     autostart_dir.write_text("not a directory")
 
     caplog.set_level("ERROR")
-    autostart.set_enabled(True)  # must not raise
+    autostart.Autostart().set_enabled(True)  # must not raise
 
     [record] = caplog.records
     assert "Autostart enable failed" in record.getMessage()
@@ -82,7 +82,7 @@ def test_a_write_cut_short_leaves_no_entry():
         resource.RLIMIT_FSIZE, (autostart._DESKTOP_ENTRY.index("Exec="), hard)
     )
     try:
-        autostart.set_enabled(True)
+        autostart.Autostart().set_enabled(True)
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
         signal.signal(signal.SIGXFSZ, previous)
@@ -111,7 +111,7 @@ class TestFlatpakPortal:
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_request_carries_the_autostart_wish(self, desktop, enabled):
-        autostart.set_enabled(enabled)
+        autostart.Autostart().set_enabled(enabled)
         call = desktop.wait_for("RequestBackground")
         parent, options = call.params
         assert call.interface == "org.freedesktop.portal.Background"
@@ -140,7 +140,7 @@ class TestFlatpakPortal:
         if isinstance(answer, tuple):
             desktop.failures["RequestBackground"] = answer
         reported = []
-        autostart.set_enabled(enabled, reported.append)
+        autostart.Autostart(reported.append).set_enabled(enabled)
         call = desktop.wait_for("RequestBackground")
         if isinstance(answer, int):
             desktop.answer(call, answer)
@@ -150,12 +150,37 @@ class TestFlatpakPortal:
         desktop.roundtrip(desktop.quoth)
         assert reported == declined
 
+    @pytest.mark.parametrize("reply", [0, 1, 2, _NO_BACKGROUND_PORTAL])
+    @pytest.mark.parametrize("retry", [False, True])
+    def test_a_pending_choice_waits_for_the_prompt_and_supersedes_its_reply(
+        self, desktop, reply: int | tuple[str, str], retry: bool
+    ) -> None:
+        reported = []
+        login = autostart.Autostart(reported.append)
+        if isinstance(reply, tuple):
+            desktop.failures["RequestBackground"] = reply
+        login.set_enabled(True)
+        login.set_enabled(False)
+        if retry:
+            login.set_enabled(True)
+        first = desktop.wait_for("RequestBackground")
+        if isinstance(reply, int):
+            desktop.roundtrip(desktop.quoth)
+            assert desktop.calls_to("RequestBackground") == [first]
+            desktop.answer(first, reply, {"autostart": GLib.Variant("b", True)})
+        latest = desktop.wait_for("RequestBackground", 2)
+        assert latest.options["autostart"] is retry
+        if isinstance(reply, int):
+            desktop.answer(latest, 1)
+        desktop.roundtrip(desktop.quoth)
+        assert reported == [isinstance(reply, tuple)]
+
     def test_host_path_never_reports_a_decline(self):
         autostart_dir = _desktop_file().parent
         autostart_dir.parent.mkdir()
         autostart_dir.write_text("not a directory")
         declined = []
-        autostart.set_enabled(True, declined.append)
+        autostart.Autostart(declined.append).set_enabled(True)
         assert declined == []
 
     def test_no_bus_is_logged_not_raised(self, desktop, monkeypatch, caplog):
@@ -164,6 +189,6 @@ class TestFlatpakPortal:
 
         monkeypatch.setattr(autostart.Gio, "bus_get_sync", no_bus)
         caplog.set_level("WARNING")
-        autostart.set_enabled(True)  # must not raise
+        autostart.Autostart().set_enabled(True)  # must not raise
         assert desktop.calls == []
         assert [r.levelname for r in caplog.records] == ["WARNING"]

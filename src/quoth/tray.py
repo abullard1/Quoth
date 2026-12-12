@@ -17,6 +17,7 @@ asked for, so hosts re-fetch stale state without rebuilding and closing submenus
 GNOME AppIndicator.
 """
 
+import hashlib
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from gi.repository import Gio, GLib
 from loguru import logger
 
 from quoth import APP_ID
-from quoth.models import model_label
+from quoth.models import AVAILABLE_MODELS
 from quoth.recording import RecentDictation
 from quoth.scheduler import guarded
 
@@ -202,6 +203,9 @@ _ID_RECENT_BASE = 1000
 # A preview is one line of the dictation, cut to about this many characters.
 _PREVIEW_CHARS = 40
 
+# A local panel can read the item before replying, but need not wait for user input.
+_REGISTRATION_TIMEOUT_MS = 5_000
+
 # --- Icon mapping ---
 
 # Idle and transcribing are recolourable symbolic marks; recording fills the ring's
@@ -280,7 +284,7 @@ class _Item:
 class QuothTray:
     """The StatusNotifierItem tray icon and its dbusmenu context menu."""
 
-    def __init__(self, menu: TrayMenu, icon_theme_path: str = ""):
+    def __init__(self, menu: TrayMenu, icon_theme_path: str = "") -> None:
         self._menu = menu
         # An extra icon-theme search root advertised to the host (SNI IconThemePath), so
         # the tray finds the app's own icons when running from source. Empty once
@@ -291,11 +295,12 @@ class QuothTray:
         self._sni_reg_id = 0
         self._menu_reg_id = 0
         self._watcher_watch_id = 0
+        self._registration: Gio.Cancellable | None = None
         self._menu_revision = 1
-        # Item id -> (depth, snapshot) of what a host last fetched with its children.
-        self._served_layouts: dict[int, tuple[int, tuple]] = {}
+        # Item id -> (depth, digest) of what a host last fetched with its children.
+        self._served_layouts: dict[int, tuple[int, bytes]] = {}
         # The whole menu as of the last root fetch or LayoutUpdated it emitted.
-        self._announced_menu: tuple | None = None
+        self._announced_menu: bytes | None = None
         self._menu_failures: set[tuple] = set()
         # dbusmenu method -> handler; a method missing here is an UnknownMethod error.
         self._menu_methods: dict[str, Callable] = {
@@ -334,20 +339,24 @@ class QuothTray:
             self._on_watcher_vanished,
         )
 
-    def _on_watcher_vanished(self, _conn, _name):
+    def _cancel_registration(self) -> None:
+        registration = self._registration
+        self._registration = None
+        if registration is not None:
+            registration.cancel()
+
+    def _on_watcher_vanished(self, _conn: Gio.DBusConnection, _name: str) -> None:
         """Log that no tray host is present, as on stock GNOME or a restarting panel.
 
         A host that appears later gets the item announced.
         """
+        self._cancel_registration()
         logger.warning("Tray: no StatusNotifierWatcher; the icon is hidden for now")
 
-    def _on_watcher_appeared(self, conn, name, name_owner):
-        """Announce our item to the StatusNotifierWatcher's new owner."""
-        self._register_with_watcher(conn)
-
-    def stop(self):
+    def stop(self) -> None:
         """Unregister the tray icon."""
         self._stop_pulse()
+        self._cancel_registration()
         if self._watcher_watch_id:
             Gio.bus_unwatch_name(self._watcher_watch_id)
             self._watcher_watch_id = 0
@@ -378,10 +387,9 @@ class QuothTray:
         A submenu a host holds but has not opened again stays stale for `AboutToShow`
         to report, so it cannot keep this signalling.
         """
-        snapshot = self._snapshot(self._menu_model()[0])
-        if snapshot == self._announced_menu:
+        _root, by_id = self._menu_model()
+        if not self._record_root(by_id):
             return
-        self._announced_menu = snapshot
         self._menu_revision += 1
         self._emit_menu_signal(
             "LayoutUpdated", GLib.Variant("(ui)", (self._menu_revision, 0))
@@ -456,30 +464,47 @@ class QuothTray:
             None,
         )
 
-    def _register_with_watcher(self, conn):
-        """Announce the item to the watcher under our unique connection name.
+    def _on_watcher_appeared(
+        self, conn: Gio.DBusConnection, _name: str, name_owner: str
+    ) -> None:
+        """Announce the item to this owner under our unique connection name."""
+        self._cancel_registration()
+        self._registration = registration = Gio.Cancellable()
 
-        The StatusNotifierWatcher then reads our objects at /StatusNotifierItem.
-        """
-        try:
-            conn.call_sync(
-                "org.kde.StatusNotifierWatcher",
-                "/StatusNotifierWatcher",
-                "org.kde.StatusNotifierWatcher",
-                "RegisterStatusNotifierItem",
-                GLib.Variant("(s)", (conn.get_unique_name(),)),
-                None,
-                Gio.DBusCallFlags.NONE,
-                -1,
-                None,
-            )
-            logger.info(
-                "Tray: registered with StatusNotifierWatcher ({}; icons from {})",
-                conn.get_unique_name(),
-                self._icon_theme_path or "the system theme",
-            )
-        except GLib.Error as e:
-            logger.warning("Tray: StatusNotifierWatcher not available ({})", e.message)
+        def registered(bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+            failure = None
+            try:
+                bus.call_finish(result)
+            except GLib.Error as error:
+                failure = error
+            # A cancelled call can finish after another panel takes the name.
+            if self._registration is not registration:
+                return
+            self._registration = None
+            if failure is None:
+                logger.info(
+                    "Tray: registered with StatusNotifierWatcher ({}; icons from {})",
+                    bus.get_unique_name(),
+                    self._icon_theme_path or "the system theme",
+                )
+            elif not failure.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                logger.warning(
+                    "Tray: StatusNotifierWatcher not available ({})", failure.message
+                )
+
+        # The watcher may call GetAll on our item before it replies. Keep serving it.
+        conn.call(
+            name_owner,
+            "/StatusNotifierWatcher",
+            "org.kde.StatusNotifierWatcher",
+            "RegisterStatusNotifierItem",
+            GLib.Variant("(s)", (conn.get_unique_name(),)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            _REGISTRATION_TIMEOUT_MS,
+            registration,
+            registered,
+        )
 
     # --- SNI method/property handlers ---
 
@@ -609,14 +634,16 @@ class QuothTray:
 
     def _model_children(self) -> list[_Item]:
         current = self._menu.get_model()
+        downloaded = self._menu.list_models()
         return [
             self._leaf(
-                _ID_MODEL_BASE + i,
-                model_label(name),
-                lambda n=name: self._menu.set_model(n),
-                checked=(name == current),
+                _ID_MODEL_BASE + index,
+                model.label,
+                lambda name=model.name: self._menu.set_model(name),
+                checked=(model.name == current),
             )
-            for i, name in enumerate(self._menu.list_models())
+            for index, model in enumerate(AVAILABLE_MODELS)
+            if model.name in downloaded
         ]
 
     def _leaf(
@@ -689,12 +716,26 @@ class QuothTray:
             else tuple(QuothTray._snapshot(child, below) for child in item.children),
         )
 
+    def _layout_digest(self, item: _Item, depth: int = -1) -> bytes:
+        # Compare layouts without retaining dictation previews.
+        snapshot = self._snapshot(item, depth)
+        return hashlib.blake2b(repr(snapshot).encode(), digest_size=16).digest()
+
+    def _record_root(self, by_id: dict[int, _Item]) -> bool:
+        """Forget retired IDs and report whether the full menu changed."""
+        for item_id in self._served_layouts.keys() - by_id.keys():
+            del self._served_layouts[item_id]
+        digest = self._layout_digest(by_id[0])
+        changed = digest != self._announced_menu
+        self._announced_menu = digest
+        return changed
+
     def _stale(self, item: _Item) -> bool:
         """Whether the item differs from what a host last fetched of it."""
         served = self._served_layouts.get(item.id)
-        return served is None or self._snapshot(item, served[0]) != served[1]
+        return served is None or self._layout_digest(item, served[0]) != served[1]
 
-    def _serve(self, item: _Item, depth: int):
+    def _serve(self, item: _Item, depth: int) -> tuple:
         """Return an item's (ia{sv}av) layout to `depth` levels (-1: all), as served.
 
         Each item served with its children is recorded, so `AboutToShow` can tell a
@@ -704,7 +745,7 @@ class QuothTray:
         """
         if depth == 0:
             return (item.id, item.props, [])
-        self._served_layouts[item.id] = (depth, self._snapshot(item, depth))
+        self._served_layouts[item.id] = (depth, self._layout_digest(item, depth))
         below = depth - 1 if depth > 0 else -1
         children = [
             GLib.Variant("(ia{sv}av)", self._serve(c, below)) for c in item.children
@@ -740,7 +781,9 @@ class QuothTray:
                 logger.exception("Tray: menu {} failed", method)
             invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", method)
 
-    def _menu_get_layout(self, params, invocation):
+    def _menu_get_layout(
+        self, params: GLib.Variant, invocation: Gio.DBusMethodInvocation
+    ) -> None:
         parent_id, depth, _names = params.unpack()
         _root, by_id = self._menu_model()
         target = by_id.get(parent_id)
@@ -750,9 +793,7 @@ class QuothTray:
             )
             return
         if parent_id == 0:
-            self._announced_menu = self._snapshot(target)
-            for item_id in self._served_layouts.keys() - by_id.keys():
-                del self._served_layouts[item_id]
+            self._record_root(by_id)
         layout = self._serve(target, depth)
         invocation.return_value(
             GLib.Variant("(u(ia{sv}av))", (self._menu_revision, layout))

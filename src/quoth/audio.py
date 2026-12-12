@@ -169,13 +169,14 @@ class AudioBackend(Protocol):
     """The audio-capture seam `RecordingController` drives across a recording.
 
     The injected `audio_factory` builds one from `mic_source`, `on_audio_buffer`
-    (float32 16 kHz mono chunks, called on the GStreamer streaming thread) and
-    `on_level` (0..1 amplitude, called on the main loop by the bus watch). It is created
+    (take and float32 16 kHz mono chunks on the streaming thread), `on_level`
+    (0..1 amplitude) and `on_interrupted` (the failed take). The bus watch delivers
+    levels and interruptions on the main loop. The pipeline is created
     once and reused; `start` and `stop` gate delivery, and with a Pulse or auto source
     also open and close the microphone.
     """
 
-    def start(self) -> None: ...
+    def start(self, take: object) -> None: ...
 
     def stop(self) -> None: ...
 
@@ -202,24 +203,25 @@ class AudioPipeline:
     `warm_up()`, at startup and after such a switch, rebuild it. A Pulse or auto source
     plays only while a recording or a monitor wants audio and is stopped in between,
     which closes its stream and so the microphone. pipewiresrc resumes unreliably, so
-    it stays PLAYING from its first use until `destroy()`. Either way the software gate
-    (the `_recording` flag) decides whether captured audio reaches `on_audio_buffer`.
+    it stays PLAYING from its first use until `destroy()`. Only an active take
+    receives audio through `on_audio_buffer`.
     """
 
     def __init__(
         self,
         mic_source: str | None = None,
-        on_audio_buffer: Callable[[np.ndarray], None] | None = None,
+        on_audio_buffer: Callable[[object, np.ndarray], None] | None = None,
         on_level: Callable[[float], None] | None = None,
-    ):
+        on_interrupted: Callable[[object], None] | None = None,
+    ) -> None:
+        self._on_interrupted = on_interrupted
         self._on_audio_buffer = on_audio_buffer
         self._on_level = on_level
         self._requested_mic_source = mic_source or "auto"
         self._pipeline = None
-        self._appsink = None
         self._level = None
         self._chunk_count = 0
-        self._recording = False
+        self._active_take: object | None = None
         self._monitoring = False  # an input meter wants levels without a recording
         self._pipeline_playing = False
         self._total_samples_seen = 0
@@ -230,9 +232,7 @@ class AudioPipeline:
         self._default_device: str | None = None
         self._source = _select_source()
         resolved_source = self._resolve_mic_source(self._requested_mic_source)
-        self._pipeline, self._appsink, self._level = self._build_pipeline(
-            resolved_source
-        )
+        self._pipeline, self._level = self._build_pipeline(resolved_source)
         self._applied_mic_source = resolved_source
         self._watch_pipeline(self._pipeline)
 
@@ -258,7 +258,7 @@ class AudioPipeline:
             )
         return "auto"
 
-    def _build_pipeline(self, resolved_source: str):
+    def _build_pipeline(self, resolved_source: str) -> tuple[Gst.Pipeline, Gst.Element]:
         src_decl = f"{self._source.element} name=src"
         if self._source.extra_props:
             src_decl += f" {self._source.extra_props}"
@@ -290,7 +290,7 @@ class AudioPipeline:
         # post-messages starts off and is toggled on only while a recording or a
         # monitor (the Settings input meter) wants levels, never as idle bus traffic.
         level = pipeline.get_by_name("level")
-        return pipeline, appsink, level
+        return pipeline, level
 
     def _watch_pipeline(self, pipeline) -> None:
         bus = pipeline.get_bus()
@@ -299,14 +299,16 @@ class AudioPipeline:
         bus.connect("message::error", self._on_bus_error)
         bus.connect("message::warning", self._on_bus_warning)
 
-    def _on_new_sample(self, appsink) -> Gst.FlowReturn:
+    def _on_new_sample(self, appsink: Gst.Element) -> Gst.FlowReturn:
+        # Pulling a sample can outlast the take that produced it.
+        take = self._active_take
         sample = appsink.emit("pull-sample")
         if sample is None:
             return Gst.FlowReturn.OK
 
         self._total_samples_seen += 1
 
-        if not self._recording:
+        if take is None:
             self._discarded_while_not_recording += 1
             return Gst.FlowReturn.OK
 
@@ -319,7 +321,7 @@ class AudioPipeline:
             if self._chunk_count == 1:
                 logger.debug("First audio chunk received ({} samples)", len(audio_data))
             if self._on_audio_buffer:
-                self._on_audio_buffer(audio_data)
+                self._on_audio_buffer(take, audio_data)
 
         return Gst.FlowReturn.OK
 
@@ -332,23 +334,27 @@ class AudioPipeline:
         rms = struct.get_value("rms")
         if rms and len(rms) > 0:
             # Match the post-messages gate: a monitor wants levels with no recording.
-            if not (self._recording or self._monitoring):
+            if self._active_take is None and not self._monitoring:
                 return
             if self._on_level:
                 self._on_level(level_from_db(rms[0]))
 
-    def _on_bus_error(self, bus, message) -> None:
+    def _on_bus_error(self, bus: Gst.Bus, message: Gst.Message) -> None:
+        if self._pipeline is None or bus != self._pipeline.get_bus():
+            return
+        take, self._active_take = self._active_take, None
         err, debug = message.parse_error()
         logger.error("GStreamer error: {} ({})", err.message, debug)
         # A pipeline in error produces nothing more. Reset it to NULL so the next start
         # or meter tries again, once per request.
-        if self._pipeline is not None:
-            self._pipeline.set_state(Gst.State.NULL)
+        self._pipeline.set_state(Gst.State.NULL)
         self._pipeline_playing = False
         # PulseAudio refuses a stream to a vanished device rather than moving it to the
         # default, so the next request looks a named device up again.
         if self._applied_mic_source != "auto":
             self._applied_mic_source = None
+        if take is not None and self._on_interrupted:
+            self._on_interrupted(take)
 
     def _try_playing(self, pipeline, mic: str | None) -> bool:
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -380,7 +386,7 @@ class AudioPipeline:
         warn, debug = message.parse_warning()
         logger.warning("GStreamer warning: {} ({})", warn.message, debug)
 
-    def start(self):
+    def start(self, take: object) -> None:
         """Open the software gate to `on_audio_buffer`, and the microphone if shut.
 
         Sets the pipeline PLAYING unless it already is (pipewiresrc after `warm_up()`,
@@ -388,12 +394,12 @@ class AudioPipeline:
         the pipeline refuses.
         """
         self._chunk_count = 0
-        self._recording = True
+        self._active_take = take
         self._sync_level_posting()
         if not self._ensure_playing():
             # Close the gate again, or warm-up and the meter would think a recording
             # is still running.
-            self._recording = False
+            self._active_take = None
             self._sync_level_posting()
             raise AudioUnavailable("the audio pipeline refused to start")
         logger.debug(
@@ -422,7 +428,7 @@ class AudioPipeline:
         """
         if self._level is not None:
             self._level.set_property(
-                "post-messages", self._recording or self._monitoring
+                "post-messages", self._active_take is not None or self._monitoring
             )
 
     def _release_when_unused(self) -> None:
@@ -432,15 +438,19 @@ class AudioPipeline:
         connects afresh even after a sound-server restart; PAUSED would keep both and
         replay its last few milliseconds into the next recording.
         """
-        if self._recording or self._monitoring or self._source.stays_playing:
+        if (
+            self._active_take is not None
+            or self._monitoring
+            or self._source.stays_playing
+        ):
             return
         if self._pipeline_playing:
             self._pipeline.set_state(Gst.State.NULL)
             self._pipeline_playing = False
 
-    def stop(self):
+    def stop(self) -> None:
         """Close the software gate, and stop a Pulse or auto source unless metering."""
-        self._recording = False
+        self._active_take = None
         self._sync_level_posting()
         self._log_default_device()
         self._release_when_unused()
@@ -506,7 +516,11 @@ class AudioPipeline:
         while no recording runs. Non-blocking; a no-op for sources other than
         pipewiresrc and once a recording has started.
         """
-        if self._pipeline is None or self._recording or not self._source.stays_playing:
+        if (
+            self._pipeline is None
+            or self._active_take is not None
+            or not self._source.stays_playing
+        ):
             return
         if self._warmup_timer_id is not None:
             GLib.source_remove(self._warmup_timer_id)
@@ -521,7 +535,7 @@ class AudioPipeline:
     def _check_warmup(self) -> bool:
         """Confirm buffer flow once the window elapses, else rebuild and retry."""
         self._warmup_timer_id = None
-        if self._recording:  # user already started, leave the live pipeline alone
+        if self._active_take is not None:  # never rebuild during a take
             return False
         delivered = self._total_samples_seen - self._baseline_samples
         if delivered >= WARMUP_MIN_BUFFERS:
@@ -553,15 +567,15 @@ class AudioPipeline:
         self.warm_up()
         return False
 
-    def _rebuild_pipeline(self, resolved_source: str):
+    def _rebuild_pipeline(self, resolved_source: str) -> None:
         """Replace the pipeline with a new one for a fresh PipeWire negotiation.
 
         When a recording or a monitor needs it, the replacement goes PLAYING before the
         old pipeline is dropped; a refusal raises `AudioUnavailable` and keeps the old.
         """
-        candidate, appsink, level = self._build_pipeline(resolved_source)
+        candidate, level = self._build_pipeline(resolved_source)
         candidate_playing = False
-        if self._recording or self._monitoring:
+        if self._active_take is not None or self._monitoring:
             if not self._try_playing(candidate, resolved_source):
                 raise AudioUnavailable(
                     "the replacement audio pipeline refused to start"
@@ -573,7 +587,6 @@ class AudioPipeline:
             old_pipeline.get_bus().remove_signal_watch()
             old_pipeline.set_state(Gst.State.NULL)
         self._pipeline = candidate
-        self._appsink = appsink
         self._level = level
         self._applied_mic_source = resolved_source
         self._pipeline_playing = candidate_playing
@@ -588,7 +601,7 @@ class AudioPipeline:
         Blocks up to 2 seconds for the NULL state to be confirmed. Called only on app
         shutdown, never between recordings.
         """
-        self._recording = False
+        self._active_take = None
         if self._warmup_timer_id is not None:
             GLib.source_remove(self._warmup_timer_id)
             self._warmup_timer_id = None
@@ -612,5 +625,4 @@ class AudioPipeline:
             )
 
         self._pipeline = None
-        self._appsink = None
         self._pipeline_playing = False

@@ -302,13 +302,19 @@ class TestRun:
         assert calls == [("small", "NPU"), ("small", "GPU"), ("small", "CPU")]
         assert cal.load(p) == report  # persisted
 
-    def test_a_skipped_cell_keeps_what_an_earlier_run_stored(self, tmp_path):
+    @pytest.mark.parametrize("skip_cpu", [False, True])
+    def test_skipped_cells_stay_on_disk_but_cannot_win(
+        self, tmp_path: Path, skip_cpu: bool
+    ) -> None:
         p = _path(tmp_path)
-        cal.save(p, Report(_FP, {"small|NPU": CellResult(True, 780.0)}))
+        previous = {"small|NPU": CellResult(True, 780.0)}
+        cal.save(p, Report(_FP, previous))
+        skipped = CellResult(False, skipped=True)
+        cpu = CellResult(True, 4800.0)
         measure, _ = _fake_measure(
             {
-                ("small", "NPU"): CellResult(False, skipped=True),
-                ("small", "CPU"): CellResult(True, 4800.0),
+                ("small", "NPU"): skipped,
+                ("small", "CPU"): skipped if skip_cpu else cpu,
             }
         )
         seen = []
@@ -321,9 +327,10 @@ class TestRun:
             measure_fn=measure,
             on_progress=lambda d, t, m, dev, r: seen.append(r.skipped),
         )
-        assert seen == [True, False]
-        assert report.cells["small|NPU"] == CellResult(True, 780.0)
-        assert cal.load(p) == report
+        assert seen == [True, skip_cpu]
+        assert report.cells == ({} if skip_cpu else {"small|CPU": cpu})
+        assert cal.winners(report) == ({} if skip_cpu else {"small": ("CPU", 4800.0)})
+        assert cal.load(p).cells == previous | report.cells
 
     def test_the_report_leaves_out_other_models_stored_cells(self, tmp_path):
         p = _path(tmp_path)
@@ -349,9 +356,11 @@ class TestRun:
         )
         assert seen == [(1, 2, "small", "GPU"), (2, 2, "small", "CPU")]
 
-    def test_cancel_keeps_partial(self, tmp_path):
+    def test_cancel_ranks_only_the_cells_reached(self, tmp_path: Path) -> None:
         p = _path(tmp_path)
-        measure, calls = _fake_measure({("small", "NPU"): CellResult(True, 1.0)})
+        previous = {"small|GPU": CellResult(True, 440.0)}
+        cal.save(p, Report(_FP, previous))
+        measure, calls = _fake_measure({("small", "NPU"): CellResult(True, 780.0)})
         # Cancel after the first cell.
         returned = cal.run(
             ["small"],
@@ -362,9 +371,9 @@ class TestRun:
             measure_fn=measure,
             should_cancel=lambda: len(calls) >= 1,
         )
-        assert set(returned.cells) == {"small|NPU"}  # reported, not a failed run
-        report = cal.load(p)
-        assert set(report.cells) == {"small|NPU"}  # only the pre-cancel cell survived
+        assert set(returned.cells) == {"small|NPU"}
+        assert cal.winners(returned) == {"small": ("NPU", 780.0)}
+        assert cal.load(p).cells == previous | returned.cells
 
     def test_a_cell_that_cannot_be_saved_does_not_end_the_run(self, tmp_path):
         # A full disk or unwritable state dir costs the stored ranking, not the run.

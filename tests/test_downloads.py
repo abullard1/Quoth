@@ -206,21 +206,38 @@ class TestCancel:
         coordinator.start_or_join("base", "CPU")  # forgotten, so this starts afresh
         assert len(fake.calls) == 2
 
-    def test_a_request_during_unwind_restarts_after_it(self):
+    @pytest.mark.parametrize("terminal", ["on_cancelled", "on_error", "on_done"])
+    def test_a_request_during_unwind_hears_only_the_fresh_transfer(
+        self, terminal: str
+    ) -> None:
         # The cancelled worker still deletes its partial on the way out, so a new
         # request must not share it: it gets a fresh transfer once that one ends.
         fake = FakeDownload()
         c = _coord(fake)
-        c.start_or_join("base", "CPU").cancel()
-        done = []
-        c.start_or_join("base", "NPU", on_done=lambda: done.append("done"))
-        assert len(fake.calls) == 1  # waits; does not race the unwinding worker
-        fake.calls[0].on_cancelled()
-        assert len(fake.calls) == 2
-        # The waiting request is the fresh transfer's first, so its device decides.
-        assert (fake.calls[1].model, fake.calls[1].device) == ("base", "NPU")
-        fake.calls[1].on_done()
-        assert done == ["done"]
+        original = c.start_or_join("base", "NPU")
+        [old] = fake.calls
+        old.on_progress("cached")
+        original.cancel()
+        seen = []
+        c.start_or_join(
+            "base",
+            "CPU",
+            on_progress=seen.append,
+            on_done=lambda: seen.append("done"),
+            on_error=seen.append,
+        )
+        old.on_progress("late")
+        assert len(fake.calls) == 1
+        if terminal == "on_error":
+            old.on_error("failed")
+        else:
+            getattr(old, terminal)()
+        assert seen == []
+        _, fresh = fake.calls
+        assert (fresh.model, fresh.device) == ("base", "CPU")
+        fresh.on_progress("fresh")
+        fresh.on_done()
+        assert seen == ["fresh", "done"]
 
     def test_leaving_an_ended_transfer_does_not_touch_a_later_one(self):
         fake = FakeDownload()

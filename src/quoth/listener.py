@@ -12,6 +12,7 @@ from __future__ import annotations
 import selectors
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Container
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -241,6 +242,8 @@ class KeyListener:
         # reconcile drop the devices that cannot send the new one.
         self._filtered_for = self._binding.keycode
         self._lock = threading.Lock()
+        self._callbacks: deque[Callable[[], None]] = deque()
+        self._draining = False
         self._held_source: object | None = None
         self._held_since: float | None = None
         # Sources, by id, whose hotkey release arrives with its press, each with the
@@ -274,9 +277,31 @@ class KeyListener:
         except Exception:
             logger.exception("Hotkey state callback failed")
 
-    def _press(self, source: object = _DIRECT_SOURCE, at: float | None = None) -> None:
+    def _drain_callbacks(self) -> None:
+        """Deliver queued callbacks in state-change order without holding `_lock`."""
+        with self._lock:
+            if self._draining:
+                return
+            self._draining = True
+        try:
+            while True:
+                with self._lock:
+                    if not self._callbacks:
+                        self._draining = False
+                        return
+                    callback = self._callbacks.popleft()
+                callback()
+        except BaseException:
+            with self._lock:
+                self._draining = False
+            raise
+
+    def _press(self, binding: _Binding, source: object, at: float) -> None:
         """Report a press at event time `at`; one that cannot be held is a tap."""
         with self._lock:
+            # A rebind can retire the chord while the device reports its modifiers.
+            if binding is not self._binding:
+                return
             taps = id(source) in self._unholdable
             if taps:
                 self._unholdable[id(source)] = at
@@ -285,17 +310,17 @@ class KeyListener:
                 return
             if self._held_source is not None:
                 return
-            if not taps:
+            if taps:
+                self._callbacks.append(lambda: self._on_press(TAP_TO_TOGGLE))
+            else:
                 self._held_source = source
                 self._held_since = at
+                self._callbacks.append(self._on_press)
         logger.debug("Hotkey down")
-        if taps:
-            self._on_press(TAP_TO_TOGGLE)
-        else:
-            self._on_press()
+        self._drain_callbacks()
 
     def _release(
-        self, source: object = _DIRECT_SOURCE, at: float | None = None
+        self, binding: _Binding, source: object, at: float | None = None
     ) -> None:
         """End the held press: its key went up, or its source stopped reporting it.
 
@@ -304,6 +329,8 @@ class KeyListener:
         and is not reported; a later one that comes in good time clears the mark.
         """
         with self._lock:
+            if binding is not self._binding:
+                return
             pressed_at = self._unholdable.get(id(source))
             cleared = (
                 at is not None
@@ -312,6 +339,7 @@ class KeyListener:
             )
             if cleared:
                 del self._unholdable[id(source)]
+                self._callbacks.append(lambda: self._on_unholdable(False))
             held = self._held_source is source
             if held:
                 self._held_source = None
@@ -324,20 +352,19 @@ class KeyListener:
             )
             if instant:
                 self._unholdable[id(source)] = self._held_since
+                self._callbacks.append(lambda: self._on_unholdable(True))
+            elif held:
+                self._callbacks.append(self._on_release)
         if cleared:
             logger.debug("Hotkey on {} reports releases again", _name(source))
-            self._on_unholdable(False)
-        if not held:
-            return
         if instant:
             logger.info(
                 "Hotkey on {} reports no release; it toggles instead of holding",
                 _name(source),
             )
-            self._on_unholdable(True)
-            return
-        logger.debug("Hotkey up")
-        self._on_release()
+        elif held:
+            logger.debug("Hotkey up")
+        self._drain_callbacks()
 
     def _read_loop(self, devices: list[evdev.InputDevice]) -> None:
         unpublished = list(devices)
@@ -454,7 +481,7 @@ class KeyListener:
                 if binding.keycode not in active or not self._modifiers_active(
                     active, binding
                 ):
-                    self._release(held)
+                    self._release(binding, held)
             except OSError:
                 self._drop_device(held, selector)
         try:
@@ -521,10 +548,11 @@ class KeyListener:
         self._devices.remove(device)
         self._dropped_sources.discard(id(device))
         with self._lock:
-            forgotten = self._unholdable.pop(id(device), False) is not False
-        if forgotten:
-            self._on_unholdable(False)
-        self._release(device)
+            binding = self._binding
+            if self._unholdable.pop(id(device), False) is not False:
+                self._callbacks.append(lambda: self._on_unholdable(False))
+        self._release(binding, device)
+        self._drain_callbacks()
         _close_device(device)
         if deliberate:
             logger.debug("Hotkey device {} retired", device.path)
@@ -549,13 +577,10 @@ class KeyListener:
             elif event.code == ecodes.SYN_REPORT and source_id in self._dropped_sources:
                 self._dropped_sources.remove(source_id)
                 active_keys = _active_keys(source)
-                with self._lock:
-                    held_here = self._held_source is source
-                if held_here and (
-                    binding.keycode not in active_keys
-                    or not self._modifiers_active(active_keys, binding)
+                if binding.keycode not in active_keys or not self._modifiers_active(
+                    active_keys, binding
                 ):
-                    self._release(source)
+                    self._release(binding, source)
             return
         if source_id in self._dropped_sources or event.type != ecodes.EV_KEY:
             return
@@ -563,16 +588,16 @@ class KeyListener:
         if key_event.scancode == binding.keycode:
             if key_event.keystate == evdev.KeyEvent.key_down:
                 if self._modifiers_match(source, binding):
-                    self._press(source, event.timestamp())
+                    self._press(binding, source, event.timestamp())
             elif key_event.keystate == evdev.KeyEvent.key_up:
-                self._release(source, event.timestamp())
+                self._release(binding, source, event.timestamp())
         elif (
             binding.modifier_groups
             and key_event.scancode in binding.required_modifiers
             and key_event.keystate == evdev.KeyEvent.key_up
             and not self._modifiers_match(source, binding)
         ):
-            self._release(source)
+            self._release(binding, source)
 
     def _fail(self) -> None:
         with self._lock:
@@ -624,11 +649,14 @@ class KeyListener:
             self._binding = binding
             forgotten = bool(self._unholdable)
             self._unholdable.clear()
-            held = self._held_source
-        if forgotten:
-            self._on_unholdable(False)
-        if held is not None:
-            self._release(held)
+            held = self._held_source is not None
+            self._held_source = None
+            self._held_since = None
+            if held:
+                self._callbacks.append(self._on_release)
+            if forgotten:
+                self._callbacks.append(lambda: self._on_unholdable(False))
+        self._drain_callbacks()
 
     def stop(self) -> bool:
         """Stop accepting immediately, then wait briefly for the worker to finish.

@@ -6,6 +6,7 @@
 import io
 import itertools
 import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -19,7 +20,6 @@ from quoth.tray import (
     _ID_LANG_BASE,
     _ID_LANGUAGE,
     _ID_MODEL,
-    _ID_MODEL_BASE,
     _ID_QUIT,
     _ID_RECENT,
     _ID_RECENT_BASE,
@@ -32,6 +32,7 @@ from quoth.tray import (
     TrayMenu,
 )
 from tests.support import wait_until
+from tests.support.portal_service import connect
 
 
 def test_symbolic_tray_icons_use_the_freedesktop_base_colour():
@@ -81,23 +82,19 @@ _NO_ARGS = GLib.Variant("()", ())
 
 
 @pytest.fixture
-def host(private_bus, request):
+def host(private_bus: str, request: pytest.FixtureRequest) -> Iterator[SimpleNamespace]:
     """A tray started on a private bus, and what a panel host sees of it.
 
     Yields `tray`, its menu bridge `menu`, `call(path, interface, method, args)`, the
-    `signals` received as (name, args), and `pulses`, the armed pulse timers by source
+    panel `client`, `signals` received and `pulses`, the armed timers by source
     id as (interval_ms, tick); an indirect parametrize passes QuothTray's keyword
     arguments. Only a real connection checks a reply against the declared out
     arguments: GDBus drops one that does not match, and the host never hears back. A
     sender's messages arrive in order, so once a call returns, every signal sent
     before it is in `signals`.
     """
-    flags = (
-        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
-    )
-    service = Gio.DBusConnection.new_for_address_sync(private_bus, flags, None, None)
-    client = Gio.DBusConnection.new_for_address_sync(private_bus, flags, None, None)
+    service = connect(private_bus)
+    client = connect(private_bus)
     menu = _make_menu()
     tray = QuothTray(menu, **getattr(request, "param", {}))
     with patch("quoth.tray.Gio.bus_get_sync", return_value=service):
@@ -149,7 +146,12 @@ def host(private_bus, request):
         patch("quoth.tray.GLib.source_remove", side_effect=pulses.pop),
     ):
         yield SimpleNamespace(
-            tray=tray, menu=menu, call=call, signals=signals, pulses=pulses
+            tray=tray,
+            menu=menu,
+            call=call,
+            signals=signals,
+            pulses=pulses,
+            client=client,
         )
         tray.stop()
     for connection in (service, client):
@@ -513,11 +515,27 @@ class TestMenuEvents:
         wait_until(lambda: host.menu.set_language.called)
         host.menu.set_language.assert_called_once_with("de")
 
-    def test_model_click_sets_that_model(self, host):
-        # models: base(200), small(201)
-        _event(host, _ID_MODEL_BASE + 0, "clicked")
+    def test_a_model_click_keeps_its_target_until_deleted(
+        self, host: SimpleNamespace
+    ) -> None:
+        downloaded = ["base", "small"]
+        host.menu.list_models = downloaded.copy
+        base_id = next(
+            item_id
+            for item_id, props, _ in _children(host, "Model")
+            if props["label"] == "Base"
+        )
+        downloaded.insert(0, "tiny")
+        _event(host, base_id, "clicked")
         wait_until(lambda: host.menu.set_model.called)
         host.menu.set_model.assert_called_once_with("base")
+
+        downloaded.remove("base")
+        host.menu.set_model.reset_mock()
+        _event(host, base_id, "clicked")
+        _event(host, _ID_SETTINGS, "clicked")
+        wait_until(lambda: host.menu.on_settings.called)
+        host.menu.set_model.assert_not_called()
 
     def test_non_clicked_event_is_ignored(self, host):
         # A click's action is queued before the reply, and `call` runs the main loop
@@ -636,6 +654,41 @@ class TestMenuRevision:
         wait_until(lambda: len(host.signals) == 2)
         assert about_to_show(_ID_RECENT)
 
+    @pytest.mark.parametrize("depth", [1, -1])
+    def test_clear_retires_previews_without_refreshing_unchanged_submenus(
+        self, host: SimpleNamespace, depth: int
+    ) -> None:
+        sentinel = "private preview"
+        recent = [RecentDictation(7, sentinel)]
+        host.menu.recent_dictations = lambda: tuple(recent)
+        host.menu.clear_dictations = recent.clear
+        assert sentinel in _labels(_children(host, "Recent dictations"))
+        host.call(*_MENU, "GetLayout", GLib.Variant("(iias)", (0, depth, [])))
+
+        def need_update(item_id: int) -> bool:
+            return host.call(
+                *_MENU, "AboutToShow", GLib.Variant("(i)", (item_id,))
+            ).unpack()[0]
+
+        def assert_no_preview() -> None:
+            assert sentinel not in repr(host.tray._served_layouts)
+            assert sentinel not in repr(host.tray._announced_menu)
+
+        assert_no_preview()
+        assert not need_update(_ID_RECENT)
+        _event(host, _ID_RECENT_CLEAR, "clicked")
+        wait_until(lambda: not recent)
+        host.tray.refresh_menu()
+        wait_until(lambda: host.signals)
+        assert_no_preview()
+        assert _ID_RECENT_BASE + 7 not in host.tray._served_layouts
+        assert need_update(0) == (depth == -1)
+        assert need_update(_ID_RECENT)
+        assert not need_update(_ID_MODEL)
+        assert not need_update(_ID_LANGUAGE)
+        _items(host)
+        assert not need_update(_ID_RECENT)
+
     def test_about_to_show_group_reports_changed_and_missing_ids(self, host):
         host.call(*_MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
         host.menu.get_language = lambda: "de"
@@ -659,12 +712,58 @@ class TestMenuRevision:
         ]
 
 
+_WATCHER = "org.kde.StatusNotifierWatcher"
+
+
+@pytest.fixture
+def watcher(
+    request: pytest.FixtureRequest, private_bus: str
+) -> Callable[[Gio.DBusConnection | None], Gio.DBusMethodInvocation]:
+    """Let a panel take the watcher's name and hold its registration reply."""
+    node = Gio.DBusNodeInfo.new_for_xml(f"""
+        <node><interface name="{_WATCHER}">
+          <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+        </interface></node>
+    """)
+
+    def take_name(
+        connection: Gio.DBusConnection | None = None,
+    ) -> Gio.DBusMethodInvocation:
+        if connection is None:
+            connection = connect(private_bus)
+            request.addfinalizer(lambda: connection.close_sync(None))
+        pending = []
+        item = connection.register_object(
+            "/StatusNotifierWatcher",
+            node.interfaces[0],
+            lambda *args: pending.append(args[-1]),
+            None,
+            None,
+        )
+        owner = Gio.bus_own_name_on_connection(
+            connection,
+            _WATCHER,
+            Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT | Gio.BusNameOwnerFlags.REPLACE,
+            None,
+            None,
+        )
+        request.addfinalizer(lambda: connection.unregister_object(item))
+        request.addfinalizer(lambda: Gio.bus_unown_name(owner))
+        wait_until(lambda: pending)
+        return pending[0]
+
+    return take_name
+
+
 class TestTrayLifecycle:
     @patch("quoth.tray.Gio.bus_watch_name_on_connection")
     @patch("quoth.tray.Gio.bus_get_sync")
     def test_start_registers_objects_and_announces_unique_name(
-        self, mock_get, mock_watch
-    ):
+        self,
+        mock_get: MagicMock,
+        mock_watch: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
         # A Flatpak's D-Bus proxy denies owning `org.kde.StatusNotifierItem-<pid>-N`,
         # so the item is announced under the unique name once the watcher appears.
         conn = MagicMock()
@@ -678,14 +777,26 @@ class TestTrayLifecycle:
         assert mock_watch.call_args.args[1] == "org.kde.StatusNotifierWatcher"
         appeared = mock_watch.call_args.args[3]
         appeared(conn, "org.kde.StatusNotifierWatcher", ":1.7")
-        watcher_call = conn.call_sync.call_args
+        watcher_call = conn.call.call_args
         assert watcher_call.args[:4] == (
-            "org.kde.StatusNotifierWatcher",
+            ":1.7",
             "/StatusNotifierWatcher",
             "org.kde.StatusNotifierWatcher",
             "RegisterStatusNotifierItem",
         )
         assert watcher_call.args[4].unpack() == (":1.42",)
+        assert watcher_call.args[7] > 0
+
+        # The old result can already be queued when the panel changes hands.
+        appeared(conn, _WATCHER, ":1.9")
+        assert watcher_call.args[8].is_cancelled()
+        caplog.set_level("INFO")
+        watcher_call.args[9](conn, MagicMock())
+        assert not caplog.records
+        current = conn.call.call_args
+        conn.call_finish.side_effect = GLib.Error("registration refused")
+        current.args[9](conn, MagicMock())
+        assert "registration refused" in caplog.text
 
     @patch("quoth.tray.Gio.bus_watch_name_on_connection")
     @patch("quoth.tray.Gio.bus_get_sync")
@@ -705,21 +816,43 @@ class TestTrayLifecycle:
         _tray().start()
         assert [r.levelname for r in caplog.records] == ["WARNING"]
 
-    def test_reannounces_when_watcher_owner_reappears(self):
-        # A tray host/panel that restarts after us comes up with an empty item list;
-        # the second owner-appeared must re-register or the icon vanishes for good.
-        conn = MagicMock()
-        conn.get_unique_name.return_value = ":1.42"
-        tray = _tray()
-        tray._conn = conn
-        tray._on_watcher_appeared(conn, "org.kde.StatusNotifierWatcher", ":1.7")
-        tray._on_watcher_appeared(conn, "org.kde.StatusNotifierWatcher", ":1.9")
-        register_calls = [
-            c
-            for c in conn.call_sync.call_args_list
-            if c.args[3] == "RegisterStatusNotifierItem"
-        ]
-        assert len(register_calls) == 2
+    def test_the_watcher_can_read_the_item_before_accepting_registration(
+        self, host: SimpleNamespace, watcher: Callable, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level("INFO")
+        registration = watcher(host.client)
+        assert registration.get_parameters().unpack() == (registration.get_sender(),)
+        reply = host.call(
+            _ITEM[0],
+            "org.freedesktop.DBus.Properties",
+            "GetAll",
+            GLib.Variant("(s)", (_ITEM[1],)),
+        )
+        assert reply.unpack()[0]["Menu"] == _MENU[0]
+        registration.return_value(None)
+        wait_until(lambda: "registered with StatusNotifierWatcher" in caplog.text)
+
+    @pytest.mark.parametrize("stop", [False, True])
+    def test_only_the_live_watcher_can_complete_registration(
+        self,
+        host: SimpleNamespace,
+        watcher: Callable,
+        stop: bool,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level("INFO")
+        old = watcher()
+        current = watcher(host.client)
+        old.return_dbus_error("org.freedesktop.DBus.Error.Failed", "retired panel")
+        if stop:
+            host.tray.stop()
+        current.return_value(None)
+        # The same panel sends both messages, so the reply precedes this round trip.
+        host.call("/", "org.freedesktop.DBus.Peer", "Ping", None)
+        assert "StatusNotifierWatcher not available" not in caplog.text
+        assert caplog.text.count("registered with StatusNotifierWatcher") == (
+            0 if stop else 1
+        )
 
     def test_stop_unregisters_objects_and_watch(self, host):
         with patch(

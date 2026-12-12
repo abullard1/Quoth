@@ -192,8 +192,8 @@ class ShelfPicker[T]:
         # The [meta] name over the filename's label, and the credit. The loader caps and
         # sanitises them and markup stays off, so a shared file cannot spoof or restyle
         # the picker.
-        row = Adw.ActionRow(title=item.meta.name or self._label(item_id))
-        row.set_use_markup(False)
+        row = Adw.ActionRow(use_markup=False)
+        row.set_title(item.meta.name or self._label(item_id))
         if item.meta.author:
             row.set_subtitle(f"by {item.meta.author}")
         self._decorate(row, item_id, item)

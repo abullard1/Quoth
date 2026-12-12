@@ -114,8 +114,7 @@ class _Subscriber:
 class _Transfer:
     """One running download of a model and everyone waiting on it.
 
-    `progress` keeps the latest update so a late joiner can be caught up; `thread` is
-    the worker.
+    `progress` keeps the latest update so a late joiner can catch up.
     """
 
     model: str
@@ -123,7 +122,6 @@ class _Transfer:
     cancel: threading.Event = field(default_factory=threading.Event)
     subscribers: list[_Subscriber] = field(default_factory=list)
     progress: downloader.DownloadProgress | None = None
-    thread: threading.Thread | None = None
 
 
 class Subscription:
@@ -192,7 +190,7 @@ class DownloadCoordinator:
         transfer = _Transfer(model, subscribers[0].device, subscribers=subscribers)
         self._transfers[model] = transfer
         try:
-            transfer.thread = self._download(
+            self._download(
                 self._models_dir,
                 model,
                 transfer.device,
@@ -221,25 +219,29 @@ class DownloadCoordinator:
         if not transfer.subscribers:
             transfer.cancel.set()
 
-    def _on_progress(self, transfer: _Transfer, p) -> None:
-        transfer.progress = p
+    def _on_progress(
+        self, transfer: _Transfer, progress: downloader.DownloadProgress
+    ) -> None:
+        if transfer.cancel.is_set():
+            return
+        transfer.progress = progress
         # Walk a copy, since a callback may join this model again, and guard each so
         # one failing requester does not silence the others.
         for s in list(transfer.subscribers):
             if s.on_progress:
-                guarded(s.on_progress)(p)
+                guarded(s.on_progress)(progress)
 
     def _end(self, transfer: _Transfer, callback: str | None, *args) -> None:
         """Forget the transfer whose worker ended and tell whoever is still waiting.
 
-        After a cancel (`callback` None) the waiting are only requests that arrived
-        while it unwound, and they get a fresh transfer. So does a joiner whose device
-        needs the NPU encoder a finished transfer skipped; it skips what is on disk.
+        A cancel can race a queued success or error. Only new subscribers remain,
+        so they get a fresh transfer, as does a joiner whose device needs an encoder
+        the finished transfer skipped.
         """
         if self._transfers.get(transfer.model) is transfer:
             del self._transfers[transfer.model]
         waiting, transfer.subscribers = transfer.subscribers, []
-        if callback is None:
+        if transfer.cancel.is_set() or callback is None:
             again, waiting = waiting, []
         elif callback == "on_done" and not needs_openvino_encoder(
             transfer.device, transfer.model

@@ -71,7 +71,7 @@ from quoth.hardware import available_devices, fingerprint
 from quoth.keynames import format_key
 from quoth.languages import LANGUAGES, default_from_locale
 from quoth.listener import KeyListener, ListenerState, keyboard_available
-from quoth.models import AVAILABLE_MODELS, ModelManager, model_label
+from quoth.models import ModelManager, model_label
 from quoth.motion import ReducedMotionWatcher
 from quoth.onboarding import OnboardingAssistant
 from quoth.overlay import WaveformPill
@@ -300,6 +300,7 @@ class QuothApp(Adw.Application):
         ]
         Adw.Application.do_startup(self)
         self._model_mgr = ModelManager()
+        self._autostart = autostart.Autostart(self._on_autostart_declined)
         # Stateless, so every service shares one.
         self._scheduler = GLibScheduler()
         # The one owner of model downloads, so a model is never fetched twice at once.
@@ -318,6 +319,7 @@ class QuothApp(Adw.Application):
         self._controller: RecordingController | None = None
         self._listener: KeyListener | None = None
         self._shutting_down = False
+        self._press_mode: str | None = None
         # When the last toggle arrived, whether or not it counted.
         self._last_toggle_at = float("-inf")
         # Devices whose fallback was announced; once per launch is enough.
@@ -573,9 +575,7 @@ class QuothApp(Adw.Application):
             # Setup's choices are fixed now: input and Settings stop waiting for it, so
             # a press during the model load dictates and `on_ready` can open Settings.
             self._onboarding = None
-            autostart.set_enabled(
-                self._config.launch_at_login, self._on_autostart_declined
-            )
+            self._autostart.set_enabled(self._config.launch_at_login)
 
             def activate():
                 try:
@@ -629,7 +629,7 @@ class QuothApp(Adw.Application):
                 languages=LANGUAGES,
                 get_language=lambda: self._config.language,
                 set_language=self._change_language,
-                list_models=self._downloaded_models,
+                list_models=self._model_mgr.list_downloaded,
                 get_model=lambda: self._config.model,
                 set_model=self._change_model,
                 on_settings=self._show_settings,
@@ -826,6 +826,7 @@ class QuothApp(Adw.Application):
             return False
         if state is ListenerState.FAILED:
             # The hotkey can no longer end this dictation.
+            self._press_mode = None
             if self._controller.state is RecordingState.RECORDING:
                 self._controller.stop()
             self._toast_or_notice(
@@ -883,6 +884,10 @@ class QuothApp(Adw.Application):
         the shortcut, and while transcribing it cancels; otherwise `hotkey_action`
         decides.
         """
+        if not pressed:
+            mode, self._press_mode = self._press_mode, None
+            if mode is None:
+                return
         if self._shutting_down:
             return
         if self._onboarding is not None:
@@ -896,7 +901,9 @@ class QuothApp(Adw.Application):
                 logger.debug("Hotkey press while transcribing: cancelling")
                 self._cancel()
             return
-        mode = mode or self._config.mode
+        # Only physical presses have a matching release. A tap can arrive mid-hold.
+        if mode is None:
+            mode = self._press_mode = self._config.mode
         action = hotkey_action(mode, state is RecordingState.RECORDING, pressed)
         logger.debug(
             "Hotkey {}: state={} mode={} -> {}",
@@ -1010,6 +1017,7 @@ class QuothApp(Adw.Application):
 
     def _cancel(self):
         """Cancel recording or transcription, from the shortcut or an overlay click."""
+        self._press_mode = None
         self._controller.cancel()
 
     def _on_audio_level(self, amplitude: float) -> None:
@@ -1698,7 +1706,7 @@ class QuothApp(Adw.Application):
         else:
             logger.debug("Setting changed: {} = {}", name, value)
         if name == "launch_at_login":
-            autostart.set_enabled(value, self._on_autostart_declined)
+            self._autostart.set_enabled(value)
         elif name == "crash_reports":
             crash_reports.set_enabled(value)
             # A stack kept from before consent goes out once it is given.
@@ -1713,8 +1721,6 @@ class QuothApp(Adw.Application):
                 self._sound.shutdown()
         elif name in ("device", "model"):
             self._reconcile_engine()
-            if name == "model" and self._tray:
-                self._tray.refresh_menu()
         elif name == "language":
             if self._tray:
                 self._tray.refresh_menu()
@@ -1770,16 +1776,6 @@ class QuothApp(Adw.Application):
             self._controller.free_context()
 
     # --- Tray quick-switch (Language / Model submenus) ---
-
-    def _downloaded_models(self) -> list[str]:
-        """Return the downloaded model names in catalog order.
-
-        The tray's Model submenu offers only models already on disk, so a switch
-        downloads at most the NPU encoder its device needs.
-        """
-        return [
-            m.name for m in AVAILABLE_MODELS if self._model_mgr.is_downloaded(m.name)
-        ]
 
     def _change_language(self, code: str) -> None:
         """Apply the tray's language choice; the next recording uses it, no reload."""
@@ -1905,6 +1901,7 @@ class QuothApp(Adw.Application):
         """
         logger.info("Quoth shutting down")
         self._shutting_down = True
+        self._press_mode = None
         # The signals' default action again, so one ends a stuck shutdown at once.
         for source in self._signal_sources:
             GLib.source_remove(source)

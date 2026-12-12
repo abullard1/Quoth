@@ -3,6 +3,8 @@
 
 """Tests for `quoth.hotkey_capture`, whose widgets need a display."""
 
+from unittest.mock import ANY, patch
+
 import pytest
 from gi.repository import Gdk, Gtk
 
@@ -186,7 +188,8 @@ def test_keycaps_are_only_as_wide_as_their_keys(display):
         assert keycaps.measure(Gtk.Orientation.HORIZONTAL, -1)[1] == width
 
 
-def test_held_modifiers_show_as_keycaps_as_the_chord_builds(capture):
+@patch("quoth.brand.announce")
+def test_held_modifiers_show_as_keycaps_as_the_chord_builds(announce, capture):
     # All four at once is what a Hyper key sends.
     capture, chosen = capture
     assert _held(capture) == []  # the keyboard, until a key goes down
@@ -201,6 +204,7 @@ def test_held_modifiers_show_as_keycaps_as_the_chord_builds(capture):
         capture._on_key_pressed(None, keyval, keycode, state)
         state |= mask
     assert _held(capture) == ["Ctrl", "Alt", "Shift", "Super"]  # the saved order
+    announce.assert_called_with(ANY, "Ctrl+Alt+Shift+Super")
 
     capture._on_key_released(None, Gdk.KEY_Shift_L, 50, state)
     assert _held(capture) == ["Ctrl", "Alt", "Super"]

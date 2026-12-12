@@ -65,6 +65,10 @@ export WAYLAND_DISPLAY
 WAYLAND_DISPLAY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name 'wayland-*' -type s -printf '%f\n' -quit)
 export SWAYSOCK
 SWAYSOCK=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name 'sway-ipc.*.sock' -print -quit)
+# Headless sway starts with no keyboard seat capability; keep one virtual keyboard
+# attached so GTK binds wl_keyboard before wtype's transient paste chord arrives.
+wtype -s 600000 & pids+=("$!")
+wait_for sh -c 'swaymsg -t get_inputs | jq -e "any(.[]; .type == \"keyboard\")" >/dev/null'
 ln -s "$model" "$XDG_DATA_HOME/quoth/models/ggml-base-q8_0.bin"
 while read -r key value; do
   gsettings set dev.quoth.Quoth "$key" "$value"
@@ -90,16 +94,24 @@ count_matches() {
   count=$(grep -c "$1" "$evidence/quoth.log" || true)
   test "$count" -ge "$2"
 }
+paste_received() {
+  local expected='ask not what your country can do for you ask what you can do for your country'
+  LC_ALL=C tr -cs 'A-Za-z' ' ' < "$1" | grep -Fiq "$expected"
+}
+target_exited() {
+  ! kill -0 "$1" 2>/dev/null
+}
 status=0
 cycle=0
 for target in gtk foot; do
   cycle=$((cycle + 1))
+  output="$evidence/$target.txt"
+  : > "$output"
   if [[ "$target" == gtk ]]; then
-    python -I "$(dirname "$0")/gtk_dictation_target.py" "$evidence/gtk.txt" > "$evidence/gtk.log" 2>&1 &
+    python -I "$(dirname "$0")/gtk_dictation_target.py" "$output" > "$evidence/gtk.log" 2>&1 &
     target_id=dev.quoth.QuothTestTarget
   else
-    touch "$evidence/foot.txt"
-    foot --app-id=quoth-foot nano --saveonexit "$evidence/foot.txt" > "$evidence/foot.log" 2>&1 &
+    foot --app-id=quoth-foot nano --saveonexit "$output" > "$evidence/foot.log" 2>&1 &
     target_id=quoth-foot
   fi
   target_pid=$!
@@ -111,25 +123,29 @@ for target in gtk foot; do
   paplay --device=quoth_fixture "$audio"
   quoth --toggle
   wait_for count_matches 'Chord-sender .* -> exit 0' "$cycle"
-  sleep 1
+  # The chord sender exits before the target finishes reading the clipboard.
+  if [[ "$target" == gtk ]]; then
+    wait_for paste_received "$output" || status=1
+  else
+    # shortcut: nano saves on exit, drop the grace period when its buffer is observable.
+    sleep 1
+  fi
   grim "$evidence/$target.png"
   if [[ "$target" == gtk ]]; then
     swaymsg "[app_id=\"$target_id\"] kill" >/dev/null
   else
     wtype -M ctrl -k x -m ctrl
   fi
+  if ! wait_for target_exited "$target_pid"; then
+    echo "$target did not exit" >&2
+    kill -KILL "$target_pid" 2>/dev/null || true
+    exit 1
+  fi
   wait "$target_pid"
-  if ! python - "$evidence/$target.txt" <<'PY'
-import re
-import sys
-from pathlib import Path
-text = Path(sys.argv[1]).read_text()
-normalized = " ".join(re.findall(r"[a-z]+", text.lower()))
-expected = "ask not what your country can do for you ask what you can do for your country"
-print(f"{Path(sys.argv[1]).name}: {text!r}")
-assert expected in normalized, "dictation did not reach the target"
-PY
-  then status=1; fi
+  if ! paste_received "$output"; then
+    echo "Dictation did not reach $target" >&2
+    status=1
+  fi
 done
 quoth --quit
 exit "$status"

@@ -390,7 +390,7 @@ class BenchmarkDialog(Adw.Dialog):
         self.set_title("Benchmark failed" if report is None else "Benchmark complete")
         self._stack.set_visible_child_name("result")
         if not self._result_announced:
-            self._verdict.announce(verdict, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+            brand.announce(self._verdict, verdict)
             self._result_announced = True
 
     def _result_row(

@@ -306,6 +306,4 @@ class OptimizePage:
         self._result_title.set_label(title)
         self._result_description.set_label(description)
         self._stack.set_visible_child_name("result")
-        self._result_title.announce(
-            f"{title}. {description}", Gtk.AccessibleAnnouncementPriority.MEDIUM
-        )
+        brand.announce(self._result_title, f"{title}. {description}")

@@ -8,6 +8,7 @@ fake engine and fake downloads.
 """
 
 import types
+from collections.abc import Callable
 from unittest.mock import ANY, Mock, patch
 
 import pytest
@@ -24,7 +25,13 @@ from quoth.try_it import (
     demo_device,
     outcome,
 )
-from tests.support import FakeModelManager, FakeScheduler, fake_engine, wait_until
+from tests.support import (
+    FakeModelManager,
+    FakeScheduler,
+    button,
+    fake_engine,
+    wait_until,
+)
 
 
 class _Subscription:
@@ -77,6 +84,19 @@ class _Download:
         return None
 
 
+def _guided_engine(first_level: float | None = None) -> Mock:
+    engine = fake_engine(first_level)
+    engine.accept = True
+
+    def begin_take(*, on_interrupted: Callable[[], None] | None = None) -> bool:
+        if engine.accept:
+            engine.interrupt = on_interrupted
+        return engine.accept
+
+    engine.begin_take = Mock(side_effect=begin_take)
+    return engine
+
+
 def _page(
     *,
     downloaded=True,
@@ -92,7 +112,7 @@ def _page(
         Config(),
         FakeModelManager(ggml=downloaded),
         list(devices),
-        engine=engine or fake_engine(),
+        engine=engine or _guided_engine(),
         downloads=downloads or _Downloads(),
         motion_enabled=False,
         on_success=on_success,
@@ -180,9 +200,14 @@ class TestVisibility:
         assert _VISIBLE[Step.MODEL_MISSING] == frozenset({"button"})
         assert _BUTTON_LABEL[Step.MODEL_MISSING] == "Retry download"
 
-    def test_mic_failure_offers_nothing_to_operate(self):
-        # No working capture path, so every control would be a dead end.
-        assert _VISIBLE[Step.MIC_FAILED] == frozenset()
+    def test_mic_failure_offers_a_retry_without_recording(self):
+        assert _VISIBLE[Step.MIC_FAILED] == frozenset({"button"})
+        assert _BUTTON_LABEL[Step.MIC_FAILED] == "Retry"
+        assert _HEADER[Step.MIC_FAILED] == (
+            "Couldn't get microphone audio",
+            "Quoth may be busy or your microphone may be unavailable. Try again, "
+            "or finish setup and check your microphone in Settings.",
+        )
 
 
 class TestLayout:
@@ -278,7 +303,7 @@ def test_download_retry_restores_the_ready_presentation(display):
     from quoth.try_it import TryItPage
 
     downloads = _Downloads()
-    engine = fake_engine()
+    engine = _guided_engine()
     page = TryItPage(
         Config(),
         FakeModelManager(ggml=False),
@@ -317,7 +342,7 @@ def test_download_retry_restores_the_ready_presentation(display):
 
 
 def test_successful_revisit_stays_inert_until_retry(display):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     downloads = _Downloads()
     page = _page(downloads=downloads, engine=engine)
     page.start()
@@ -344,7 +369,7 @@ def test_successful_revisit_stays_inert_until_retry(display):
 
 
 def test_takes_transcribe_on_the_demo_device(display):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine, devices=("CPU", "GPU", "NPU"))
     page.start()
     page._button.emit("clicked")
@@ -354,13 +379,13 @@ def test_takes_transcribe_on_the_demo_device(display):
 
 
 def test_a_tap_as_the_button_retires_leaves_the_take_alone(display):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine)
     page.start()
     for _ in range(3):
         page._button.emit("clicked")
     assert page._step is Step.TRANSCRIBING
-    engine.begin_take.assert_called_once_with()
+    engine.begin_take.assert_called_once_with(on_interrupted=ANY)
     engine.end_take.assert_called_once_with("CPU", ANY)
     engine.on_text("hello")
     assert page._step is Step.SUCCESS
@@ -368,7 +393,7 @@ def test_a_tap_as_the_button_retires_leaves_the_take_alone(display):
 
 
 def test_failed_take_retries_on_the_open_meter(display):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine)
     page.start()
     page._button.emit("clicked")
@@ -383,7 +408,7 @@ def test_failed_take_retries_on_the_open_meter(display):
 
 
 def test_a_heard_take_with_no_words_is_unclear_not_quiet(display):
-    engine = fake_engine()
+    engine = _guided_engine()
     page = _page(engine=engine)
     page.start()
     page._button.emit("clicked")
@@ -410,7 +435,7 @@ def test_download_progress_replaces_the_waiting_status(display):
 
 
 def test_success_retry_keeps_capture_setup_failure_passable(display):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine)
     page.start()
     page._button.emit("clicked")
@@ -422,6 +447,12 @@ def test_success_retry_keeps_capture_setup_failure_passable(display):
     page._button.emit("clicked")
     assert page._step is Step.MIC_FAILED
     assert page._live is False
+    engine.unavailable = False
+    retry = button(page.content, _BUTTON_LABEL[Step.MIC_FAILED])
+    retry.emit("clicked")
+    assert engine.watchers == {page}
+    assert retry.get_label() == _BUTTON_LABEL[Step.READY]
+    page.stop()
 
 
 def test_stop_leaves_prefetch_running_and_ignores_hidden_completion(display):
@@ -450,7 +481,7 @@ def test_stop_leaves_prefetch_running_and_ignores_hidden_completion(display):
 
 
 def test_stop_cancels_the_take_and_drops_late_transcription(display, monkeypatch):
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     successes = []
     page = _page(
         engine=engine,
@@ -481,7 +512,7 @@ def test_stop_cancels_the_take_and_drops_late_transcription(display, monkeypatch
 
 def test_stop_outside_a_take_cancels_nothing(display):
     # The engine is the app's: leaving the step must not touch work it did not start.
-    engine = fake_engine()
+    engine = _guided_engine()
     page = _page(engine=engine)
     page.start()
     page.stop()
@@ -489,7 +520,7 @@ def test_stop_outside_a_take_cancels_nothing(display):
 
 
 def test_synchronous_first_level_does_not_arm_a_watchdog(display):
-    page = _page(engine=fake_engine(first_level=0.5))
+    page = _page(engine=_guided_engine(first_level=0.5))
     with patch("quoth.try_it.GLib.timeout_add") as timeout_add:
         page.start()
     assert page._heard is True
@@ -510,6 +541,73 @@ def test_a_mic_that_starts_after_the_watchdog_recovers(display):
     assert page._step is Step.READY
     assert "button" in _VISIBLE[page._step]
     page.stop()
+
+
+@pytest.mark.parametrize("early_stop", [False, True])
+def test_missing_levels_cancel_the_take_without_decoding(display, early_stop: bool):
+    engine = _guided_engine()
+    page = _page(engine=engine)
+    with patch("quoth.try_it._MIC_TIMEOUT_MS", 1):
+        page.start()
+        action = button(page.content, _BUTTON_LABEL[Step.READY])
+        action.emit("clicked")
+        if early_stop:
+            action.emit("clicked")
+        else:
+            wait_until(lambda: action.get_label() == _BUTTON_LABEL[Step.MIC_FAILED])
+    assert action.get_label() == _BUTTON_LABEL[Step.MIC_FAILED]
+    assert action.get_parent().get_reveal_child()
+    engine.end_take.assert_not_called()
+    engine.cancel.assert_called_once_with()
+    page.push_level(0.0)
+    assert action.get_label() == _BUTTON_LABEL[Step.READY]
+    page.stop()
+
+
+def test_a_zero_level_during_recording_proves_delivery(display):
+    engine = _guided_engine()
+    page = _page(engine=engine)
+    page.start()
+    action = button(page.content, _BUTTON_LABEL[Step.READY])
+    action.emit("clicked")
+    page.push_level(0.0)
+    action.emit("clicked")
+    engine.on_text("")
+    assert action.get_label() == _BUTTON_LABEL[Step.QUIET]
+    engine.cancel.assert_not_called()
+    page.stop()
+
+
+def test_an_interrupted_take_needs_a_fresh_level_to_recover(display):
+    engine = _guided_engine(first_level=0.4)
+    page = _page(engine=engine)
+    page.start()
+    action = button(page.content, _BUTTON_LABEL[Step.READY])
+    action.emit("clicked")
+    engine.interrupt()
+    assert action.get_label() == _BUTTON_LABEL[Step.MIC_FAILED]
+    page.push_level(0.0)
+    assert action.get_label() == _BUTTON_LABEL[Step.READY]
+    page.stop()
+    engine.cancel.assert_not_called()
+
+
+@pytest.mark.parametrize("recording", [False, True])
+def test_leaving_before_the_first_level_retires_the_watchdog(display, recording: bool):
+    engine = _guided_engine()
+    page = _page(engine=engine)
+    with (
+        patch("quoth.try_it.GLib.timeout_add", return_value=42),
+        patch("quoth.try_it.GLib.source_remove") as remove,
+    ):
+        page.start()
+        if recording:
+            button(page.content, _BUTTON_LABEL[Step.READY]).emit("clicked")
+        remove.assert_not_called()
+        page.stop()
+        remove.assert_called_once_with(42)
+    assert not engine.watchers
+    assert engine.cancel.called is recording
 
 
 def test_live_motion_change_reaches_views_and_native_revealers(display):
@@ -542,10 +640,10 @@ def test_the_pill_alone_shows_the_real_level(display, monkeypatch):
     assert page._revealers["pill"].get_child() is page._pill
 
 
-def test_terminal_result_is_announced_once(display):
-    engine = fake_engine()
+@patch("quoth.brand.announce")
+def test_terminal_result_is_announced_once(announce, display):
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine)
-    page.content.announce = Mock()
     page.start()
     page._button.emit("clicked")
     page._button.emit("clicked")
@@ -553,16 +651,14 @@ def test_terminal_result_is_announced_once(display):
     engine.on_text("hello")
     engine.on_text("late duplicate")
 
-    page.content.announce.assert_called_once_with(
-        "Dictation complete: hello", Gtk.AccessibleAnnouncementPriority.MEDIUM
-    )
+    announce.assert_called_once_with(page.content, "Dictation complete: hello")
     page.stop()
 
 
 def test_a_returning_button_takes_back_the_focus(display):
     # Transcribing retires the focused button, and GTK moves the focus up to the
     # scroller around the page, as in onboarding.
-    engine = fake_engine()
+    engine = _guided_engine(first_level=0.0)
     page = _page(engine=engine)
     window = Gtk.Window(child=Gtk.ScrolledWindow(child=page.content))
     window.present()
@@ -582,14 +678,14 @@ def test_a_returning_button_takes_back_the_focus(display):
 
 
 @pytest.mark.parametrize("failure", [Step.MODEL_MISSING, Step.MIC_FAILED])
-def test_a_failure_is_read_out(display, failure):
-    # Nothing on a failure step takes the focus, so its heading is announced.
+@patch("quoth.brand.announce")
+def test_a_failure_is_read_out(announce, display, failure):
+    # The retry button alone does not tell a screen reader what went wrong.
     downloads = _Downloads()
-    engine = fake_engine()
-    engine.begin_take.return_value = False
+    engine = _guided_engine()
+    engine.accept = False
     missing = failure is Step.MODEL_MISSING
     page = _page(downloaded=not missing, downloads=downloads, engine=engine)
-    page.content.announce = Mock()
     page.start()
     if missing:
         downloads.calls[0]["on_error"]("offline")
@@ -597,20 +693,35 @@ def test_a_failure_is_read_out(display, failure):
         page._button.emit("clicked")
 
     assert page._step is failure
-    page.content.announce.assert_called_once_with(
-        ". ".join(_HEADER[failure]), Gtk.AccessibleAnnouncementPriority.MEDIUM
-    )
+    announce.assert_called_once_with(page.content, ". ".join(_HEADER[failure]))
     page.stop()
 
 
 @pytest.mark.parametrize(("idle", "cause"), [(True, "microphone"), (False, "engine")])
-def test_a_microphone_that_cannot_start_is_a_mic_failure(display, caplog, idle, cause):
-    engine = fake_engine()
-    engine.begin_take.return_value = False
+def test_a_refused_take_retries_without_canceling_another_owner(
+    display, caplog, idle, cause
+):
+    engine = _guided_engine()
+    engine.accept = False
     engine.is_idle = idle
     page = _page(engine=engine)
     page.start()
-    page._button.emit("clicked")
-    assert page._step is Step.MIC_FAILED
+    page.push_level(0.2)
+    action = button(page.content, _BUTTON_LABEL[Step.READY])
+    action.emit("clicked")
+    assert action.get_label() == _BUTTON_LABEL[Step.MIC_FAILED]
+    assert action.get_parent().get_reveal_child()
     [warning] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert warning.startswith(f"Demo take did not start ({cause} ")
+
+    engine.accept = True
+    with patch("quoth.try_it._MIC_TIMEOUT_MS", 1):
+        action.emit("clicked")
+        assert action.get_label() == _BUTTON_LABEL[Step.READY]
+        wait_until(lambda: action.get_label() == _BUTTON_LABEL[Step.MIC_FAILED])
+    action.emit("clicked")
+    page.push_level(0.0)
+    action.emit("clicked")
+    assert action.get_label() == _BUTTON_LABEL[Step.RECORDING]
+    engine.cancel.assert_not_called()
+    page.stop()

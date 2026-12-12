@@ -6,7 +6,7 @@
 These build real widgets, so they need a display.
 """
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -527,28 +527,25 @@ def test_manual_shortcut_confirmation_survives_back_navigation(assistant_factory
     assert assistant._shortcut_status.get_label().startswith("Shortcut detected.")
 
 
-def test_a_detected_shortcut_is_read_out(assistant_factory):
-    from gi.repository import Gtk
-
+@patch("quoth.brand.announce")
+def test_a_detected_shortcut_is_read_out(announce, assistant_factory):
     assistant = assistant_factory(
         portal_shortcuts=FakePortalShortcuts(status="unavailable")
     )
     assistant._advance()
     assistant._advance()
-    assistant._shortcut_status.announce = Mock()
     assistant.notify_toggle_detected()
     assistant.notify_toggle_detected()
-    assistant._shortcut_status.announce.assert_called_once_with(
+    announce.assert_called_once_with(
+        assistant._shortcut_status,
         "Shortcut detected. You're ready to dictate.",
-        Gtk.AccessibleAnnouncementPriority.MEDIUM,
     )
 
 
+@patch("quoth.brand.announce")
 def test_copy_and_keyboard_settings_feedback_is_read_out(
-    assistant_factory, monkeypatch
+    announce, assistant_factory, monkeypatch
 ):
-    from gi.repository import Gtk
-
     from quoth import shortcut_setup
 
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "COSMIC")
@@ -561,16 +558,14 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
     assistant._advance()
     status = assistant._shortcut_status
     assert status.get_visible() and status.get_label().startswith("Waiting:")
-    status.announce = Mock()
-    medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
 
     assistant._copy("quoth --toggle")
     copied = "Copied. Follow the steps above to bind it."
     assert status.get_label() == copied
-    status.announce.assert_called_once_with(copied, medium)
+    announce.assert_called_once_with(status, copied)
 
     # The one button copies the command before the settings open.
-    status.announce.reset_mock()
+    announce.reset_mock()
     assistant._win.get_clipboard().set("something else")
     assistant._on_open_keyboard_settings(None)
     assert clipboard_text(assistant._win) == shortcut_setup.TOGGLE_COMMAND
@@ -579,13 +574,13 @@ def test_copy_and_keyboard_settings_feedback_is_read_out(
         "test it."
     )
     assert status.get_label() == opened
-    status.announce.assert_called_once_with(opened, medium)
+    announce.assert_called_once_with(status, opened)
 
-    status.announce.reset_mock()
+    announce.reset_mock()
     failures[0]()
     failed = shortcut_setup.KEYBOARD_SETTINGS_FAILED_MSG
     assert status.get_label() == failed
-    status.announce.assert_called_once_with(failed, medium)
+    announce.assert_called_once_with(status, failed)
 
     # A launcher that fails once the key works leaves the confirmation standing.
     assistant.notify_toggle_detected()
@@ -684,14 +679,16 @@ def test_microphone_failure_keeps_the_trial_skippable(assistant):
     assert skip is not None and skip.get_sensitive()
 
 
-def test_successful_trial_changes_skip_to_continue(assistant):
-    assistant._model_mgr.is_downloaded = lambda _model: True
+def test_successful_trial_changes_skip_to_continue(assistant_factory):
+    engine = fake_engine(first_level=0.0)
+    engine.begin_take = lambda *, on_interrupted=None: True
+    assistant = assistant_factory(engine=engine)
     page = assistant._build_try_it()
     assistant._try_it.start()
 
     assistant._try_it._button.emit("clicked")
     assistant._try_it._button.emit("clicked")
-    assistant._engine.on_text("hello from Quoth")
+    engine.on_text("hello from Quoth")
 
     assert button(page, "Continue") is not None
     assert button(page, "Skip for now") is None
@@ -1002,9 +999,10 @@ class TestShortcutDemo:
         from quoth.listener import scancode_for_key_name
 
         assistant._nav.push(assistant._build_shortcut_native())
-        keycode = scancode_for_key_name(assistant._config.hotkey) + 8
+        original = assistant._config.hotkey
 
-        def press(down: bool) -> str:
+        def press(down: bool, key: str = original) -> str:
+            keycode = scancode_for_key_name(key) + 8
             if down:
                 assistant._on_shortcut_key_pressed(None, 0, keycode, 0)
             else:
@@ -1027,18 +1025,65 @@ class TestShortcutDemo:
         assistant._on_hotkey_chosen("KEY_F14")
         assert assistant._shortcut_lead.get_label() == "Hold it now."
 
-    def test_the_demo_reads_out_each_answer_to_the_key(self, assistant, press):
-        from gi.repository import Gtk
+    @pytest.mark.parametrize("change", ["hotkey", "mode", "deactivation"])
+    def test_a_hold_invalidated_before_release_starts_cleanly_next_time(
+        self, assistant, app, press, change: str
+    ):
+        from quoth.hotkey_capture import MODE_LABELS
 
+        [window] = app.get_windows()
+        settings = Config()
+        settings.mode = "push-to-hold"
+        assert press(True).startswith("Listening")
+        if change == "hotkey":
+            settings.hotkey = "KEY_F14"
+            assert _label(window, "F14")
+        elif change == "mode":
+            settings.mode = "tap-to-toggle"
+            assert button(window, MODE_LABELS[settings.mode]).get_active()
+        else:
+            cap_before = assistant._keycaps.get_first_child()
+            with patch.object(window, "is_active", return_value=False):
+                window.notify("is-active")
+            assert assistant._keycaps.get_first_child() is cap_before
+
+        prompt = "Tap it now." if change == "mode" else "Hold it now."
+        assert _label(window, prompt)
+        assert press(False) == prompt  # the orphaned release
+        assert press(True, settings.hotkey).startswith("Listening")
+        response = press(False, settings.hotkey)
+        if change == "mode":
+            assert response.startswith("Listening")
+            response = press(True)
+        assert response.startswith("That's it")
+
+    @pytest.mark.parametrize("finish", [False, True])
+    def test_the_shortcut_stops_following_settings_on_close_or_finish(
+        self, assistant, app, press, finish: bool
+    ):
+        [window] = app.get_windows()
+        settings = Config()
+        settings.mode = "push-to-hold"
+        lead = _label(window, "Hold it now.")
+        assert lead is not None
+        if finish:
+            assistant._finish()
+        else:
+            window.close()
+        settings.mode = "tap-to-toggle"
+        assert lead.get_label() == "Hold it now."
+
+    @patch("quoth.brand.announce")
+    def test_the_demo_reads_out_each_answer_to_the_key(
+        self, announce, assistant, press
+    ):
         assistant._config.mode = "tap-to-toggle"
-        assistant._shortcut_lead.announce = Mock()
         heard = press(True)
         press(False)
         done = press(True)
-        medium = Gtk.AccessibleAnnouncementPriority.MEDIUM
-        assert assistant._shortcut_lead.announce.call_args_list == [
-            ((heard, medium),),
-            ((done, medium),),
+        assert announce.call_args_list == [
+            ((assistant._shortcut_lead, heard),),
+            ((assistant._shortcut_lead, done),),
         ]
 
     def test_hold_listens_until_the_key_is_let_go(self, assistant, press):

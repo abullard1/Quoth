@@ -212,12 +212,54 @@ class TestClipboardBackend:
             "primary": b"old prim",
         }
 
-    def test_never_restores_a_selection_it_could_not_read(self):
-        # A failed read is not an empty selection: clearing it would lose its contents.
+    def test_an_unreadable_clipboard_stops_the_paste_before_any_write(self) -> None:
         board = FakeClipboard(b"unread", b"old prim")
         board.failed_reads["clipboard"] = 1
-        assert self._inject(board, "Hello") is InjectionResult.SUCCESS
-        assert board.selections == {"clipboard": b"Hello", "primary": b"old prim"}
+        assert self._inject(board) is InjectionResult.FAILED
+        assert board.selections == {"clipboard": b"unread", "primary": b"old prim"}
+        assert all(
+            call[0] == "wl-paste" and "--primary" not in call for call in board.calls
+        )
+
+    def test_an_unreadable_primary_skips_the_chord_and_keeps_the_clipboard(
+        self,
+    ) -> None:
+        board = FakeClipboard(b"old clip", b"unread")
+        board.failed_reads["primary"] = 1
+        assert self._inject(board, "Hello") is InjectionResult.CLIPBOARD_ONLY
+        assert board.pasted == []
+        assert board.selections == {"clipboard": b"Hello", "primary": b"unread"}
+        assert not any(
+            call[0] == "wl-copy" and "--primary" in call for call in board.calls
+        )
+        assert not any(call[0] == "ydotool" for call in board.calls)
+
+    @pytest.mark.parametrize("failure", ["read", "write"])
+    def test_a_failed_restore_warns_without_logging_selection_contents(
+        self, failure: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def fail_restore(board: FakeClipboard) -> None:
+            if failure == "read":
+                board.failed_reads["clipboard"] = 1
+            else:
+                board.fail_clipboard_write = True
+
+        caplog.set_level("DEBUG")
+        board = FakeClipboard(b"private copy", b"private primary")
+        board.on_paste = fail_restore
+        assert self._inject(board, "private dictation") is InjectionResult.SUCCESS
+        assert board.selections == {
+            "clipboard": b"private dictation",
+            "primary": b"private primary",
+        }
+        assert "private" not in caplog.text
+        assert "Restored the clipboard selection" not in caplog.messages
+        assert "Restored the primary selection" in caplog.messages
+        assert any(
+            record.levelname == "WARNING"
+            and "restore the clipboard selection" in record.getMessage()
+            for record in caplog.records
+        )
 
     def test_non_utf8_selection_round_trips(self):
         board = FakeClipboard(b"caf\xe9 \xff\xfe", b"\r\nline")

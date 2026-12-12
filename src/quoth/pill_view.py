@@ -765,7 +765,6 @@ class OrbView(Gtk.DrawingArea):
         self._motion = True
         self._viewports: tuple[Gtk.Viewport, ...] = ()
         self._expanders: tuple[Gtk.Widget, ...] = ()
-        self._in_viewport = True
         self._last_frame_us: int | None = None
         self._physics_acc = 0.0
         self._tick_id: int | None = None
@@ -823,7 +822,6 @@ class OrbView(Gtk.DrawingArea):
             parent = parent.get_parent()
         self._viewports = tuple(ancestors)
         self._expanders = tuple(expanders)
-        self._in_viewport = self._intersects_viewports()
         self._last_frame_us = None
         self._physics_acc = 0.0
         self._sync_tick()
@@ -878,8 +876,7 @@ class OrbView(Gtk.DrawingArea):
         self._physics_acc += frame_dt(self._last_frame_us, now_us)
         self._last_frame_us = now_us
         if self._physics_acc >= _ORB_PHYSICS_INTERVAL_S:
-            self._in_viewport = self._intersects_viewports()
-            if self._in_viewport:
+            if self._intersects_viewports():
                 if self._director is not None:
                     self._orb.set_params(
                         self._director.update(

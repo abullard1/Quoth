@@ -103,16 +103,15 @@ DOWNLOAD_ERRORS = (
 def failure_reason(error: Exception) -> str:
     """Name a fetch failure for the log without urllib's text for it.
 
-    That text can echo a malformed proxy setting, password and all, as a host or port.
+    Even a nested OS error can echo a proxy password or a signed URL.
     """
     name = type(error).__name__
     if isinstance(error, urllib.error.HTTPError):
         return f"{name}: {error.code}"
-    if isinstance(error, urllib.error.URLError):
-        reason = error.reason
-        return f"{name}: {reason}" if isinstance(reason, OSError) else name
-    if isinstance(error, OSError) and error.errno is not None:
-        return f"{name}: {error}"  # an errno and maybe a path, never a URL
+    if isinstance(error, urllib.error.URLError) and isinstance(error.reason, OSError):
+        return f"{name}: {type(error.reason).__name__}"
+    if isinstance(error, OSError) and isinstance(error.errno, int):
+        return f"{name}: [Errno {error.errno}] {os.strerror(error.errno)}"
     if isinstance(error, (IncompleteDownloadError, IntegrityError)):
         return f"{name}: {error}"  # written here, from names, sizes and hashes
     return name
@@ -235,14 +234,14 @@ def _fetch_one(
     progress: "_ProgressSpan",
     require: bool,
     cancel: threading.Event,
-):
+) -> None:
     """Download one file to a temp path (resumably), verify, then move it into place.
 
     A network fault or HTTP error leaves the `.tmp` partial for a later attempt to
     resume via Range. Any other failure, such as a cancel, a bad checksum or a full
     disk, discards it.
     """
-    logger.debug("Fetching {} from {} (verify_required={})", name, url, require)
+    logger.debug("Fetching {} (verify_required={})", name, require)
     if not sha256:
         if require:
             raise IntegrityError(
@@ -266,18 +265,16 @@ def _fetch_one(
         atomic_write.sync_directory(dest.parent)
     except _TRANSIENT_ERRORS as e:
         logger.debug(
-            "Fetch failed for {} ({}): {}; partial kept to resume",
+            "Fetch failed for {}: {}; partial kept to resume",
             name,
-            url,
             failure_reason(e),
         )
         e.add_note(name)
         raise
     except Exception as e:
         logger.debug(
-            "Fetch aborted for {} ({}): {}; discarding partial",
+            "Fetch aborted for {}: {}; discarding partial",
             name,
-            url,
             failure_reason(e),
         )
         tmp.unlink(missing_ok=True)
@@ -401,13 +398,12 @@ class _Manifest:
         return self._data.get(name)
 
 
-def _verify(path: Path, expected_sha256: str, name: str):
+def _verify(path: Path, expected_sha256: str, name: str) -> None:
     """Raise IntegrityError unless the file's SHA-256 matches the manifest."""
     actual = _sha256(path)
     if actual.lower() != expected_sha256.lower():
-        raise IntegrityError(
-            f"{name}: SHA-256 mismatch (expected {expected_sha256}, got {actual})"
-        )
+        # The manifest can supply arbitrary text in place of a hash.
+        raise IntegrityError(f"{name}: SHA-256 mismatch (got {actual})")
     logger.debug("Verified {} ({})", name, actual)
 
 
@@ -457,7 +453,7 @@ def _download_file(
     dest: Path,
     on_progress: Callable[[int, int, float], None] | None,
     cancel: threading.Event,
-):
+) -> None:
     """Stream one file to `dest`, resuming a partial `.tmp` via Range when supported.
 
     Reports `(downloaded, total, bytes_per_sec)` at most every `_PROGRESS_INTERVAL_S`.
@@ -465,7 +461,11 @@ def _download_file(
     (a dropped connection), or `DownloadCancelled` if `cancel` is set mid-stream.
     """
     have = dest.stat().st_size if dest.exists() else 0
-    response, resuming = _open_ranged(url, have)
+    try:
+        response, resuming = _open_ranged(url, have)
+    except ValueError:
+        # urllib includes malformed URLs in ValueError, which the worker traces.
+        raise http.client.InvalidURL("Invalid download URL") from None
     with response:
         if not resuming:
             if have:

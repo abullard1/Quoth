@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, call, create_autospec, patch
 import pytest
 from gi.repository import Gdk, Gio, GLib
 
-from quoth import ipc
+from quoth import autostart, ipc
 from quoth.accel import BackendResolution
 from quoth.benchmark_dialog import BenchmarkDialog
 from quoth.config import Config
@@ -67,6 +67,7 @@ def _make_app():
     app._controller.context_status = None
     app._listener = create_autospec(KeyListener, instance=True)
     app._shutting_down = False
+    app._press_mode = None
     app._last_toggle_at = float("-inf")
     app._noted_fallbacks = set()
     app._paste_failures_explained = set()
@@ -78,6 +79,7 @@ def _make_app():
     app._input_live = True
     app._sound = create_autospec(SoundPlayer, instance=True)
     app._config = Config()
+    app._autostart = autostart.Autostart(app._on_autostart_declined)
     app._config.model = "base"
     # Notifications need a real GApplication; mock them so state-change tests
     # exercise the gating, not the GTK plumbing.
@@ -198,8 +200,8 @@ class TestListenerLifecycle:
             )
 
     def test_a_rebind_before_the_marking_report_leaves_no_notice(self):
-        # The read thread reports a marking after its lock; a rebind on the main
-        # thread can clear the mark and queue its own report first.
+        # The listener keeps marking reports in order, and the main-loop handler
+        # still re-checks live state so a stale True after rebind posts no notice.
         from evdev import InputEvent, ecodes
 
         app = _make_app()
@@ -211,16 +213,16 @@ class TestListenerLifecycle:
             app._listener._accepting = True
         keyboard = object()
 
-        def rebind_first(marked):
+        def rebind_during_report(marked):
             if marked:
                 app._listener.rebind("KEY_F13")
             reports.append(marked)
 
-        app._listener._on_unholdable = rebind_first
+        app._listener._on_unholdable = rebind_during_report
         for usec, value in ((0, 1), (3_000, 0)):
             event = InputEvent(0, usec, ecodes.EV_KEY, ecodes.KEY_PAUSE, value)
             app._listener._handle_event(event, keyboard)
-        assert reports == [False, True]
+        assert reports == [True, False]
         for marked in reports:
             app._on_unholdable_hotkey(marked)
 
@@ -1515,12 +1517,12 @@ class TestActivation:
         app._config.launch_at_login = True
         with (
             patch("quoth.app.OnboardingAssistant", autospec=True) as assistant,
-            patch("quoth.app.autostart.set_enabled") as write,
+            patch.object(app._autostart, "set_enabled") as write,
         ):
             app._show_onboarding()
             write.assert_not_called()
             assistant.call_args.kwargs["on_complete"](MagicMock())
-        write.assert_called_once_with(True, app._on_autostart_declined)
+        write.assert_called_once_with(True)
 
     def test_onboarding_hands_over_once_the_engine_is_free(self):
         app = _make_app()
@@ -1534,7 +1536,7 @@ class TestActivation:
         assert kwargs["start_benchmark"] == app._start_benchmark
         ready = MagicMock()
         assert app._onboarding is not None
-        with patch("quoth.app.autostart.set_enabled"):
+        with patch.object(app._autostart, "set_enabled"):
             kwargs["on_complete"](ready)
         # Finished setup no longer holds input or Settings; its window closes once the
         # startup load ends.
@@ -1563,7 +1565,7 @@ class TestActivation:
         app._finish_activation = MagicMock(side_effect=finish)
         with (
             patch("quoth.app.OnboardingAssistant", autospec=True) as assistant,
-            patch("quoth.app.autostart.set_enabled"),
+            patch.object(app._autostart, "set_enabled"),
         ):
             app._show_onboarding()
             assistant.call_args.kwargs["on_complete"](MagicMock())
@@ -2013,14 +2015,39 @@ class TestAutostartDeclined:
         notification.assert_called_once_with(title)
         app.send_notification.assert_called_once()
 
+    def test_only_the_latest_launch_request_can_switch_the_setting_off(
+        self, live_config, fake_portal, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = _make_app()
+        app._notice = MagicMock()
+        client = fake_portal.client()
+        monkeypatch.setattr(autostart.environment, "in_flatpak", lambda: True)
+        monkeypatch.setattr(autostart.Gio, "bus_get_sync", lambda _type: client)
+        app._config.launch_at_login = True
+        config = live_config(app)
+        config.launch_at_login = False
+        config.launch_at_login = True
+        first = fake_portal.wait_for("RequestBackground")
+        assert not first.options["autostart"]
+        fake_portal.answer(first, 1)
+        latest = fake_portal.wait_for("RequestBackground", 2)
+        assert latest.options["autostart"] and config.launch_at_login
+        app._notice.assert_not_called()
+        fake_portal.answer(latest, 1)
+        withdrawal = fake_portal.wait_for("RequestBackground", 3)
+        assert not withdrawal.options["autostart"] and not config.launch_at_login
+        app._notice.assert_called_once()
+        fake_portal.answer(withdrawal)
+        fake_portal.roundtrip(client)
+
     def test_turning_it_off_withdraws_the_request(self, live_config):
         app = _make_app()
         config = live_config(app)
         app.send_notification = MagicMock()
-        with patch("quoth.app.autostart.set_enabled") as request:
+        with patch.object(app._autostart, "set_enabled") as request:
             app._on_autostart_declined()
         assert config.launch_at_login is False
-        request.assert_called_once_with(False, app._on_autostart_declined)
+        request.assert_called_once_with(False)
 
     def test_a_decline_after_turning_it_off_changes_nothing(self):
         app = _make_app()
@@ -2069,6 +2096,40 @@ class TestTriggerPolicy:
         app._controller.stop.assert_not_called()
         app._on_hotkey(False)
         app._controller.stop.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("initial", "changed"),
+        [(PUSH_TO_HOLD, TAP_TO_TOGGLE), (TAP_TO_TOGGLE, PUSH_TO_HOLD)],
+    )
+    def test_release_uses_the_press_mode(self, initial: str, changed: str) -> None:
+        app = self._app(initial)
+        app._on_hotkey(True)
+        app._controller.state = RecordingState.RECORDING
+        app._config.mode = changed
+        app._on_hotkey(False)
+        assert app._controller.stop.called is (initial == PUSH_TO_HOLD)
+
+    def test_cancel_retires_the_hold_before_a_new_dictation(self) -> None:
+        app = self._app(PUSH_TO_HOLD, RecordingState.RECORDING)
+        app._on_hotkey(True)
+        app._cancel()
+        app._controller.state = RecordingState.IDLE
+        app._request_toggle()
+        app._controller.state = RecordingState.RECORDING
+        app._on_hotkey(False)
+        app._controller.stop.assert_not_called()
+
+    def test_an_explicit_tap_does_not_replace_a_hold(self) -> None:
+        app = self._app(PUSH_TO_HOLD)
+        app._on_hotkey(True)
+        app._controller.state = RecordingState.RECORDING
+        app._request_toggle()
+        app._controller.state = RecordingState.IDLE
+        app._on_hotkey(True, TAP_TO_TOGGLE)
+        app._controller.state = RecordingState.RECORDING
+        app._config.mode = TAP_TO_TOGGLE
+        app._on_hotkey(False)
+        assert app._controller.stop.call_count == 2
 
     def test_a_release_after_idle_changes_nothing(self):
         app = self._app(PUSH_TO_HOLD)
@@ -2800,7 +2861,9 @@ class TestPortalRecordingBridges:
     @pytest.mark.parametrize("status", ["closed", "unbound"])
     def test_lost_session_ends_a_held_dictation_and_reports_setup(self, status):
         app = self._app(PUSH_TO_HOLD)
+        app._on_hotkey(True)
         app._controller.state = RecordingState.RECORDING
+        app._config.mode = TAP_TO_TOGGLE
         app._portal_shortcuts.status = status
         app._on_portal_lost()
         app._controller.stop.assert_called_once()
@@ -2808,6 +2871,8 @@ class TestPortalRecordingBridges:
 
     def test_lost_session_leaves_a_tap_dictation_running(self):
         app = self._app()
+        app._on_hotkey(True)
+        app._config.mode = PUSH_TO_HOLD
         app._controller.state = RecordingState.RECORDING
         app._on_portal_lost()
         app._controller.stop.assert_not_called()

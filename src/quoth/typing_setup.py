@@ -19,7 +19,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 from loguru import logger
 
-from quoth import APP_ID
+from quoth import APP_ID, brand
 
 
 class TypingSetupDialog:
@@ -78,7 +78,14 @@ class TypingSetupDialog:
         toolbar.set_content(status)
         win.set_content(toolbar)
         self._win = win
+        self._closed = False
+        win.connect("close-request", self._on_close_request)
         win.present()
+
+    def _on_close_request(self, _win: Gtk.Window) -> bool:
+        # The polkit prompt can outlive this window.
+        self._closed = True
+        return False
 
     def _on_click(self, _btn: Gtk.Button) -> None:
         # pkexec blocks on the polkit prompt: run it off the GTK main thread and
@@ -98,6 +105,8 @@ class TypingSetupDialog:
         threading.Thread(target=worker, name="uinput-setup", daemon=True).start()
 
     def _on_done(self, ok: bool) -> bool:
+        if self._closed:
+            return GLib.SOURCE_REMOVE
         text = (
             "Installed. Log out and back in to finish."
             if ok
@@ -105,7 +114,7 @@ class TypingSetupDialog:
         )
         self._label.set_label(text)
         # The focused button went insensitive, so nothing leads a screen reader here.
-        self._label.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        brand.announce(self._label, text)
         if not ok:
             self._btn.set_sensitive(True)
-        return False  # one-shot idle callback
+        return GLib.SOURCE_REMOVE

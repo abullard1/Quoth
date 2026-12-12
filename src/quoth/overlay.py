@@ -18,6 +18,7 @@ notifications instead (see `presentation`).
 
 import math
 import time
+from dataclasses import dataclass
 
 import cairo
 
@@ -105,6 +106,31 @@ def _install_unstyled_css() -> None:
     )
 
 
+_HIDDEN_SCALE = 0.90
+
+
+@dataclass(frozen=True)
+class _Transition:
+    showing: bool
+    started: float
+    from_alpha: float
+    from_scale: float
+    duration: float
+    easing: str
+
+    def pose(self, now: float) -> tuple[float, float]:
+        progress = min(1.0, (now - self.started) / self.duration)
+        eased = ease(self.easing, progress)
+        # Back curves may overshoot in scale, but never in opacity. Clamp the
+        # fraction, not the result, so a partial fade never brightens on exit.
+        opacity = min(1.0, max(0.0, eased))
+        alpha = self.from_alpha + (float(self.showing) - self.from_alpha) * opacity
+        target = 1.0 if self.showing else _HIDDEN_SCALE
+        scale = self.from_scale + (target - self.from_scale) * eased
+        # Reversing during overshoot must still fit the surface padding.
+        return alpha, min(_BACK_SCALE_MAX, scale)
+
+
 class WaveformPill(Gtk.Window):
     """The floating overlay window, drawing the pill or the orb for each state.
 
@@ -142,14 +168,10 @@ class WaveformPill(Gtk.Window):
         self._hint_guidance: str | None = None
         self._hide_timeout_id = None
 
-        # Entry/Exit animation state
-        self._is_entering = False
-        self._entry_start = 0.0
-        self._is_exiting = False
-        self._exit_start = 0.0
+        self._transition: _Transition | None = None
 
         # Transcribing transition state
-        self._transition_start = 0.0
+        self._wave_start = 0.0
         self._hide_pending = False
         self._frozen_amplitudes = [0.0] * NUM_BARS
 
@@ -293,12 +315,12 @@ class WaveformPill(Gtk.Window):
                 self._start_animation()
             return
         now = time.monotonic()
-        self._is_entering = False
         if self._state == OverlayState.TRANSCRIBING:
-            self._transition_start = now - self._scaled(TRANSITION_TOTAL_S)
-        if self._hide_pending or self._is_exiting:
+            self._wave_start = now - self._scaled(TRANSITION_TOTAL_S)
+        if self._hide_pending or (self._transition and not self._transition.showing):
             self._do_hide()
             return
+        self._transition = None
         if self._director is not None and self._state != OverlayState.IDLE:
             self._orb.set_params(
                 self._director.update(0.0, self._state, motion_enabled=False)
@@ -384,23 +406,50 @@ class WaveformPill(Gtk.Window):
             region = cairo.Region(cairo.RectangleInt(0, 0, _REGION_SPAN, _REGION_SPAN))
             surface.set_input_region(region)
 
-    def show_recording(self):
+    def _pose(self, now: float) -> tuple[float, float]:
+        if self._state == OverlayState.IDLE:
+            return 0.0, _HIDDEN_SCALE
+        if self._transition is None:
+            return 1.0, 1.0
+        return self._transition.pose(now)
+
+    def _transition_to(self, showing: bool, now: float) -> None:
+        # A content change keeps the current entry clock. Only a reversal needs
+        # a new starting pose, sampled before the content state changes.
+        current = self._transition
+        target = current.showing if current else self._state != OverlayState.IDLE
+        if showing == target:
+            return
+        animation = self._theme.animation
+        spec = animation.entry if showing else animation.exit
+        duration = self._scaled(spec.duration)
+        if not self._animations_on() or not duration:
+            self._transition = None
+            if not showing:
+                self._do_hide()
+            return
+        alpha, scale = self._pose(now)
+        self._transition = _Transition(
+            showing, now, alpha, scale, duration, spec.easing
+        )
+        self._start_animation()
+
+    def _show_state(self, state: OverlayState) -> None:
+        self._hide_pending = False
+        self._transition_to(True, time.monotonic())
+        self._state = state
+        self.set_visible(True)
+        self._apply_input_region()
+
+    def show_recording(self) -> None:
         """Show the recording state from a fresh trace and timer."""
         if not self._has_layer_shell:
             return
-        was_idle = self._state == OverlayState.IDLE
-        self._state = OverlayState.RECORDING
+        self._show_state(OverlayState.RECORDING)
         self._start_time = time.monotonic()
         self._trace.reset()
         if self._director is not None:
             self._director.reset()  # a new recording starts from silence
-        self._hide_pending = False
-        self._is_exiting = False
-        if was_idle and self._animations_on():
-            self._is_entering = True
-            self._entry_start = time.monotonic()
-        self.set_visible(True)
-        self._apply_input_region()  # now visible: capture the cancel click
         self._start_animation()
 
     def show_transcribing(self):
@@ -409,10 +458,10 @@ class WaveformPill(Gtk.Window):
         # expired error).
         if not self._has_layer_shell or self._state == OverlayState.IDLE:
             return
-        self._state = OverlayState.TRANSCRIBING
-        self._transition_start = time.monotonic()
+        self._show_state(OverlayState.TRANSCRIBING)
+        self._wave_start = time.monotonic()
         if not self._animations_on():
-            self._transition_start -= self._scaled(TRANSITION_TOTAL_S)
+            self._wave_start -= self._scaled(TRANSITION_TOTAL_S)
         self._frozen_amplitudes = self._trace.values()
         # The tick callback is already running from show_recording().
 
@@ -426,13 +475,9 @@ class WaveformPill(Gtk.Window):
         """
         if not self._has_layer_shell:
             return
-        if not self._animations_on():
-            if self._state != OverlayState.IDLE:
-                self._do_hide()
-            return
-
-        if self._state == OverlayState.TRANSCRIBING:
-            elapsed = time.monotonic() - self._transition_start
+        now = time.monotonic()
+        if self._animations_on() and self._state == OverlayState.TRANSCRIBING:
+            elapsed = now - self._wave_start
             if elapsed < self._scaled(TRANSITION_TOTAL_S + MIN_WAVE_DISPLAY_S):
                 logger.debug(
                     "Pill hide deferred: transcribing wave within its min-display "
@@ -442,10 +487,8 @@ class WaveformPill(Gtk.Window):
                 self._hide_pending = True
                 return
 
-        if not self._is_exiting and self._state != OverlayState.IDLE:
-            self._is_exiting = True
-            self._exit_start = time.monotonic()
-            self._start_animation()
+        self._hide_pending = False
+        self._transition_to(False, now)
 
     def _do_hide(self):
         """Hide the overlay now; the deferred and animated hides end here.
@@ -455,8 +498,7 @@ class WaveformPill(Gtk.Window):
         """
         self._state = OverlayState.IDLE
         self._hide_pending = False
-        self._is_exiting = False
-        self._is_entering = False
+        self._transition = None
         self._stop_animation()
         self._sync_surface()
         self._canvas.queue_draw()
@@ -466,17 +508,9 @@ class WaveformPill(Gtk.Window):
         if not self._has_layer_shell:
             return
         logger.debug("Pill error shown: {}", message)
-        was_idle = self._state == OverlayState.IDLE
-        self._state = OverlayState.ERROR
         self._error_message = message
         self._error_guidance = guidance
-        self._hide_pending = False
-        self._is_exiting = False
-        if was_idle and self._animations_on():
-            self._is_entering = True
-            self._entry_start = time.monotonic()
-        self.set_visible(True)
-        self._apply_input_region()  # now visible: capture clicks
+        self._show_state(OverlayState.ERROR)
         self._reconcile_motion()
 
         if self._hide_timeout_id is not None:
@@ -497,7 +531,7 @@ class WaveformPill(Gtk.Window):
         """
         if not self._has_layer_shell or self._state != OverlayState.RECORDING:
             return
-        self._state = OverlayState.HINT
+        self._show_state(OverlayState.HINT)
         self._hint_message = message
         self._hint_guidance = guidance
         self._canvas.queue_draw()
@@ -534,7 +568,7 @@ class WaveformPill(Gtk.Window):
             self._canvas.remove_tick_callback(self._tick_id)
             self._tick_id = None
 
-    def _tick(self, widget, frame_clock):
+    def _tick(self, widget: Gtk.Widget, frame_clock: Gdk.FrameClock) -> bool:
         now_us = frame_clock.get_frame_time()
         dt = frame_dt(self._last_frame_us, now_us)
         self._last_frame_us = now_us
@@ -553,19 +587,19 @@ class WaveformPill(Gtk.Window):
         now = time.monotonic()
 
         if self._hide_pending:
-            elapsed = now - self._transition_start
+            elapsed = now - self._wave_start
             if elapsed >= self._scaled(TRANSITION_TOTAL_S + MIN_WAVE_DISPLAY_S):
                 self._hide_pending = False
-                if not self._is_exiting:
-                    self._is_exiting = True
-                    self._exit_start = now
+                self._transition_to(False, now)
+                if self._state == OverlayState.IDLE:
+                    return GLib.SOURCE_REMOVE
 
-        if self._is_exiting:
-            if now - self._exit_start >= self._scaled(
-                self._theme.animation.exit.duration
-            ):
+        transition = self._transition
+        if transition and now - transition.started >= transition.duration:
+            if not transition.showing:
                 self._do_hide()
-                return False
+                return GLib.SOURCE_REMOVE
+            self._transition = None
 
         self._canvas.queue_draw()
         return True
@@ -581,6 +615,7 @@ class WaveformPill(Gtk.Window):
             logger.exception("Overlay draw failed; hiding the overlay")
             self._stop_animation()
             self._state = OverlayState.IDLE
+            self._transition = None
             GLib.idle_add(self._hide_after_failed_draw)
 
     def _hide_after_failed_draw(self) -> bool:
@@ -588,7 +623,7 @@ class WaveformPill(Gtk.Window):
             self._do_hide()
         return False
 
-    def _draw_frame(self, cr, width, height):
+    def _draw_frame(self, cr: cairo.Context, width: int, height: int) -> None:
         if self._state == OverlayState.IDLE:
             return
 
@@ -597,33 +632,7 @@ class WaveformPill(Gtk.Window):
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
 
-        # Handle entry/exit animations (scale + alpha)
-        scale = 1.0
-        alpha = 1.0
-        now = time.monotonic()
-        anim = self._theme.animation
-
-        if self._is_entering:
-            duration = self._scaled(anim.entry.duration)
-            t = (now - self._entry_start) / duration if duration > 0 else 1.0
-            if t >= 1.0:
-                self._is_entering = False
-            else:
-                t_ease = ease(anim.entry.easing, t)
-                scale = 0.90 + 0.10 * t_ease
-                # Back-family curves leave [0, 1], so alpha is clamped to an opacity.
-                alpha = min(1.0, max(0.0, t_ease))
-        elif self._is_exiting:
-            duration = self._scaled(anim.exit.duration)
-            t = (now - self._exit_start) / duration if duration > 0 else 1.0
-            if t >= 1.0:
-                self._do_hide()
-                return
-            else:
-                t_ease = ease(anim.exit.easing, t)
-                scale = 1.0 - 0.10 * t_ease
-                alpha = min(1.0, max(0.0, 1.0 - t_ease))
-
+        alpha, scale = self._pose(time.monotonic())
         if alpha < 1.0:
             cr.push_group()
 
@@ -664,7 +673,7 @@ class WaveformPill(Gtk.Window):
             phase=self._dot_phase,
             timer=format_timer(time.monotonic() - self._start_time),
             frozen=self._frozen_amplitudes,
-            transition_elapsed=time.monotonic() - self._transition_start,
+            transition_elapsed=time.monotonic() - self._wave_start,
             duration_scale=self._theme.animation.duration_scale,
             motion_enabled=self._animations_on(),
         )

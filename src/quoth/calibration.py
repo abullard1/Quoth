@@ -277,12 +277,12 @@ def run(
 
     Persisting per cell lets a partial run survive a cancel or crash. `on_progress(done,
     total, model, device, result)` fires per cell; a truthy `should_cancel()` stops
-    early. The report covers only the requested cells, so other models' stored cells
-    stay out of its verdict. A requested cell that is skipped or not reached keeps what
-    an earlier run stored: not attempting it says nothing about the device.
+    early. Only cells attempted this time count towards the verdict. A skipped or
+    unreached cell keeps its timing on disk for automatic device selection.
     """
     path = path or default_path()
-    measured = _fresh_cells(path, fingerprint)
+    persisted_cells = _fresh_cells(path, fingerprint)
+    run_cells: dict[str, CellResult] = {}
     todo = cell_order(models, devices)
     logger.info(
         "Calibration started: {} cells (models={}, devices={})",
@@ -296,9 +296,9 @@ def run(
             break
         result = measure_fn(model, device, model_mgr)
         if not result.skipped:
-            measured[_key(model, device)] = result
+            run_cells[_key(model, device)] = result
             try:
-                save(path, Report(fingerprint, dict(measured)))
+                save(path, Report(fingerprint, persisted_cells | run_cells))
             except OSError as e:
                 # Only the stored ranking misses the cell; this run still reports it.
                 logger.warning(
@@ -306,8 +306,7 @@ def run(
                 )
         if on_progress:
             on_progress(done, len(todo), model, device, result)
-    keys = {_key(model, device) for model, device in todo}
-    report = Report(fingerprint, {k: v for k, v in measured.items() if k in keys})
+    report = Report(fingerprint, run_cells)
     logger.info(
         "Calibration finished: {}/{} cells measured, ranking={}",
         len(report.cells),

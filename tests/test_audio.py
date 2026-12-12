@@ -3,6 +3,8 @@
 
 """Tests for `audio`."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
@@ -46,7 +48,8 @@ def capture(monkeypatch):
         monkeypatch.setattr(audio, "_select_source", lambda: source)
         monkeypatch.setattr(audio.Gst, "parse_launch", build)
         rig.pipeline = audio.AudioPipeline(
-            on_audio_buffer=rig.chunks.append, on_level=rig.levels.append
+            on_audio_buffer=lambda _take, chunk: rig.chunks.append(chunk),
+            on_level=rig.levels.append,
         )
         return rig
 
@@ -70,7 +73,7 @@ def _posting(graph) -> bool:
     return graph.get_by_name("level").get_property("post-messages")
 
 
-def _stand_in_pipeline():
+def _stand_in_pipeline(**callbacks):
     """A real `AudioPipeline` whose GStreamer pipeline and level element are stand-ins.
 
     The gating under test is Quoth's own, and a real PLAYING needs a running sound
@@ -78,7 +81,7 @@ def _stand_in_pipeline():
     """
     from quoth import audio
 
-    pipeline = audio.AudioPipeline()
+    pipeline = audio.AudioPipeline(**callbacks)
     pipeline._level = MagicMock()
     pipeline._pipeline = MagicMock()
     pipeline._pipeline.set_state.return_value = audio.Gst.StateChangeReturn.SUCCESS
@@ -111,8 +114,43 @@ class TestAudioPipelineInit:
         from quoth.audio import AudioPipeline
 
         pipeline = AudioPipeline()
-        assert pipeline._recording is False
+        assert pipeline._active_take is None
         pipeline.destroy()
+
+
+@pytest.mark.parametrize("recording", [False, True])
+def test_a_blocked_pull_never_delivers_to_a_new_take(recording: bool) -> None:
+    barrier = threading.Barrier(2, timeout=5)
+    delivered = []
+    pipeline = _stand_in_pipeline(
+        on_audio_buffer=lambda take, _chunk: delivered.append(take)
+    )
+    pipeline.set_monitoring(True)
+    first = object()
+    if recording:
+        pipeline.start(first)
+    sample = MagicMock()
+    sample.get_buffer.return_value.map.return_value = (
+        True,
+        SimpleNamespace(data=bytes(4)),
+    )
+
+    def pull(signal: str) -> MagicMock:
+        assert signal == "pull-sample"
+        barrier.wait()
+        barrier.wait()
+        return sample
+
+    sink = MagicMock()
+    sink.emit.side_effect = pull
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(pipeline._on_new_sample, sink)
+        barrier.wait()
+        pipeline.stop()
+        pipeline.start(object())
+        barrier.wait()
+        pending.result()
+    assert delivered == ([first] if recording else [])
 
 
 class TestLevelPosting:
@@ -140,7 +178,7 @@ class TestLevelPosting:
         rig = capture(_LIVE, stays_playing=False)
         [graph] = rig.graphs
         rig.pipeline.set_monitoring(True)
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         rig.pipeline.stop()
         assert (_state(graph), _posting(graph)) == (audio.Gst.State.PLAYING, True)
         rig.pipeline.set_monitoring(False)
@@ -151,7 +189,7 @@ class TestLevelPosting:
 
         rig = capture(_LIVE, stays_playing=False)
         [graph] = rig.graphs
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         assert _posting(graph) is True
         rig.pipeline.set_monitoring(True)
         rig.pipeline.set_monitoring(False)
@@ -177,14 +215,16 @@ class TestPlayingState:
         )
         pipeline = self._pipeline([refused, ok, ok])  # PLAYING refused, NULL, PLAYING
         with pytest.raises(audio.AudioUnavailable):
-            pipeline.start()
-        assert pipeline._recording is False and pipeline._pipeline_playing is False
+            pipeline.start(object())
+        assert pipeline._active_take is None and pipeline._pipeline_playing is False
         # The refusal names the source element and the microphone it tried.
         assert (
             f"Audio pipeline refused to start ({pipeline._source.element}, mic auto)"
             in caplog.messages
         )
-        pipeline.start()  # the next recording tries again rather than trusting a flag
+        pipeline.start(
+            object()
+        )  # the next recording tries again rather than trusting a flag
         assert pipeline._pipeline_playing is True
         states = [c.args[0] for c in pipeline._pipeline.set_state.call_args_list]
         assert states == [
@@ -218,16 +258,31 @@ class TestPlayingState:
             "Default input device: bluez_input.XX_XX_XX_XX_XX_XX",
         ]
 
-    def test_a_bus_error_forgets_the_stream(self):
+    @pytest.mark.parametrize("recording", [False, True])
+    def test_only_a_live_bus_interrupts_an_active_take_once(
+        self, recording: bool
+    ) -> None:
         from quoth import audio
 
-        pipeline = self._pipeline(None)
-        pipeline._pipeline_playing = True
+        interrupted = []
+        pipeline = _stand_in_pipeline(on_interrupted=interrupted.append)
+        pipeline.set_monitoring(True)
+        take = object()
+        if recording:
+            pipeline.start(take)
         message = MagicMock()
         message.parse_error.return_value = (MagicMock(message="device gone"), "debug")
-        pipeline._on_bus_error(None, message)
-        pipeline._pipeline.set_state.assert_called_once_with(audio.Gst.State.NULL)
-        assert pipeline._pipeline_playing is False
+        pipeline._on_bus_error(MagicMock(), message)
+        assert not interrupted and pipeline._pipeline_playing
+        bus = pipeline._pipeline.get_bus()
+        pipeline._on_bus_error(bus, message)
+        assert pipeline._pipeline.set_state.call_args == call(audio.Gst.State.NULL)
+        assert not pipeline._pipeline_playing
+        pipeline._on_bus_error(bus, message)
+        assert interrupted == ([take] if recording else [])
+        pipeline.start(object())
+        pipeline.stop()
+        assert pipeline._pipeline_playing  # the meter still owns the stream
 
     @pytest.mark.parametrize(
         ("applied", "rebuilt"), [("usb-mic", True), ("auto", False)]
@@ -245,7 +300,7 @@ class TestPlayingState:
             ) as resolve,
             patch.object(pipeline, "_rebuild_pipeline") as rebuild,
         ):
-            pipeline._on_bus_error(None, message)
+            pipeline._on_bus_error(pipeline._pipeline.get_bus(), message)
             assert pipeline.set_mic_source(applied) is rebuilt
         assert rebuild.call_args_list == ([call("auto")] if rebuilt else [])
         if rebuilt:  # the fallback to the default is logged as a warning
@@ -262,11 +317,11 @@ class TestMicrophoneRelease:
 
         rig = capture(_SECOND, stays_playing=False)
         [graph] = rig.graphs
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: rig.ended)
         rig.pipeline.stop()
         assert _state(graph) == audio.Gst.State.NULL
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: len(rig.ended) == 2)
         # The second take heard a whole second afresh, from the same graph.
         assert np.concatenate(rig.chunks).shape == (32000,)
@@ -276,7 +331,7 @@ class TestMicrophoneRelease:
         from quoth import audio
 
         rig = capture(_SECOND, stays_playing=True)
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: rig.ended)
         rig.pipeline.stop()
         assert _state(rig.graphs[0]) == audio.Gst.State.PLAYING
@@ -361,8 +416,8 @@ class TestLevelForwarding:
 
     def test_forwards_while_recording(self):
         on_level = MagicMock()
-        pipeline = self._pipeline(on_level)
-        pipeline._recording = True
+        pipeline = _stand_in_pipeline(on_level=on_level)
+        pipeline.start(object())
         pipeline._on_bus_message(None, self._level_message(-10.0))
         on_level.assert_called_once()
         pipeline.destroy()
@@ -822,6 +877,9 @@ class TestMicSourceSwitch:
         rig.levels.clear()
         wait_until(lambda: rig.levels)
         assert _state(new) == audio.Gst.State.PLAYING
+        rig.pipeline.start(object())
+        wait_until(lambda: rig.chunks)
+        rig.pipeline.stop()
         rig.pipeline.set_monitoring(False)  # closing Settings releases the new input
         assert _state(new) == audio.Gst.State.NULL
 
@@ -845,6 +903,9 @@ class TestMicSourceSwitch:
         assert _state(old) == audio.Gst.State.PLAYING
         rig.levels.clear()
         wait_until(lambda: rig.levels)
+        rig.pipeline.start(object())
+        wait_until(lambda: rig.chunks)
+        rig.pipeline.stop()
         rig.pipeline.set_monitoring(False)
         assert _state(old) == audio.Gst.State.NULL
 
@@ -854,7 +915,7 @@ class TestMicSourceSwitch:
         # refuses to start, leaves the old stream and the warm-up budget as they were.
         from quoth import audio
 
-        old, _, old_sink, old_level, old_bus = self._gst_pipeline(audio)
+        old, _, _, old_level, old_bus = self._gst_pipeline(audio)
         unparsable = audio.GLib.Error("candidate parse failed")
         refusing, *_ = self._gst_pipeline(audio, audio.Gst.StateChangeReturn.FAILURE)
         candidate = refusing if refused else unparsable
@@ -871,7 +932,6 @@ class TestMicSourceSwitch:
                 pipeline.set_mic_source("usb-mic")
 
         assert pipeline._pipeline is old
-        assert pipeline._appsink is old_sink
         assert pipeline._level is old_level
         assert pipeline._requested_mic_source == "usb-mic"
         assert pipeline._applied_mic_source == "auto"
@@ -1062,7 +1122,7 @@ class TestWarmupGating:
         rig = capture(_SECOND, stays_playing=True)  # ten buffers look like a stall
         with patch.object(audio.GLib, "timeout_add") as arm:
             rig.pipeline.warm_up()
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         assert arm.call_args.args[1]() is False  # the window elapses
         assert len(rig.graphs) == 1
 
@@ -1137,7 +1197,7 @@ class TestRealCapture:
             "! audio/x-raw,format=S16LE,rate=48000,channels=2",
             stays_playing=False,
         )
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: rig.ended)
         captured = np.concatenate(rig.chunks)
         assert captured.dtype == np.float32
@@ -1170,12 +1230,12 @@ class TestRealCapture:
         # The switch replaces a stream left PLAYING with a stopped pipeline, which the
         # next recording must start.
         rig = capture(_SECOND, stays_playing=True)
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: rig.ended)
         rig.pipeline.stop()
         with patch.object(rig.pipeline, "_resolve_mic_source", return_value="usb-mic"):
             assert rig.pipeline.set_mic_source("usb-mic")
         rig.chunks.clear()
-        rig.pipeline.start()
+        rig.pipeline.start(object())
         wait_until(lambda: len(rig.ended) == 2)
         assert np.concatenate(rig.chunks).shape == (16000,)

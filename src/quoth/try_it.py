@@ -95,11 +95,12 @@ _VISIBLE: dict[Step, frozenset[str]] = {
     Step.SUCCESS: frozenset({"field", "praise", "button"}),
     Step.QUIET: frozenset({"pill", "prompt", "status", "button"}),
     Step.UNCLEAR: frozenset({"pill", "prompt", "status", "button"}),
-    Step.MIC_FAILED: frozenset(),
+    Step.MIC_FAILED: frozenset({"button"}),
 }
 
 _BUTTON_LABEL: dict[Step, str] = {
     Step.MODEL_MISSING: "Retry download",
+    Step.MIC_FAILED: "Retry",
     Step.READY: "Tap to speak",
     Step.RECORDING: "◉  Recording, tap to stop",
     Step.SUCCESS: "Say something else",
@@ -111,6 +112,7 @@ _BUTTON_LABEL: dict[Step, str] = {
 # take that is the chrome's Continue.
 _BUTTON_STYLE: dict[Step, str] = {
     Step.MODEL_MISSING: "suggested-action",
+    Step.MIC_FAILED: "suggested-action",
     Step.READY: "suggested-action",
     Step.RECORDING: "destructive-action",
     Step.SUCCESS: "",
@@ -148,8 +150,8 @@ _HEADER: dict[Step, tuple[str, str]] = {
     Step.UNCLEAR: (_TITLE, _LEAD),
     Step.MIC_FAILED: (
         "Couldn't get microphone audio",
-        "Quoth couldn't receive audio for this trial. You can finish setup "
-        "and check your microphone in Settings.",
+        "Quoth may be busy or your microphone may be unavailable. Try again, "
+        "or finish setup and check your microphone in Settings.",
     ),
     Step.SUCCESS: ("", ""),
 }
@@ -304,10 +306,10 @@ class TryItPage:
         if self._download is not None:
             self._download.cancel()
             self._download = None
-        if self._step in (Step.RECORDING, Step.TRANSCRIBING):
-            self._engine.cancel()
         if self._live:
             self._live = False
+            if self._step in (Step.RECORDING, Step.TRANSCRIBING):
+                self._engine.cancel()
             self._engine.set_input_monitoring(self, False)
         if self._step is not Step.SUCCESS:
             self._enter(Step.READY)
@@ -325,10 +327,28 @@ class TryItPage:
         self._watchdog = None
         # Only a step that expected to be usable can fail on the mic; while the model
         # is still arriving there is nothing for a dead mic to interrupt.
-        if not self._heard and self._step is Step.READY:
+        if (
+            self._live
+            and not self._heard
+            and self._step in (Step.READY, Step.RECORDING)
+        ):
             logger.warning("Demo mic delivered no levels in {}ms", _MIC_TIMEOUT_MS)
+            self._no_audio_delivered()
+        return GLib.SOURCE_REMOVE
+
+    def _no_audio_delivered(self) -> None:
+        # Only RECORDING owns a take. A refusal can mean another caller owns it.
+        if self._step is Step.RECORDING:
+            self._engine.cancel()
+            self._on_take_interrupted()
+        else:
             self._enter(Step.MIC_FAILED)
-        return False
+
+    def _on_take_interrupted(self) -> None:
+        # The engine has already ended this take. A fresh level proves recovery.
+        if self._live and self._step is Step.RECORDING:
+            self._heard = False
+            self._enter(Step.MIC_FAILED)
 
     def set_motion_enabled(self, enabled: bool) -> None:
         """Apply the reduced-motion preference to the pill, loader and reveals."""
@@ -455,6 +475,8 @@ class TryItPage:
         """Move to `step`: set its copy, then reveal exactly its elements."""
         logger.debug("Try it: {}", step.name)
         self._step = step
+        if step is Step.MIC_FAILED:
+            self._cancel_watchdog()
         if step is Step.SUCCESS and self._on_success is not None:
             self._on_success()
         title, lead = _HEADER[step]
@@ -488,9 +510,7 @@ class TryItPage:
             if focus is None or self._button.is_ancestor(focus):
                 self._button.grab_focus()
         if step in (Step.MODEL_MISSING, Step.MIC_FAILED):
-            self.content.announce(
-                f"{title}. {lead}", Gtk.AccessibleAnnouncementPriority.MEDIUM
-            )
+            brand.announce(self.content, f"{title}. {lead}")
         # Only the visible loader ticks: a hidden one would redraw for every step
         # that follows the wait.
         if "loader" in visible:
@@ -514,9 +534,13 @@ class TryItPage:
             self._peak = max(self._peak, amplitude)
         self._pill.push_level(amplitude)
 
-    def _toggle(self, _button) -> None:
+    def _toggle(self, _button: Gtk.Button) -> None:
         # A retired button still takes clicks while it slides out.
         if "button" not in _VISIBLE[self._step]:
+            return
+        if self._step is Step.MIC_FAILED:
+            self.stop()
+            self.start()
             return
         if self._step is Step.MODEL_MISSING:
             self._enter(Step.PREPARING)
@@ -530,12 +554,16 @@ class TryItPage:
         if not self._live:
             return
         if self._step is Step.RECORDING:
+            # A zero level is a quiet room. No level is not evidence of silence.
+            if not self._heard:
+                self._no_audio_delivered()
+                return
             self._enter(Step.TRANSCRIBING)
             self._engine.end_take(demo_device(self._devices), self._on_text)
         else:
             self._peak = 0.0
             self._field.set_text("")
-            began = self._engine.begin_take()
+            began = self._engine.begin_take(on_interrupted=self._on_take_interrupted)
             if not began:
                 logger.warning(
                     "Demo take did not start ({})",
@@ -555,4 +583,4 @@ class TryItPage:
             if step is Step.SUCCESS
             else _STATUS_TEXT[step]
         )
-        self.content.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        brand.announce(self.content, message)

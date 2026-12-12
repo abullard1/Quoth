@@ -98,7 +98,7 @@ def check_for_update(
     `reached` is False on any miss (offline, rate-limited, an unparseable tag);
     otherwise `version` is the newer release or None. `fetch` is injected for tests.
     """
-    logger.debug("Update check: fetching {}", API_URL)
+    logger.debug("Update check: fetching the latest release")
     try:
         latest_tag = fetch()
     except (OSError, http.client.HTTPException, ValueError) as e:

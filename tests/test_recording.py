@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -95,6 +96,7 @@ def _make(
         audio.mic_source = kw.get("mic_source") or "auto"
         audio.on_audio_buffer = kw.get("on_audio_buffer")
         audio.on_level = kw.get("on_level")
+        audio.on_interrupted = kw["on_interrupted"]
         return audio
 
     controller = RecordingController(
@@ -113,7 +115,7 @@ def _make(
 def _dictate(c, audio):
     """Record a second of audio and wait for its transcription."""
     c.start()
-    audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+    audio.send(np.ones(16000, dtype=np.float32))
     c.stop()
     join_thread(c, "_transcribe_thread")
 
@@ -154,23 +156,18 @@ class TestNoInput:
     def test_not_fired_when_audio_arrives(self):
         c, sched, audio, events = _make()
         c.start()
-        audio.on_audio_buffer(np.zeros(160, dtype=np.float32))  # first buffer
+        audio.send(np.zeros(160, dtype=np.float32))  # first buffer
         sched.fire_all()
         assert events["no_input"] == 0
 
-    def test_timer_cancelled_on_stop(self):
-        c, _sched, _audio, _events = _make()
-        c.start()
-        assert c._no_input_timeout_id is not None
-        c.stop()
-        assert c._no_input_timeout_id is None
-
-    def test_timer_cancelled_on_cancel(self):
-        c, sched, _audio, events = _make()
-        c.start()
-        c.cancel()
-        assert c._no_input_timeout_id is None
-        sched.fire_all()
+    @pytest.mark.parametrize("end", ["stop", "cancel"])
+    def test_ending_a_recording_disarms_the_watchdog(self, end: str) -> None:
+        controller, scheduler, _, events = _make()
+        controller.ensure_context()
+        assert controller.start()
+        getattr(controller, end)()
+        assert not scheduler.timers
+        scheduler.fire_all()
         assert events["no_input"] == 0
 
     def test_timeout_noop_when_not_recording(self):
@@ -181,9 +178,7 @@ class TestNoInput:
     def test_got_audio_resets_between_recordings(self):
         c, sched, audio, events = _make()
         c.start()
-        audio.on_audio_buffer(
-            np.zeros(160, dtype=np.float32)
-        )  # first recording had audio
+        audio.send(np.zeros(160, dtype=np.float32))  # first recording had audio
         c.cancel()
         c.start()  # second recording, no audio this time
         sched.fire_all()
@@ -206,7 +201,7 @@ class TestIsIdle:
         gate = threading.Event()
         c, _, audio, _ = _make(whisper_factory=FakeWhisper.factory(gate=gate))
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert c.is_idle is False
         gate.set()
@@ -227,7 +222,7 @@ class TestWhenIdle:
         ran = []
         c.start()
         c.when_idle(lambda: ran.append(c.state))
-        audio.on_audio_buffer(np.zeros(1600, dtype=np.float32))
+        audio.send(np.zeros(1600, dtype=np.float32))
         assert ran == []
         c.stop()
         join_thread(c, "_transcribe_thread")
@@ -312,7 +307,7 @@ class TestTake:
         texts = []
         assert c.begin_take() is True
         if chunk:
-            audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+            audio.send(np.ones(1600, dtype=np.float32))
         c.end_take(device, texts.append)
         join_thread(c, "_transcribe_thread")
         return texts
@@ -361,7 +356,7 @@ class TestTake:
         )
         c.when_idle(lambda: ran.append(True))
         assert ran == []
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         c.end_take("CPU", lambda _text: ran.append("text"))
         join_thread(c, "_transcribe_thread")
         assert ran == [True, "text"]
@@ -375,7 +370,7 @@ class TestTake:
     def test_a_microphone_that_cannot_start_is_refused(self):
         c, _, audio, events = _make()
 
-        def refuse():
+        def refuse(take: object) -> None:
             raise AudioUnavailable("the audio pipeline refused to start")
 
         c._ensure_audio()
@@ -403,7 +398,7 @@ class TestTake:
         c, _, audio, _ = _make(config=_config(keep_warm=keep_warm), scheduler=scheduler)
         texts = []
         c.begin_take()
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         c.end_take("CPU", texts.append)
         join_thread(c, "_transcribe_thread")
         c.cancel()
@@ -535,7 +530,7 @@ class TestTransitions:
         c, _, audio, _ = _make(whisper_factory=FakeWhisper.factory(gate=gate))
         c.start()
         if busy is RecordingState.TRANSCRIBING:
-            audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+            audio.send(np.ones(1600, dtype=np.float32))
             c.stop()
         audio.started = 0
         assert c.start() is False
@@ -558,7 +553,7 @@ class TestTransitions:
     ):
         c, _, audio, events = _make()
 
-        def refuse():
+        def refuse(take: object) -> None:
             raise failure
 
         audio.start = refuse
@@ -571,7 +566,7 @@ class TestTransitions:
         # It blocks every dictation until fixed, so its guidance must outlive the pill.
         c, _, audio, events = _make()
 
-        def refuse():
+        def refuse(take: object) -> None:
             raise AudioUnavailable("no sound server")
 
         audio.start = refuse
@@ -621,14 +616,27 @@ class TestModelGate:
             "Download in Settings",
         )
 
-    def test_start_allowed_when_context_loaded_despite_missing_file(self):
-        # A warm session keeps working even if the model file was deleted on disk:
-        # the loaded context can still transcribe, so the gate must not refuse it.
-        c, _, _, _ = _make(model_mgr=FakeModelManager(ggml=False))
-        c._whisper = FakeWhisper()
-        assert c.model_available() is True
-        assert c.start() is True
-        assert c.state is RecordingState.RECORDING
+    @pytest.mark.parametrize(
+        ("model", "device"), [("base", "CPU"), ("base", "GPU"), ("small", "CPU")]
+    )
+    def test_only_the_warm_pair_can_start_without_weights(
+        self, model: str, device: str
+    ) -> None:
+        installed = {"base"}
+        config = _config(model="base")
+        controller, _, _, _ = _make(
+            config=config, model_mgr=FakeModelManager(ggml=installed, encoder=False)
+        )
+        controller.ensure_context()
+        installed.clear()
+        config.model = model
+        controller.set_device(device)
+        warm = (model, device) == ("base", "CPU")
+        assert controller.model_available() is warm
+        assert controller.start() is warm
+        if not warm:
+            installed.add(model)
+            assert controller.start()
 
     @pytest.mark.parametrize(("model", "started"), [("small", True), ("base", False)])
     def test_start_needs_the_configured_model_on_disk(self, model, started):
@@ -708,7 +716,7 @@ class TestMicSource:
             elif outcome == "empty":
                 c.stop()
             else:
-                audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+                audio.send(np.ones(16000, dtype=np.float32))
                 c.stop()
                 config.mic_source = "mic_c"
                 c.apply_mic_source()
@@ -736,7 +744,7 @@ class TestMicSource:
             type_text=lambda text: typed.append(text) or InjectionResult.SUCCESS,
         )
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         config.mic_source = "mic_b"
 
         def reject(_source):
@@ -813,6 +821,62 @@ class TestRecentDictations:
 
 
 class TestRecordingFlow:
+    def test_an_interrupted_dictation_never_decodes_its_prefix(self) -> None:
+        pasted = []
+        decoded = threading.Event()
+        controller, scheduler, audio, events = _make(
+            whisper_factory=FakeWhisper.factory(entered=decoded),
+            type_text=lambda text: pasted.append(text) or InjectionResult.SUCCESS,
+        )
+        assert controller.start()
+        audio.send(np.ones(1600, dtype=np.float32))
+        take = audio.take
+        audio.on_interrupted(take)
+        assert controller.state is RecordingState.IDLE
+        assert not controller.stop()
+        join_thread(controller, "_transcribe_thread")
+        assert not scheduler.timers
+        scheduler.fire_all()
+        assert not decoded.is_set() and not pasted
+        assert controller.start()
+        audio.on_interrupted(take)
+        audio.send(np.ones(1600, dtype=np.float32))
+        assert controller.stop()
+        join_thread(controller, "_transcribe_thread")
+        scheduler.fire_all()
+        join_thread(controller, "_inject_threads")
+        assert pasted == ["hello world "]
+        assert events["error_calls"] == [
+            (
+                "Recording stopped",
+                "The microphone stopped sending audio. Check your microphone and try again.",
+                False,
+                "Check microphone",
+            )
+        ]
+
+    def test_an_interrupted_guided_take_frees_the_engine_and_notifies_its_caller(
+        self,
+    ) -> None:
+        controller, scheduler, audio, events = _make(config=_config(keep_warm=True))
+        controller.ensure_context()
+        seen = []
+        assert controller.begin_take(on_interrupted=lambda: seen.append("interrupted"))
+        controller.when_idle(lambda: seen.append("idle"))
+        audio.send(np.ones(1600, dtype=np.float32))
+        audio.on_interrupted(audio.take)
+        controller.end_take("CPU", seen.append)
+        join_thread(controller, "_transcribe_thread")
+        assert controller.is_idle
+        assert seen == ["idle", "interrupted"]
+        assert not events["error"]
+        scheduler.fire_all()
+        assert not controller.model_loaded()
+        assert controller.begin_take()
+        audio.on_interrupted(audio.take)
+        assert controller.is_idle and not events["error"]
+        assert seen == ["idle", "interrupted"]
+
     def test_empty_buffer_finishes_without_thread(self):
         c, _sched, audio, events = _make()
         c.start()
@@ -871,7 +935,8 @@ class TestRecordingFlow:
         assert captured == {"language": "de", "translate": True, "terms": ()}
         assert c.recent[0].text == "hello world"
 
-    def test_passes_the_captured_audio_to_whisper(self):
+    @pytest.mark.parametrize("guided", [False, True])
+    def test_a_late_chunk_cannot_reach_the_next_take(self, guided: bool) -> None:
         decoded = []
 
         class KeepsAudio(FakeWhisper):
@@ -883,16 +948,35 @@ class TestRecordingFlow:
                     audio, language, translate, terms=terms
                 )
 
-        c, _, audio, _ = _make(whisper_factory=KeepsAudio)
+        controller, scheduler, audio, events = _make(whisper_factory=KeepsAudio)
         first = np.full(1600, 0.25, dtype=np.float32)
         second = np.full(3200, -0.5, dtype=np.float32)
-        c.prepare_audio()
-        audio.on_audio_buffer(np.ones(10, dtype=np.float32))  # landed before start
-        c.start()
-        audio.on_audio_buffer(first)
-        audio.on_audio_buffer(second)
-        c.stop()
-        join_thread(c, "_transcribe_thread")
+        begin = controller.begin_take if guided else controller.start
+        assert begin()
+        barrier = threading.Barrier(2, timeout=5)
+
+        def delayed_chunk() -> None:
+            take = audio.take
+            barrier.wait()
+            barrier.wait()
+            audio.on_audio_buffer(take, np.ones(10, dtype=np.float32))
+
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(delayed_chunk)
+            barrier.wait()
+            controller.cancel()
+            assert begin()
+            barrier.wait()
+            pending.result()
+        scheduler.fire_all()
+        assert events["no_input"] == (0 if guided else 1)
+        audio.send(first)
+        audio.send(second)
+        if guided:
+            controller.end_take("CPU", lambda _text: None)
+        else:
+            controller.stop()
+        join_thread(controller, "_transcribe_thread")
         [heard] = decoded
         np.testing.assert_array_equal(heard, np.concatenate([first, second]))
 
@@ -914,7 +998,7 @@ class TestRecordingFlow:
         config.language = "it"
         config.translate = False
         c.set_device("GPU")
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         join_thread(c, "_transcribe_thread")
         assert captured == {"language": "de", "translate": True, "terms": ()}
@@ -940,7 +1024,7 @@ class TestRecordingFlow:
 
         c._cb.on_state_change = edit_on_recording
         c.start()
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         c.stop()
         join_thread(c, "_transcribe_thread")
         assert captured["terms"] == ("Valkey",)
@@ -1089,7 +1173,7 @@ class TestRecordingFlow:
         )
         assert c.start() is True
         config.translate = True
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         join_thread(c, "_transcribe_thread")
         assert captured["translate"] is False
@@ -1243,7 +1327,7 @@ class TestNoSpeechLog:
         factory = FakeWhisper.factory(result="", gate=gate, entered=entered)
         c, _, audio, _ = _make(whisper_factory=factory)
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert entered.wait(2)
         c.cancel()
@@ -1261,7 +1345,7 @@ class TestNoSpeechLog:
         factory = Aborting.factory(result="", gate=gate, entered=entered)
         c, _, audio, _ = _make(whisper_factory=factory)
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert entered.wait(2)
         c.shutdown()
@@ -1313,7 +1397,7 @@ class TestCancel:
     def test_cancel_recording_resets_and_clears(self):
         c, _, audio, _ = _make()
         c.start()
-        audio.on_audio_buffer(np.ones(10, dtype=np.float32))
+        audio.send(np.ones(10, dtype=np.float32))
         c.cancel()
         assert c.state is RecordingState.IDLE
         assert audio.stopped == 1
@@ -1328,7 +1412,7 @@ class TestCancel:
         c._ensure_context()
         whisper = c._whisper
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert entered.wait(2)
         c.cancel()
@@ -1371,7 +1455,7 @@ class TestCancel:
         )
         c._ensure_context()
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert entered.wait(2)
         c.cancel()
@@ -1411,7 +1495,7 @@ class TestCancel:
         )
         c.ensure_context()
         assert c.start()
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         assert c.stop()
         try:
             assert entered.wait(2)
@@ -1436,7 +1520,7 @@ class TestCancel:
 
         c, _, audio, _ = _make(whisper_factory=slow_load)
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert loading.wait(2)
         c.cancel()
@@ -1486,7 +1570,7 @@ class TestKeepWarm:
     def test_a_finished_take_arms_the_timer(self):
         c, sched, audio, _ = _make(config=_config(keep_warm=True))
         assert c.begin_take() is True
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         c.end_take("CPU", lambda _text: None)
         join_thread(c, "_transcribe_thread")
         assert c.model_loaded()
@@ -1623,7 +1707,7 @@ class TestKeepWarmThreads:
             worker = "_context_threads"
         else:
             assert c.begin_take()
-            audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+            audio.send(np.ones(1600, dtype=np.float32))
             c.end_take("CPU", lambda _text: None)
             worker = "_transcribe_thread"
         assert scheduler.timers == []  # none can expire while the work runs
@@ -1646,11 +1730,11 @@ class TestKeepWarmThreads:
         reached, go = _paused_reconcile(c, monkeypatch)
         if take:
             assert c.begin_take()
-            audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+            audio.send(np.ones(1600, dtype=np.float32))
             c.end_take("CPU", lambda _text: None)
         else:
             c.start()
-            audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+            audio.send(np.ones(1600, dtype=np.float32))
             c.stop()
         assert reached.wait(2)
         c.cancel()
@@ -1670,7 +1754,7 @@ class TestKeepWarmThreads:
         c._schedule_warm_timeout()
         assert c.begin_take()
         assert sched.timers == []  # no expiry frees the context mid-take
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         if ending == "end":
             c.end_take("CPU", lambda _text: None)
             join_thread(c, "_transcribe_thread")
@@ -1710,7 +1794,7 @@ class TestShutdown:
         gate = threading.Event()
         c, _, audio, _ = _make(whisper_factory=FakeWhisper.factory(gate=gate))
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         threading.Timer(0.15, gate.set).start()  # the worker stays mid-call that long
         c.stop()  # spawns the transcribe worker (still blocked when shutdown runs)
 
@@ -1725,7 +1809,7 @@ class TestShutdown:
         factory = FakeWhisper.factory(gate=gate, entered=entered)
         c, _, audio, _ = _make(whisper_factory=factory)
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert entered.wait(2)  # the worker is blocked in transcribe_buffer
 
@@ -1743,9 +1827,9 @@ class TestShutdown:
 class TestBufferThreadSafety:
     def test_a_chunk_waits_for_the_buffer_lock(self):
         c, _, audio, _ = _make()
-        c.prepare_audio()
+        assert c.start()
         writer = threading.Thread(
-            target=audio.on_audio_buffer, args=(np.ones(1, dtype=np.float32),)
+            target=audio.send, args=(np.ones(1, dtype=np.float32),)
         )
         with c._buffer_lock:
             writer.start()
@@ -1753,13 +1837,14 @@ class TestBufferThreadSafety:
             assert writer.is_alive()
         writer.join(2)
         assert not writer.is_alive()
-        assert len(c._buffer) == 1
+        with c._buffer_lock:
+            assert len(c._buffer) == 1
 
     def test_a_stop_waits_for_the_buffer_lock(self):
         # The main thread drains what the GStreamer thread appends, so both hold it.
         c, _, audio, _ = _make()
         c.start()
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         stopper = threading.Thread(target=c.stop)
         with c._buffer_lock:
             stopper.start()
@@ -1768,7 +1853,8 @@ class TestBufferThreadSafety:
         stopper.join(2)
         assert not stopper.is_alive()
         join_thread(c, "_transcribe_thread")
-        assert c._buffer == []
+        with c._buffer_lock:
+            assert c._buffer == []
 
 
 class TestDeviceEncoderGate:
@@ -2061,7 +2147,7 @@ class TestEnsureContextAsync:
         )
         assert entered.wait(2)
         assert c.start() is True
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         c.cancel()
         release.set()
@@ -2332,7 +2418,7 @@ class TestGpuRefusal:
         c, _, audio, _ = _make(whisper_factory=_refusing({"GPU"}, seen))
         texts = []
         assert c.begin_take() is True
-        audio.on_audio_buffer(np.ones(1600, dtype=np.float32))
+        audio.send(np.ones(1600, dtype=np.float32))
         c.end_take("GPU", texts.append)
         join_thread(c, "_transcribe_thread")
         assert texts == ["hello world"]
@@ -2441,7 +2527,7 @@ class TestInferenceAndEpoch:
             type_text=lambda text: typed.append(text) or InjectionResult.SUCCESS,
         )
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         first_thread = c._transcribe_thread
         assert first_entered.wait(1)
@@ -2452,7 +2538,7 @@ class TestInferenceAndEpoch:
         config.translate = False
         c.set_device("GPU")
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         second_thread = c._transcribe_thread
 
@@ -2478,7 +2564,7 @@ class TestInferenceAndEpoch:
             type_text=lambda text: typed.append(text) or InjectionResult.SUCCESS,
         )
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         assert c.state is RecordingState.TRANSCRIBING
         assert sched.timers == []
@@ -2497,7 +2583,7 @@ class TestInferenceAndEpoch:
             type_text=lambda t: typed.append(t) or InjectionResult.SUCCESS,
         )
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         c.cancel()
         assert c.state is RecordingState.IDLE
@@ -2513,7 +2599,7 @@ class TestInferenceAndEpoch:
         gate = threading.Event()
         c, _, audio, _ = _make(whisper_factory=FakeWhisper.factory(gate=gate))
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()
         # State is TRANSCRIBING, epoch is 1. Simulate a late dispatch from a
         # hypothetical previous cycle (epoch 0).
@@ -2533,7 +2619,7 @@ class TestInferenceAndEpoch:
 
         c._inference_lock.acquire()
         c.start()
-        audio.on_audio_buffer(np.ones(16000, dtype=np.float32))
+        audio.send(np.ones(16000, dtype=np.float32))
         c.stop()  # spawns worker; worker blocks at with self._inference_lock
 
         # The lock is still held, so transcribe_buffer cannot have been entered. The
