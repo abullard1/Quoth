@@ -56,7 +56,10 @@ class AnimationView(Gtk.DrawingArea):
         """
         super().__init__(accessible_role=Gtk.AccessibleRole.PRESENTATION)
         self.add_css_class("quoth-animation")
-        self._anim = lottie.load(str(_ANIM_DIR / f"{name}.json"))
+        self._path = str(_ANIM_DIR / f"{name}.json")
+        self._anim = lottie.load(self._path)
+        # A page can stop or skip its clip while the native document is closed.
+        self._total_frames = self._anim.total_frames if self._anim else 0.0
         self._loop = loop
         self._still = still_fraction
         self._end = end_fraction
@@ -68,18 +71,16 @@ class AnimationView(Gtk.DrawingArea):
         self._start_us: int | None = None
         self._color: tuple[float, float, float, float] | None = None
         self.set_draw_func(self._draw)
+        self.connect("realize", self._on_realize)
         self.connect("unrealize", lambda _w: self._teardown())
 
     # --- geometry ---
 
-    def _total(self) -> float:
-        return self._anim.total_frames if self._anim else 0.0
-
     def _still_frame(self) -> float:
-        return self._still * self._total()
+        return self._still * self._total_frames
 
     def _end_frame(self) -> float:
-        return self._end * self._total()
+        return self._end * self._total_frames
 
     # --- one-shot (intro) ---
 
@@ -96,6 +97,7 @@ class AnimationView(Gtk.DrawingArea):
             self.queue_draw()
             self._fire_done()
             return
+        self._frame = 0.0
         self._run()
 
     def skip(self) -> None:
@@ -161,11 +163,13 @@ class AnimationView(Gtk.DrawingArea):
 
     def _advance(self, _widget, clock) -> bool:
         now = clock.get_frame_time()  # microseconds, monotonic
-        if self._start_us is None:
-            self._start_us = now
+        total = self._total_frames
         duration_ms = self._anim.duration_s * 1000.0
+        if self._start_us is None:
+            # Resume at the retained frame, excluding time off the frame clock.
+            phase = self._frame / total if total else 0.0
+            self._start_us = now - round(phase * duration_ms * 1000)
         elapsed_ms = (now - self._start_us) / 1000.0
-        total = self._total()
         if self._loop:
             # ThorVG carries the keyframe easing, so time maps linearly onto frame.
             phase = (elapsed_ms % duration_ms) / duration_ms if duration_ms else 0.0
@@ -197,8 +201,7 @@ class AnimationView(Gtk.DrawingArea):
             self._tick_id = None
 
     def _fire_done(self) -> None:
-        # Deferred: under reduced motion play() fires done synchronously, and a caller's
-        # on_done (revealing the page) must not re-enter that call.
+        # Even a still clip must let play() return before the caller reveals the page.
         if self._on_done is not None:
             callback, self._on_done = self._on_done, None
 
@@ -208,8 +211,21 @@ class AnimationView(Gtk.DrawingArea):
 
             GLib.idle_add(guarded(complete))
 
+    def _on_realize(self, _widget: Gtk.Widget) -> None:
+        if self._anim is not None:
+            return
+        self._anim = lottie.load(self._path)
+        if self._anim is None:
+            self._fire_done()
+            return
+        self._total_frames = self._anim.total_frames
+        self.queue_draw()
+        if self._motion and (self._loop_requested or self._on_done is not None):
+            self._run()
+
     def _teardown(self) -> None:
         self._stop_tick()
+        self._color = None
         if self._anim is not None:
             self._anim.close()
             self._anim = None

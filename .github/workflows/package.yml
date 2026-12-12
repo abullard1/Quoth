@@ -126,6 +126,10 @@ jobs:
     if: needs.identity.outputs.packaging == 'true'
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.package.outputs.artifact-id }}
+      sources-id: ${{ steps.sources.outputs.artifact-id }}
+      sbom-id: ${{ steps.sbom.outputs.artifact-id }}
     env:
       QUOTH_RELEASE: ${{ needs.identity.outputs.release }}
       QUOTH_ENVIRONMENT: ${{ needs.identity.outputs.environment }}
@@ -160,18 +164,21 @@ jobs:
           python3 -I scripts/package_sbom.py deb --commit "$SOURCE_COMMIT" \
             --output "$RUNNER_TEMP/quoth-deb.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: package
         with:
           name: deb-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/package/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
         with:
           name: deb-sources-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/package-sources/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sbom
         with:
           name: deb-sbom-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quoth-deb.cdx.json
@@ -209,7 +216,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: deb-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ${{ runner.temp }}/package/
       - name: Verify package and source identity
         run: |
@@ -279,6 +286,8 @@ jobs:
     needs: identity
     runs-on: ${{ github.event_name != 'pull_request' && vars.TRUSTED_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.package.outputs.artifact-id }}
     env:
       QUOTH_RELEASE: ${{ needs.identity.outputs.release }}
       QUOTH_ENVIRONMENT: ${{ needs.identity.outputs.environment }}
@@ -309,6 +318,7 @@ jobs:
         if: always()
         run: docker rm -f "quoth-arch-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: package
         with:
           name: arch-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/package/
@@ -345,7 +355,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: arch-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.arch-build.outputs.artifact-id }}
           path: ${{ runner.temp }}/package/
       - name: Verify package and source identity
         run: |
@@ -428,6 +438,8 @@ jobs:
     timeout-minutes: 60
     outputs:
       artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+      sources-id: ${{ steps.sources.outputs.artifact-id }}
+      sbom-id: ${{ steps.sbom.outputs.artifact-id }}
     env:
       QUOTH_RELEASE: ${{ needs.identity.outputs.release }}
       QUOTH_ENVIRONMENT: ${{ needs.identity.outputs.environment }}
@@ -484,12 +496,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
         with:
           name: flatpak-sources-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/package-sources/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sbom
         with:
           name: flatpak-sbom-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quoth-flatpak.cdx.json
@@ -623,27 +637,27 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: deb-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: ${{ runner.temp }}/deb/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: deb-sources-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.sources-id }}
           path: ${{ runner.temp }}/deb-sources/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: flatpak-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.flatpak-build.outputs.artifact-id }}
           path: ${{ runner.temp }}/flatpak/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: flatpak-sources-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.flatpak-build.outputs.sources-id }}
           path: ${{ runner.temp }}/flatpak-sources/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: deb-sbom-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build.outputs.sbom-id }}
           path: ${{ runner.temp }}/deb-sbom/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: flatpak-sbom-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.flatpak-build.outputs.sbom-id }}
           path: ${{ runner.temp }}/flatpak-sbom/
       - name: Verify package and source identity
         run: |

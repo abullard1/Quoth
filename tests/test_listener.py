@@ -288,11 +288,11 @@ class TestDispatch:
         )
         _accept(listener)
 
-        listener._press()
-        listener._press()
-        listener._release()
-        listener._release()
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
+        listener._handle_event(_press(ecodes.KEY_F13))
+        listener._handle_event(_release(ecodes.KEY_F13))
+        listener._handle_event(_release(ecodes.KEY_F13))
+        listener._handle_event(_press(ecodes.KEY_F13))
 
         assert edges == ["down", "up", "down"]
 
@@ -306,12 +306,12 @@ class TestDispatch:
         _accept(listener)
         first, second = object(), object()
 
-        listener._press(first)
-        listener._press(second)
+        listener._handle_event(_press(ecodes.KEY_F13), first)
+        listener._handle_event(_press(ecodes.KEY_F13), second)
         assert edges == ["down"]
-        listener._release(second)
+        listener._handle_event(_release(ecodes.KEY_F13), second)
         assert edges == ["down"]
-        listener._release(first)
+        listener._handle_event(_release(ecodes.KEY_F13), first)
         assert edges == ["down", "up"]
 
     def test_nonmatching_and_nonkey_events_are_ignored(self):
@@ -345,10 +345,10 @@ class TestDispatch:
         _accept(listener)
 
         listener.suspended = True
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
         assert started == []
         listener.suspended = False
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
         assert started == [1]
 
     def test_a_press_held_into_suspension_is_still_released(self):
@@ -360,11 +360,11 @@ class TestDispatch:
         )
         _accept(listener)
 
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
         listener.suspended = True
-        listener._release()
+        listener._handle_event(_release(ecodes.KEY_F13))
         listener.suspended = False
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
 
         assert edges == ["down", "up", "down"]
 
@@ -396,6 +396,78 @@ class TestDispatch:
 
         assert edges == ["down", "up", "down"]
 
+    @pytest.mark.parametrize("resync", [False, True])
+    def test_rebind_retires_an_in_flight_key_query(self, resync: bool) -> None:
+        edges = []
+        listener = KeyListener(
+            "CTRL+KEY_F13",
+            on_press=lambda: edges.append("down"),
+            on_release=lambda: edges.append("up"),
+        )
+        _accept(listener)
+        device = MagicMock(spec=InputDevice)
+        device.active_keys.return_value = [ecodes.KEY_LEFTCTRL]
+        event = _press(ecodes.KEY_F13)
+        if resync:
+            listener._handle_event(event, device)
+            listener._handle_event(_syn(ecodes.SYN_DROPPED), device)
+            event = _syn(ecodes.SYN_REPORT)
+
+        barrier = threading.Barrier(2, timeout=5)
+
+        def active_keys() -> list[int]:
+            barrier.wait()
+            barrier.wait()
+            return [] if resync else [ecodes.KEY_LEFTCTRL]
+
+        device.active_keys.side_effect = active_keys
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(listener._handle_event, event, device)
+            barrier.wait()
+            listener.rebind("CTRL+KEY_F14")
+            device.active_keys.side_effect = None
+            if resync:
+                listener._handle_event(_press(ecodes.KEY_F14), device)
+            barrier.wait()
+            pending.result()
+        if not resync:
+            assert not edges
+            listener._handle_event(_press(ecodes.KEY_F14), device)
+        assert edges == (["down", "up", "down"] if resync else ["down"])
+        listener._handle_event(_release(ecodes.KEY_F14), device)
+        assert edges[-1] == "up"
+
+    def test_rebind_keeps_press_ahead_of_release_when_racing_delivery(self) -> None:
+        edges = []
+        listener = KeyListener(
+            "KEY_F13",
+            on_press=lambda: edges.append("down"),
+            on_release=lambda: edges.append("up"),
+        )
+        _accept(listener)
+        device = MagicMock(spec=InputDevice)
+        paused = threading.Event()
+        resume = threading.Event()
+        drain = listener._drain_callbacks
+        worker_id = threading.get_ident()
+
+        def gated_drain() -> None:
+            if threading.get_ident() != worker_id:
+                paused.set()
+                resume.wait(timeout=5)
+            drain()
+
+        listener._drain_callbacks = gated_drain
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(
+                listener._handle_event, _press(ecodes.KEY_F13), device
+            )
+            assert paused.wait(timeout=5)
+            listener.rebind("KEY_F14")
+            resume.set()
+            pending.result()
+        assert edges == ["down", "up"]
+
     def test_rebind_to_an_unknown_key_keeps_the_old_one(self):
         edges = []
         listener = KeyListener(hotkey="KEY_F13", on_press=lambda: edges.append(1))
@@ -413,7 +485,7 @@ class TestDispatch:
         _accept(listener)
 
         assert listener.stop() is True
-        listener._press()
+        listener._handle_event(_press(ecodes.KEY_F13))
 
         assert edges == []
 
@@ -423,7 +495,7 @@ class TestDispatch:
         listener = KeyListener(hotkey="KEY_F13", on_release=lambda: released.append(1))
         _accept(listener)
         listener._devices = [device]
-        listener._press(device)
+        listener._handle_event(_press(ecodes.KEY_F13), device)
 
         listener._drop_device(device)
 
@@ -1297,6 +1369,29 @@ class TestKeyWithoutRelease:
         listener._drop_device(laptop)
 
         assert reports == [True, False, True, False]
+
+    def test_dropping_a_device_during_a_marking_report_stays_in_queue_order(self):
+        events = []
+        laptop = _PipeDevice("laptop")
+
+        def record(marked: bool) -> None:
+            events.append(("enter", marked))
+            if marked:
+                listener._drop_device(laptop)
+            events.append(("exit", marked))
+
+        listener = KeyListener(hotkey="KEY_PAUSE", on_unholdable=record)
+        _accept(listener)
+        listener._devices = [laptop]
+
+        self._instant_tap(listener, laptop)
+
+        assert events == [
+            ("enter", True),
+            ("exit", True),
+            ("enter", False),
+            ("exit", False),
+        ]
 
     def test_tap_to_toggle_is_unchanged(self):
         listener, state = self._dictation(TAP_TO_TOGGLE)

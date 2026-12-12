@@ -116,10 +116,17 @@ class TestRender:
         assert _ink(anim.render(100, 100, 0)) > 0
         assert _ink(anim.render(40, 40, 0)) > 0
 
-    def test_apply_ink_still_renders(self, tmp_path):
+    def test_ink_recolors_the_interior_of_the_fill(self, tmp_path):
         anim = lottie.load(_asset(tmp_path))
-        anim.apply_ink((0.2, 0.33, 0.82, 1.0))
-        assert _ink(anim.render(100, 100, 0)) > 0
+
+        def center_pixel() -> int:
+            surface = anim.render(100, 100, 0)
+            # Cairo ARGB32 pixels are native-endian words. Sample clear of the edge.
+            return surface.get_data().cast("I")[50 * 100 + 50]
+
+        assert center_pixel() == 0xFF000000
+        anim.apply_ink((1.0, 0.0, 0.0, 1.0))
+        assert center_pixel() == 0xFFFF0000
 
     def test_close_is_idempotent_and_render_after_close_is_none(self, tmp_path):
         anim = lottie.load(_asset(tmp_path))

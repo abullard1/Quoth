@@ -45,6 +45,75 @@ def test_lottie_ink_follows_widget_color_and_only_updates_on_change(monkeypatch)
 
 
 @needs_display
+@pytest.mark.parametrize("playback", ["still", "reduced", "loop", "once"])
+def test_reparenting_restores_the_frame_and_only_resumes_live_motion(
+    monkeypatch, playback: str
+):
+    from unittest.mock import Mock
+
+    from quoth import lottie
+    from quoth.animation import AnimationView
+    from tests.support import settle, wait_until
+
+    def document() -> Mock:
+        clip = Mock(
+            spec_set=lottie.LottieAnimation,
+            total_frames=20.0,
+            duration_s=1.0,
+            width=100,
+            height=100,
+        )
+        clip.render.return_value = None
+        return clip
+
+    first, second = document(), document()
+    load = Mock(side_effect=[first, second])
+    monkeypatch.setattr(lottie, "load", load)
+    view = AnimationView(
+        "intro",
+        loop=playback != "once",
+        still_fraction=0.25,
+        motion_enabled=playback != "reduced",
+    )
+    ticks = []
+    view.add_tick_callback = lambda callback: ticks.append(callback) or 1
+    view.remove_tick_callback = lambda _id: ticks.clear()
+    done = Mock()
+    window = Gtk.Window(child=view, default_width=100, default_height=100)
+    try:
+        window.present()
+        if playback == "once":
+            view.play(done)
+            view.skip()
+        elif playback != "still":
+            view.start()
+        wait_until(lambda: first.render.called)
+        frame = first.render.call_args.args[-1]
+        assert frame == (20.0 if playback == "once" else 5.0)
+        window.set_child(None)
+        first.close.assert_called_once_with()
+        assert not ticks
+
+        window.set_child(view)
+        wait_until(lambda: second.render.called)
+        assert load.call_args_list[0] == load.call_args_list[1]
+        assert second.apply_ink.called
+        assert second.render.call_args.args[-1] == frame
+        assert bool(ticks) is (playback == "loop")
+        if playback == "loop":
+            clock = _Clock()
+            ticks[0](view, clock)
+            clock.us = 100_000
+            ticks[0](view, clock)
+            wait_until(lambda: second.render.call_args.args[-1] == pytest.approx(7.0))
+        if playback == "once":
+            settle()
+            done.assert_called_once_with()
+    finally:
+        window.destroy()
+
+
+@needs_display
 def test_procedural_drawings_use_inherited_colour_and_alpha(monkeypatch):
     from unittest.mock import Mock
 
@@ -342,3 +411,30 @@ class TestHalo:
         halo.stop()
         halo.start()
         assert at(520) > travelled
+
+
+@needs_display
+def test_realize_refreshes_frame_count_when_initial_load_failed(monkeypatch):
+    from unittest.mock import Mock
+
+    from quoth import lottie
+    from quoth.animation import AnimationView
+
+    loaded = Mock(spec_set=lottie.LottieAnimation, total_frames=20.0, duration_s=1.0)
+    results = iter([None, loaded])
+    monkeypatch.setattr(lottie, "load", lambda _path: next(results))
+
+    view = AnimationView("loader", loop=True)
+    ticks = []
+    view.add_tick_callback = lambda callback: ticks.append(callback) or 1
+    view.remove_tick_callback = lambda _tick: ticks.clear()
+    view.start()
+    view._on_realize(view)
+
+    clock = _Clock()
+    ticks[0](view, clock)
+    clock.us = 500_000
+    ticks[0](view, clock)
+
+    assert view._total_frames == 20.0
+    assert view._frame == pytest.approx(10.0)

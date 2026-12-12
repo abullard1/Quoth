@@ -11,6 +11,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+import numpy as np
+
 from quoth.models import AVAILABLE_MODELS
 
 
@@ -154,6 +156,8 @@ class FakeAudio:
     def __init__(self):
         self.mic_source = "auto"
         self.microphones = []
+        self.take: object | None = None
+        self.on_interrupted = None
         self.on_audio_buffer = None
         self.on_level = None
         self.monitoring = False
@@ -178,13 +182,20 @@ class FakeAudio:
     def warm_up(self):
         self.warmed += 1
 
-    def start(self):
+    def start(self, take: object) -> None:
+        self.take = take
         self.started += 1
 
-    def stop(self):
+    def send(self, chunk: np.ndarray) -> None:
+        assert self.take is not None
+        self.on_audio_buffer(self.take, chunk)
+
+    def stop(self) -> None:
+        self.take = None
         self.stopped += 1
 
-    def destroy(self):
+    def destroy(self) -> None:
+        self.take = None
         self.destroyed += 1
 
 

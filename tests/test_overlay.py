@@ -21,6 +21,16 @@ def motion_theme(name):
     return read_theme(FIXTURES / name)
 
 
+def painted_pose(pill) -> tuple[float, float]:
+    """Read the opacity and scale applied around the drawing."""
+    context = MagicMock()
+    with patch("quoth.overlay.draw_pill"):
+        pill._draw_frame(context, 240, 48)
+    paint = context.paint_with_alpha.call_args
+    scale = context.scale.call_args
+    return (paint.args[0] if paint else 1.0, scale.args[0] if scale else 1.0)
+
+
 class TestOverlayState:
     def _make_pill(self):
         from quoth.overlay import WaveformPill
@@ -50,13 +60,71 @@ class TestOverlayState:
         pill.hide_pill()
         assert pill._state == "idle"
 
-    def test_hide_pill_from_recording_plays_the_exit(self):
-        # Motion on: the pill animates out, so idle arrives when the exit finishes.
+    @patch("quoth.overlay.time")
+    def test_an_interrupted_entry_fades_from_its_current_pose_until_the_tick(
+        self, time
+    ):
+        from quoth.theme import DEFAULT_THEME
+
+        animation = DEFAULT_THEME.animation
         pill = self._make_pill()
+        time.monotonic.return_value = 0.0
         pill.show_recording()
+        assert painted_pose(pill) == (0.0, 0.9)
+        start = animation.entry.duration / 3
+        time.monotonic.return_value = start
+        partial = painted_pose(pill)
+        assert 0.0 < partial[0] < 1.0
         pill.hide_pill()
-        assert pill._is_exiting is True
+        assert painted_pose(pill) == pytest.approx(partial)
+        previous = partial[0]
+        for fraction in (0.25, 0.5, 0.75, 1.1):
+            time.monotonic.return_value = start + fraction * animation.exit.duration
+            alpha, _scale = painted_pose(pill)
+            assert alpha < previous
+            previous = alpha
+            if fraction == 0.5:
+                pill.hide_pill()
+        assert alpha == 0.0
+        # Painting the transparent endpoint must not change the input region or state.
         assert pill._state == "recording"
+        assert not pill._tick(None, MagicMock(get_frame_time=lambda: 0))
+        assert pill._state == "idle"
+        assert pill.get_visible()
+
+    @patch("quoth.overlay.time")
+    def test_a_new_recording_reverses_the_exit_without_restarting_entry(self, time):
+        from quoth.theme import DEFAULT_THEME
+
+        animation = DEFAULT_THEME.animation
+        pill = self._make_pill()
+        time.monotonic.return_value = 0.0
+        pill.show_recording()
+        time.monotonic.return_value = 1.0
+        pill.hide_pill()
+        start = 1.0 + animation.exit.duration / 2
+        time.monotonic.return_value = start
+        fading = painted_pose(pill)
+        assert 0.0 < fading[0] < 1.0
+        pill.show_recording()
+        assert painted_pose(pill) == pytest.approx(fading)
+        time.monotonic.return_value = start + animation.entry.duration / 2
+        assert painted_pose(pill)[0] > fading[0]
+        pill.show_recording()
+        time.monotonic.return_value = start + 1.1 * animation.entry.duration
+        assert painted_pose(pill) == pytest.approx((1.0, 1.0))
+
+    def test_zero_duration_settles_both_directions_without_a_tick(self):
+        from quoth.overlay import WaveformPill
+        from quoth.theme import Animation, AnimationSpec, Theme
+
+        instant = AnimationSpec(0.0, "linear")
+        pill = WaveformPill(Theme(animation=Animation(entry=instant, exit=instant)))
+        pill.show_recording()
+        assert painted_pose(pill) == (1.0, 1.0)
+        pill.hide_pill()
+        assert pill._state == "idle"
+        assert pill.get_visible()
 
     def test_show_error_sets_state(self):
         pill = self._make_pill()
@@ -98,16 +166,22 @@ class TestOverlayState:
         assert pill._state == "transcribing"
         assert pill._hide_pending is True
 
-    def test_hide_immediate_when_not_transcribing(self):
+    @patch("quoth.overlay.time")
+    def test_hide_immediate_when_not_transcribing(self, time):
         # Only the transcribing wave earns a deferral (it has a minimum display time);
         # recording is hidden at once, even when it began inside the last wave's window.
+        from quoth.theme import DEFAULT_THEME
+
         pill = self._make_pill()
+        time.monotonic.return_value = 0.0
         pill.show_recording()
         pill.show_transcribing()
+        pill.hide_pill()
         pill.show_recording()
         pill.hide_pill()
-        assert pill._hide_pending is False
-        assert pill._is_exiting is True
+        time.monotonic.return_value = DEFAULT_THEME.animation.exit.duration
+        assert not pill._tick(None, MagicMock(get_frame_time=lambda: 0))
+        assert pill._state == "idle"
 
     def test_frozen_amplitudes_snapshot(self):
         # The transition decays from the wave as it really stood, so the freeze is the
@@ -222,9 +296,8 @@ class TestOverlayState:
     def test_disabling_motion_finishes_entry(self):
         pill = self._make_pill()
         pill.show_recording()
-        assert pill._is_entering
         pill.set_motion_enabled(False)
-        assert not pill._is_entering
+        assert painted_pose(pill) == (1.0, 1.0)
         assert pill._state == "recording"
 
     def test_disabling_motion_finishes_transcribing(self):
@@ -252,7 +325,7 @@ class TestOverlayState:
         pill = self._make_pill()
         pill.show_recording()
         pill.hide_pill()
-        assert pill._is_exiting
+        assert pill._state == "recording"
         pill.set_motion_enabled(False)
         assert pill._state == "idle"
 
@@ -261,13 +334,12 @@ class TestOverlayState:
 
         pill = self._make_pill()
         pill.show_recording()
-        assert pill._is_entering
         static = replace(
             pill._theme,
             animation=replace(pill._theme.animation, enabled=False),
         )
         pill.apply_theme(static)
-        assert not pill._is_entering
+        assert painted_pose(pill) == (1.0, 1.0)
         assert not pill._frame().motion_enabled
 
 
@@ -367,13 +439,6 @@ class TestOverlayDraw:
         # The hidden overlay stays mapped, so idle must paint a fully transparent frame.
         assert not any(self._draw("idle").get_data())
 
-    def test_entry_starts_transparent(self):
-        # The alpha/scale wrapper is overlay-only and wraps whatever draws inside it;
-        # an entry fades in from nothing.
-        with patch("quoth.overlay.time.monotonic", return_value=100.0):
-            surface = self._draw("recording", _is_entering=True, _entry_start=100.0)
-        assert not any(surface.get_data())
-
     def test_a_failing_draw_logs_once_and_goes_idle(self, caplog):
         # Every tick queues a draw, so a defect must not repeat once per frame.
         from quoth.overlay import WaveformPill
@@ -415,11 +480,11 @@ class TestOverlayDraw:
             self._fail_a_draw(pill)
         assert surface.set_input_region.call_args.args[0].is_empty()
         assert pill._tick_id is None
-        assert (pill._state, pill._is_entering, pill._is_exiting) == (
-            "idle",
-            False,
-            False,
-        )
+        assert pill._state == "idle"
+        with patch("quoth.overlay.time") as time:
+            time.monotonic.return_value = 0.0
+            pill.show_recording()
+            assert painted_pose(pill)[0] == 0.0
 
     def test_the_stop_after_a_failed_draw_leaves_the_overlay_idle(self):
         # No tick runs after the failure to serve a deferred hide, so none may be left.

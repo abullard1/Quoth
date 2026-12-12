@@ -6,7 +6,7 @@
 Every test builds the real dialog, so each needs a display.
 """
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from gi.repository import Adw, Gdk, Gtk
@@ -695,15 +695,15 @@ def test_close_marks_closed_before_cancel_and_ignores_late_callbacks(display):
     assert dialog.get_title() == "Hardware benchmark"
 
 
-def test_finish_announces_the_verdict_once(display):
+@patch("quoth.brand.announce")
+def test_finish_announces_the_verdict_once(announce, display):
     dialog = _dialog()
-    dialog._verdict.announce = Mock()
     report = Report("fp", {"base|CPU": CellResult(True, 10.0)})
 
     dialog.finish(report)
     dialog.finish(report)
 
-    dialog._verdict.announce.assert_called_once_with(
+    announce.assert_called_once_with(
+        dialog._verdict,
         dialog._verdict.get_label(),
-        Gtk.AccessibleAnnouncementPriority.MEDIUM,
     )

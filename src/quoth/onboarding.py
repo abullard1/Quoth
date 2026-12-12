@@ -214,6 +214,8 @@ class OnboardingAssistant:
         self._ready_bar: SmoothProgressBar | None = None
 
         # The native shortcut page's demo: the key held, and dictation listening.
+        self._shortcut_handler = 0
+        self._active_handler = 0
         self._key_down = False
         self._listening = False
         # Live shortcut-confirmation state for desktop-owned and manual shortcuts.
@@ -307,6 +309,7 @@ class OnboardingAssistant:
         if self._nav.get_visible_page().get_tag() == last:
             self._finish()
         self._closed = True
+        self._disconnect_shortcut_demo()
         if not self._finished:
             # Without the hold activation takes, the app quits once this window goes.
             logger.info(
@@ -418,6 +421,7 @@ class OnboardingAssistant:
         if self._finished or self._closed:
             return
         self._finished = True
+        self._disconnect_shortcut_demo()
         # Activation consumes the saved choices; earlier pages must no longer edit them.
         self._nav.replace([self._nav.get_visible_page()])
         self._config.onboarding_complete = True
@@ -481,7 +485,7 @@ class OnboardingAssistant:
         above the image.
         """
         # The site's hero, in a window: tagline, the mark drawing itself, the
-        # headline and one action, centred over the smoke.
+        # headline and the primary action, centred over the smoke.
         self._intro = AnimationView("intro", motion_enabled=self._motion_enabled)
         self._intro.set_halign(Gtk.Align.CENTER)
 
@@ -502,7 +506,7 @@ class OnboardingAssistant:
         self._welcome_note.add_css_class("quoth-dim")
         self._welcome_note.set_max_width_chars(44)
 
-        # The one action on the page, sized like the site's primary button.
+        # Match the site's primary button, distinct from the link in the wide layout.
         start = Gtk.Button(label="Get started")
         start.add_css_class("pill")
         start.add_css_class("suggested-action")
@@ -882,11 +886,32 @@ class OnboardingAssistant:
         keys.connect("key-pressed", self._on_shortcut_key_pressed)
         keys.connect("key-released", self._on_shortcut_key_released)
         page.add_controller(keys)
-        # Leaving mid-take (or a release that went to another window) must not
-        # leave the cap down or the ring running when the page comes back.
-        page.connect("hidden", lambda _p: self._reset_shortcut_demo())
-        self._reset_shortcut_demo()
+        self._shortcut_handler = self._config.connect_changed(self._on_shortcut_changed)
+        self._active_handler = self._win.connect(
+            "notify::is-active", self._on_active_changed
+        )
+        page.connect("hidden", lambda _page: self._reset_shortcut_demo())
+        page.connect("showing", lambda _page: self._reset_shortcut_demo())
         return page
+
+    def _disconnect_shortcut_demo(self) -> None:
+        if self._shortcut_handler:
+            self._config.settings.disconnect(self._shortcut_handler)
+            self._shortcut_handler = 0
+        if self._active_handler:
+            self._win.disconnect(self._active_handler)
+            self._active_handler = 0
+
+    def _on_shortcut_changed(self, name: str) -> None:
+        if name == "hotkey":
+            self._keycaps.set_hotkey(self._config.hotkey)
+        if name in ("hotkey", "mode"):
+            self._reset_shortcut_demo()
+
+    def _on_active_changed(self, window: Gtk.Window, _param: GObject.ParamSpec) -> None:
+        # Another window can receive the release. Tabbing within this one is safe.
+        if not window.is_active():
+            self._reset_shortcut_demo()
 
     def _on_shortcut_key_pressed(self, _c, _keyval, keycode: int, state) -> bool:
         if not hotkey_capture.hotkey_matches_event(self._config.hotkey, keycode, state):
@@ -934,15 +959,17 @@ class OnboardingAssistant:
     def _say_demo_lead(self, text: str) -> None:
         # Besides the halo, this line is the demo's only answer to the key.
         self._shortcut_lead.set_label(text)
-        self._shortcut_lead.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        brand.announce(self._shortcut_lead, text)
 
     def _reset_shortcut_demo(self) -> None:
         self._listening = False
         self._halo.stop()
         self._key_down = False
         self._keycaps.set_pressed(False)
+        mode = self._config.mode
+        self._mode_buttons[mode].set_active(True)
         self._shortcut_lead.set_label(
-            "Hold it now." if self._config.mode == PUSH_TO_HOLD else "Tap it now."
+            "Hold it now." if mode == PUSH_TO_HOLD else "Tap it now."
         )
 
     def _mode_toggles(self) -> Gtk.Box:
@@ -953,7 +980,8 @@ class OnboardingAssistant:
         hold = Gtk.ToggleButton(
             label=hotkey_capture.MODE_LABELS[PUSH_TO_HOLD], group=tap
         )
-        (hold if self._config.mode == PUSH_TO_HOLD else tap).set_active(True)
+        self._mode_buttons = {TAP_TO_TOGGLE: tap, PUSH_TO_HOLD: hold}
+        self._mode_buttons[self._config.mode].set_active(True)
         tap.connect("toggled", self._on_mode_toggled, TAP_TO_TOGGLE)
         hold.connect("toggled", self._on_mode_toggled, PUSH_TO_HOLD)
         modes.append(tap)
@@ -965,8 +993,6 @@ class OnboardingAssistant:
         if not button.get_active() or self._config.mode == mode:
             return
         self._config.mode = mode
-        if self._halo is not None:  # the native page acts the mode out
-            self._reset_shortcut_demo()
         logger.debug("Onboarding: mode set to '{}'", mode)
 
     def _on_hotkey_chosen(self, name: str) -> None:
@@ -977,8 +1003,6 @@ class OnboardingAssistant:
         """
         logger.debug("Onboarding: hotkey set to '{}'", name)
         self._config.hotkey = name
-        self._keycaps.set_hotkey(name)
-        self._reset_shortcut_demo()
 
     def _build_shortcut_portal(self) -> Adw.NavigationPage:
         status = Adw.StatusPage()
@@ -1096,7 +1120,7 @@ class OnboardingAssistant:
     def _say_shortcut_status(self, text: str) -> None:
         """Show `text` as the shortcut status and read it out, as a toast would be."""
         self._show_shortcut_status(text)
-        self._shortcut_status.announce(text, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        brand.announce(self._shortcut_status, text)
 
     def _copy(self, text: str) -> None:
         self._win.get_clipboard().set(text)

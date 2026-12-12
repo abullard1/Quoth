@@ -3,7 +3,7 @@
 
 """Tests for `optimize`, the onboarding benchmark step; they need a display."""
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from quoth.calibration import Report
 from quoth.config import Config
@@ -114,16 +114,14 @@ def test_a_busy_engine_leaves_the_step_passable(display, caplog):
     assert "Onboarding benchmark refused: the engine is busy" in caplog.messages
 
 
-def test_the_optimize_result_is_read_out(display):
+@patch("quoth.brand.announce")
+def test_the_optimize_result_is_read_out(announce, display):
     # Showing it moves the focus to Continue, past the result text.
-    from gi.repository import Gtk
-
     page = _optimize_page(start=FakeBenchmark(accept=False))
-    page._result_title.announce = Mock()
     page._start()
-    page._result_title.announce.assert_called_once_with(
+    announce.assert_called_once_with(
+        page._result_title,
         "Quoth is busy. You can continue and benchmark later in Settings.",
-        Gtk.AccessibleAnnouncementPriority.MEDIUM,
     )
 
 

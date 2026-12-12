@@ -95,9 +95,10 @@ def analyze(audio: np.ndarray, sample_rate: int = 16000) -> None:
 
 def main() -> None:
     chunks: list[np.ndarray] = []
+    take = object()
     pipe = AudioPipeline(
         mic_source="auto",
-        on_audio_buffer=chunks.append,
+        on_audio_buffer=lambda _take, samples: chunks.append(samples),
         on_level=lambda _a: None,
     )
     loop = GLib.MainLoop()
@@ -111,7 +112,7 @@ def main() -> None:
             pipe.warm_up()
         elif t == warm_ticks:
             chunks.clear()
-            pipe.start()
+            pipe.start(take)
             print(
                 f"\n>>> SPEAK NOW (recording {RECORD_SECONDS:.0f}s) <<<\n", flush=True
             )

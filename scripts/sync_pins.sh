@@ -167,26 +167,28 @@ _process() {  # label, file, transform-fn
 # quoth.__version__ and the AppStream release hardcode the version and must agree.
 # Versions are never rewritten (debian/changelog and .SRCINFO are structured,
 # release-time formats); drift is only flagged so a release can't ship mismatched
-# versions. The quoth-git recipes carry a VCS pkgver and debian a revision suffix, so
-# the version is matched as a prefix there; the stable pins must match exactly.
+# versions. Only Debian and quoth-git may append a revision, separated by - or .r
+# so a longer patch number cannot match the release.
 _version_check() {
   local ver
   ver="$(sed -nE 's/^version = "([^"]+)".*/\1/p' "$ROOT/pyproject.toml" | head -1)"
   [ -n "$ver" ] || { echo "VERSION: cannot read pyproject.toml version"; drift=1; return; }
-  _vchk() {  # label, value, mode(exact|starts)
-    if [ "$3" = starts ]; then case "$2" in "$ver"*) return 0 ;; esac
-    else [ "$2" = "$ver" ] && return 0; fi
+  _vchk() {  # label, value, mode(exact|revision)
+    [ "$2" = "$ver" ] && return 0
+    if [ "$3" = revision ]; then
+      case "$2" in "$ver"-?*|"$ver".r?*) return 0 ;; esac
+    fi
     echo "VERSION DRIFT: $1 = '$2' (pyproject.toml = $ver)"; drift=1
   }
   _vchk "aur/PKGBUILD pkgver"           "$(sed -nE 's/^pkgver=(.+)/\1/p'               "$ROOT/packaging/aur/PKGBUILD")"           exact
   _vchk "aur/.SRCINFO pkgver"           "$(sed -nE 's/^[[:space:]]*pkgver = (.+)/\1/p'  "$ROOT/packaging/aur/.SRCINFO")"           exact
-  _vchk "debian/changelog"              "$(sed -nE '1s/^quoth \(([^)]+)\).*/\1/p'       "$ROOT/packaging/debian/changelog")"       starts
+  _vchk "debian/changelog"              "$(sed -nE '1s/^quoth \(([^)]+)\).*/\1/p'       "$ROOT/packaging/debian/changelog")"       revision
   _vchk "flatpak manifest quoth url"    "$(sed -nE 's@.*/Quoth/releases/download/v([^/]+)/quoth-\1\.tar\.gz.*@\1@p' "$MANIFEST" | head -1)" exact
   _vchk "flatpak manifest release"      "$(sed -nE 's/^[[:space:]]*QUOTH_RELEASE:[[:space:]]*quoth@(.+)/\1/p' "$MANIFEST" | head -1)" exact
   _vchk "quoth.__version__"              "$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' "$APP_INIT" | head -1)" exact
   _vchk "latest AppStream release"       "$(sed -nE 's/.*<release version="([^"]+)".*/\1/p' "$METAINFO" | head -1)" exact
-  _vchk "aur/quoth-git/PKGBUILD pkgver" "$(sed -nE 's/^pkgver=(.+)/\1/p'               "$ROOT/packaging/aur/quoth-git/PKGBUILD")" starts
-  _vchk "aur/quoth-git/.SRCINFO pkgver" "$(sed -nE 's/^[[:space:]]*pkgver = (.+)/\1/p'  "$ROOT/packaging/aur/quoth-git/.SRCINFO")" starts
+  _vchk "aur/quoth-git/PKGBUILD pkgver" "$(sed -nE 's/^pkgver=(.+)/\1/p'               "$ROOT/packaging/aur/quoth-git/PKGBUILD")" revision
+  _vchk "aur/quoth-git/.SRCINFO pkgver" "$(sed -nE 's/^[[:space:]]*pkgver = (.+)/\1/p'  "$ROOT/packaging/aur/quoth-git/.SRCINFO")" revision
   grep -Fx "    \"sentry-sdk>=$QUOTH_SENTRY_SDK_VERSION\"," "$ROOT/pyproject.toml" >/dev/null || {
     echo "SENTRY SDK DRIFT: pyproject.toml must require sentry-sdk>=$QUOTH_SENTRY_SDK_VERSION"
     drift=1

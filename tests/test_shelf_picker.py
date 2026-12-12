@@ -124,12 +124,11 @@ class TestShelfPickerRuntime:
         picker.rows["nord"].activate()
         bridge.apply.assert_called_once_with("nord")
 
-    def test_shelf_rows_follow_a_divider_and_render_their_text_as_text(self):
-        malicious = "<b>Not markup</b>"
-
+    @pytest.mark.parametrize("name", ["<b>Not markup</b>", "A & B <x>"])
+    def test_shelf_rows_follow_a_divider_and_render_their_text_as_text(self, name: str):
         def read(item_id):
             if item_id == "user:shared":
-                return SimpleNamespace(meta=_meta(malicious, "<i>Sam</i>"))
+                return SimpleNamespace(meta=_meta(name, "<i>Sam</i>"))
             return SimpleNamespace(meta=_meta())
 
         picker, bridge, _window, _toast = self._build(
@@ -144,7 +143,7 @@ class TestShelfPickerRuntime:
         assert list(picker.rows) == ["default", "nord", "user:shared"]
         assert picker._shelf_divider.get_next_sibling() is rows[-1]
         assert rows[1].get_next_sibling() is picker._shelf_divider
-        assert rows[-1].get_title() == malicious
+        assert rows[-1].get_title() == name
         assert rows[-1].get_subtitle() == "by <i>Sam</i>"
         assert not rows[-1].get_use_markup()
 

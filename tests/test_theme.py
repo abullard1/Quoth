@@ -126,11 +126,15 @@ class TestReadTheme:
         path = write_theme(tmp_path, "")
         assert read_theme(path) == DEFAULT_THEME
 
-    def test_partial_override_keeps_other_defaults(self, tmp_path):
-        path = write_theme(tmp_path, '[colors]\nbackground = "#000000"\n')
+    @pytest.mark.parametrize(
+        "key", [field.name for field in dataclasses.fields(DEFAULT_THEME.palette)]
+    )
+    def test_partial_override_keeps_other_defaults(self, tmp_path, key: str):
+        path = write_theme(tmp_path, f'[colors]\n{key} = "#000000"\n')
         theme = read_theme(path)
-        assert theme.palette.background == (0.0, 0.0, 0.0, 1.0)
-        assert theme.palette.accent == DEFAULT_THEME.palette.accent
+        assert theme.palette == dataclasses.replace(
+            DEFAULT_THEME.palette, **{key: (0.0, 0.0, 0.0, 1.0)}
+        )
         assert theme.geometry == DEFAULT_THEME.geometry
 
     def test_unknown_keys_ignored(self, tmp_path):

@@ -193,9 +193,7 @@ def _is_extend(char: str) -> bool:
     return (
         unicodedata.category(char)[0] == "M"
         or 0x1F3FB <= cp <= 0x1F3FF
-        or 0xFE00 <= cp <= 0xFE0F
         or 0xE0020 <= cp <= 0xE007F
-        or 0xE0100 <= cp <= 0xE01EF
         or char == "\u200d"
     )
 

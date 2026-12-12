@@ -205,6 +205,7 @@ class RecordingController:
         self._free_pending = False
         # The GStreamer thread appends captured chunks and the main thread drains them,
         # so every access holds _buffer_lock.
+        self._capture_token: object | None = None
         self._buffer: list[np.ndarray] = []
         self._buffer_lock = threading.Lock()
         self._inference_lock = threading.Lock()
@@ -233,6 +234,7 @@ class RecordingController:
         # Onboarding's guided take: a capture and decode whose caller shows its own
         # feedback, so it runs within IDLE and holds the engine, like a benchmark.
         self._taking = False
+        self._on_take_interrupted: Callable[[], None] | None = None
         # Work that must not share the engine with a dictation, take or benchmark.
         self._idle_waiters: list[Callable[[], None]] = []
         # Whoever is showing the input level (set_input_monitoring).
@@ -330,8 +332,33 @@ class RecordingController:
                 mic_source=self._config.mic_source,
                 on_audio_buffer=self._on_audio_data,
                 on_level=self._on_audio_level,
+                on_interrupted=self._on_audio_interrupted,
             )
             self._audio.warm_up()
+
+    def _start_capture(self) -> bool:
+        with self._buffer_lock:
+            take = self._capture_token = object()
+            self._buffer.clear()
+            self._got_audio = False
+        try:
+            self._ensure_audio()
+            self._audio.start(take)
+        except Exception as error:
+            self._retire_capture(discard=True)
+            # Audio already said why an unavailable microphone failed.
+            if not isinstance(error, AudioUnavailable):
+                logger.exception("Failed to start audio")
+            return False
+        return True
+
+    def _retire_capture(self, *, discard: bool = False) -> None:
+        # Close the gate before stopping GStreamer, which may wait for the writer.
+        with self._buffer_lock:
+            self._capture_token = None
+            if discard:
+                self._buffer.clear()
+        self._on_take_interrupted = None
 
     def prepare_audio(self) -> None:
         """Bring the audio pipeline up at activation, unless onboarding already did.
@@ -421,18 +448,8 @@ class RecordingController:
         if not self._transition_to(RecordingState.RECORDING):
             return False
         self._dictation_request = request
-        with self._buffer_lock:
-            self._buffer.clear()
-        self._got_audio = False
         self._cancel_warm_timeout()
-        try:
-            self._ensure_audio()
-            self._audio.start()
-            logger.info("Recording started")
-        except Exception as e:
-            # Audio already said why an unavailable microphone failed.
-            if not isinstance(e, AudioUnavailable):
-                logger.exception("Failed to start audio")
+        if not self._start_capture():
             self._dictation_request = None
             self._transition_to(RecordingState.IDLE)
             # Essential: every dictation fails this way until the input is fixed.
@@ -441,14 +458,17 @@ class RecordingController:
             )
             self._schedule_warm_timeout()  # cancelled above; the context must not stay pinned
             return False
+        logger.info("Recording started")
         self._cancel_no_input_timeout()
         # after_ms because after_s would truncate the fractional timeout.
         self._no_input_timeout_id = self._scheduler.after_ms(
             int(NO_INPUT_TIMEOUT_S * 1000), self._on_no_input_timeout
         )
-        if not self.model_loaded() and not self._inference_lock.locked():
-            # Keep-warm freed the model and nothing is loading it: load it while the
-            # user speaks, not after release. A warm-up would hold up a short dictation.
+        if (
+            not self._has_context((request.model, request.device))
+            and not self._inference_lock.locked()
+        ):
+            # Load while the user speaks. A warm-up would hold up a short dictation.
             self.ensure_context_async(
                 request.model, request.device, lambda *_result: None, warm=False
             )
@@ -460,6 +480,7 @@ class RecordingController:
             logger.debug("Stop ignored: not recording (state={})", self._state)
             return False
         self._cancel_no_input_timeout()
+        self._retire_capture()
         self._audio.stop()
         self._transition_to(RecordingState.TRANSCRIBING)
         request, self._dictation_request = self._dictation_request, None
@@ -472,10 +493,9 @@ class RecordingController:
     def cancel(self) -> None:
         """Discard the current recording or guided take, stopping a running decode."""
         self._cancel_no_input_timeout()
+        self._retire_capture(discard=True)
         if self._audio:
             self._audio.stop()
-        with self._buffer_lock:
-            self._buffer.clear()
         self._dictation_request = None
         self._transcription_epoch += 1
         # Stop a running decode, or it keeps the inference lock and the next dictation
@@ -495,11 +515,31 @@ class RecordingController:
         else:
             logger.debug("Cancel requested while idle (no-op)")
 
-    def _on_audio_data(self, audio_data: np.ndarray) -> None:
+    def _on_audio_data(self, take: object, audio_data: np.ndarray) -> None:
         """Append a captured chunk under the buffer lock, on the GStreamer thread."""
-        self._got_audio = True  # atomic bool; read by the main-thread no-input watchdog
         with self._buffer_lock:
+            if take is not self._capture_token:
+                return
+            self._got_audio = True
             self._buffer.append(audio_data)
+
+    def _on_audio_interrupted(self, take: object) -> None:
+        """Discard the partial take on the main loop before a release can decode it."""
+        if take is not self._capture_token:
+            return
+        guided = self._taking
+        on_interrupted = self._on_take_interrupted
+        self.cancel()
+        if guided:
+            if on_interrupted:
+                on_interrupted()
+        else:
+            self._cb.on_error(
+                "Recording stopped",
+                "The microphone stopped sending audio. Check your microphone and try again.",
+                False,
+                "Check microphone",
+            )
 
     def _on_audio_level(self, amplitude: float) -> None:
         """Forward a waveform amplitude, which the bus watch delivers on the main loop.
@@ -720,9 +760,13 @@ class RecordingController:
         `ModelSwitcher.assets_ready` it ignores the OpenVINO encoder, since without one
         another device runs the model.
         """
-        if self.model_loaded():
+        model = self._config.model
+        if self._has_context((model, self._device)):
             return True
-        return self._model_mgr.is_downloaded(self._config.model)
+        return self._model_mgr.is_downloaded(model)
+
+    def _has_context(self, pair: tuple[str, str]) -> bool:
+        return self.model_loaded() and self._loaded_key == pair
 
     def model_loaded(self) -> bool:
         """Whether the whisper context is loaded in memory and ready to infer."""
@@ -759,7 +803,7 @@ class RecordingController:
                 with self._inference_lock:
                     try:
                         self._ensure_context((model, device))
-                        if self.model_loaded() and self._loaded_key == (model, device):
+                        if self._has_context((model, device)):
                             try:
                                 if warm:
                                     t0 = time.perf_counter()
@@ -834,7 +878,7 @@ class RecordingController:
         """
         desired = desired or (self._config.model, self._device)
         model, device = desired
-        if self.model_loaded() and self._loaded_key == desired:
+        if self._has_context(desired):
             return
         # Closing may release the GIL; keep any teardown requested meanwhile.
         self._close_whisper(clear_pending=False)
@@ -1097,24 +1141,17 @@ class RecordingController:
 
     # --- the guided take (onboarding) ---
 
-    def begin_take(self) -> bool:
+    def begin_take(self, *, on_interrupted: Callable[[], None] | None = None) -> bool:
         """Capture one utterance for a caller that shows its own feedback.
 
-        The caller is onboarding's Try it step, so no state or UI callback fires. Return
-        False when the engine is busy or the microphone cannot start.
+        Return False when busy or the microphone cannot start. A later microphone
+        failure ends capture and calls `on_interrupted` instead of a dictation error.
         """
         if not self.is_idle or not self.apply_mic_source():
             return False
-        with self._buffer_lock:
-            self._buffer.clear()
-        try:
-            self._ensure_audio()
-            self._audio.start()
-        except Exception as e:
-            # Audio already said why an unavailable microphone failed.
-            if not isinstance(e, AudioUnavailable):
-                logger.exception("Failed to start audio")
+        if not self._start_capture():
             return False
+        self._on_take_interrupted = on_interrupted
         # A pending expiry would free the context this take's decode is about to use.
         self._cancel_warm_timeout()
         self._taking = True
@@ -1127,6 +1164,9 @@ class RecordingController:
         thread, "" when nothing was captured or understood or the engine failed; a
         `cancel` first drops it. An engine failure is reported as a dictation's is.
         """
+        if not self._taking or self._capture_token is None:
+            return
+        self._retire_capture()
         self._audio.stop()
         request = _DictationRequest(
             self._config.model, device, self._config.language, False
@@ -1176,6 +1216,7 @@ class RecordingController:
         A bounded join lets an in-flight native call finish and release the lock before
         teardown, while a wedged call cannot hang the exit.
         """
+        self._retire_capture(discard=True)
         self._calibration_cancelled = True  # an in-flight sweep stops at the next cell
         # Whatever runs on the engine, a warm-up too, would hold the join budget; a
         # dictation cut short here is discarded, as a cancel's is.

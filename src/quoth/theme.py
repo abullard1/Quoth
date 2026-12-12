@@ -372,27 +372,14 @@ _META_KEYS = frozenset({"name", "author", "description"})
 
 
 def _load_palette(table: dict, *, strict: bool = False) -> Palette:
-    d = Palette()
+    defaults = Palette()
     _warn_unknown("colors", table, _COLOR_KEYS, strict)
-    return Palette(
-        background=_read_color(
-            table, "colors", "background", d.background, strict=strict
-        ),
-        border=_read_color(table, "colors", "border", d.border, strict=strict),
-        accent=_read_color(table, "colors", "accent", d.accent, strict=strict),
-        text=_read_color(table, "colors", "text", d.text, strict=strict),
-        dot_recording=_read_color(
-            table, "colors", "dot_recording", d.dot_recording, strict=strict
-        ),
-        dot_transcribing=_read_color(
-            table,
-            "colors",
-            "dot_transcribing",
-            d.dot_transcribing,
-            strict=strict,
-        ),
-        dot_error=_read_color(table, "colors", "dot_error", d.dot_error, strict=strict),
-    )
+    values = {}
+    for key in _COLOR_KEYS:
+        values[key] = _read_color(
+            table, "colors", key, getattr(defaults, key), strict=strict
+        )
+    return Palette(**values)
 
 
 def _load_geometry(table: dict, *, strict: bool = False) -> Geometry:

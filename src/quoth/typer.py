@@ -27,9 +27,6 @@ from loguru import logger
 
 from quoth import environment
 
-# On Shift+Insert GTK/Qt widgets paste the CLIPBOARD, most terminals the PRIMARY.
-_SELECTIONS = ("clipboard", "primary")
-
 # The first wl-clipboard with `wl-copy --sensitive`, which asks clipboard-history
 # managers to skip a write. Older wl-copy fails on the unknown flag, so it is omitted.
 _MIN_SENSITIVE_VERSION = (2, 3, 0)
@@ -182,7 +179,7 @@ class InjectionResult(Enum):
 
 
 class _ClipboardBackend:
-    """The clipboard-paste injector: set both selections, then send one Shift+Insert.
+    """Set the readable selections, then send one Shift+Insert.
 
     Chord-senders are tried in order on every injection: exit zero only confirms the
     tool accepted the chord, so one that exited 0 once must not displace a preferred
@@ -241,41 +238,49 @@ class _ClipboardBackend:
         if self._unusable:
             return self._unusable
         ours = text.encode()
-        # The user's selections, saved for the restore, may hold passwords or keys: like
-        # the transcript, their contents must never be logged.
-        previous = {sel: self._read(sel) for sel in _SELECTIONS}
+        # An unreadable selection may hold a password we cannot give back.
+        clipboard = self._read("clipboard")
+        if clipboard is None:
+            return InjectionResult.FAILED
+        primary = self._read("primary")
         # Tag the transcript sensitive (where wl-copy supports it) so clipboard-history
         # managers do not keep it during the brief window before the restore.
         if not self._write("clipboard", ours, sensitive=True):
             return InjectionResult.FAILED
-        written = ["clipboard"]
+        if primary is None:
+            # Skipping PRIMARY avoids clobbering it, but Shift+Insert could paste its
+            # old contents into a terminal; leave the transcript on the clipboard.
+            return (
+                InjectionResult.CLIPBOARD_ONLY
+                if self._read("clipboard") == ours
+                else InjectionResult.FAILED
+            )
+        written: dict[str, bytes] = {"clipboard": clipboard}
         if self._write("primary", ours, sensitive=True):
-            written.append("primary")
+            written["primary"] = primary
         elif not self._primary_warned:
-            # No primary selection here, or a failed write. Paste anyway: only a
-            # terminal that pastes PRIMARY misses out.
+            # Only terminals that paste PRIMARY miss out on these compositors.
             logger.warning("Primary selection unavailable; pasting from the clipboard")
             self._primary_warned = True
 
         tool = self._send_chord()
-
         if tool:
-            logger.debug("Paste sent via {} (selections={})", tool, written)
+            logger.debug("Paste sent via {} (selections={})", tool, list(written))
             # Give the focused app time to finish reading the paste before the restore.
             time.sleep(RESTORE_DELAY_MS / 1000)
-            self._restore(written, previous, ours)
+            self._restore(written, ours)
             return InjectionResult.SUCCESS
-        else:
-            # Nothing was pasted: leave the transcript on the clipboard for a manual
-            # paste, but give primary back.
-            self._restore([sel for sel in written if sel == "primary"], previous, ours)
-            if self._read("clipboard") == ours:
-                if not self._chords:
-                    return InjectionResult.NO_CHORD_SENDER
-                if self._host_uinput_writable() is False:
-                    return InjectionResult.UINPUT_SETUP_REQUIRED
-                return InjectionResult.CLIPBOARD_ONLY
+
+        # Keep the clipboard for a manual paste, but give primary back.
+        del written["clipboard"]
+        self._restore(written, ours)
+        if self._read("clipboard") != ours:
             return InjectionResult.FAILED
+        if not self._chords:
+            return InjectionResult.NO_CHORD_SENDER
+        if self._host_uinput_writable() is False:
+            return InjectionResult.UINPUT_SETUP_REQUIRED
+        return InjectionResult.CLIPBOARD_ONLY
 
     def prewarm(self) -> None:
         """Start the first chord-sender's daemon ahead of the first paste."""
@@ -333,21 +338,23 @@ class _ClipboardBackend:
         logger.warning("Host /dev/uinput check returned an unknown result")
         return None
 
-    def _restore(
-        self, written: list[str], previous: dict[str, bytes | None], ours: bytes
-    ) -> None:
+    def _restore(self, written: dict[str, bytes], ours: bytes) -> None:
         """Give back the selections we changed, but only those still holding our text.
 
         One that no longer does was replaced meanwhile, and writing over it would lose a
         new copy or revive a password meant to expire. The restore is tagged sensitive
         so a history manager does not record the user's copy twice.
         """
-        for selection in written:
-            saved = previous[selection]
-            if saved is None or self._read(selection) != ours:
+        for selection, saved in written.items():
+            current = self._read(selection)
+            if current is None:
+                logger.warning("Cannot restore the {} selection: unreadable", selection)
+            elif current != ours:
                 continue
-            self._write(selection, saved, sensitive=True)
-            logger.debug("Restored the {} selection", selection)
+            elif self._write(selection, saved, sensitive=True):
+                logger.debug("Restored the {} selection", selection)
+            else:
+                logger.warning("Could not restore the {} selection", selection)
 
     def _daemon_ready(self, path: str) -> bool:
         """Whether the ydotool client can connect to a daemon on `path`.

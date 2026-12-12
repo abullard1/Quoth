@@ -246,6 +246,36 @@ def _copy_packaging_version_tree(tmp_path):
     return repo
 
 
+def _check_pins(repo: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "scripts/sync_pins.sh", "--check"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("suffix", "accepted"),
+    [("", True), ("-1", True), ("0", False), ("1", False), ("x", False), ("-", False)],
+)
+def test_debian_revision_needs_a_version_boundary(
+    tmp_path: Path, suffix: str, accepted: bool
+) -> None:
+    repo = _copy_packaging_version_tree(tmp_path)
+    version = tomllib.loads((repo / "pyproject.toml").read_text())["project"]["version"]
+    candidate = version + suffix
+    (repo / "packaging/debian/changelog").write_text(
+        f"quoth ({candidate}) unstable; urgency=medium\n"
+    )
+
+    result = _check_pins(repo)
+
+    assert result.returncode == (0 if accepted else 1), result.stdout
+    if not accepted:
+        assert f"VERSION DRIFT: debian/changelog = '{candidate}'" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("relative_path", "old", "new", "label"),
     [
@@ -277,12 +307,7 @@ def test_packaging_version_check_rejects_app_metadata_drift(
     version = tomllib.loads((repo / "pyproject.toml").read_text())["project"]["version"]
     path.write_text(path.read_text().replace(old.format(version=version), new, 1))
 
-    result = subprocess.run(
-        ["bash", "scripts/sync_pins.sh", "--check"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-    )
+    result = _check_pins(repo)
 
     assert result.returncode == 1
     # The drifted value itself: a pattern that matches nothing also reports drift.
@@ -758,6 +783,9 @@ def test_debian_harness_lints_the_package_before_installing_it():
     assert build_package < lint < install
 
 
+_ATTEMPT_SUFFIX = "-${{ github.run_id }}-${{ github.run_attempt }}"
+
+
 def test_deb_build_publishes_the_sources_of_its_components(tmp_path):
     harness = (_ROOT / "packaging/debian/.dockervalidate/run.sh").read_text()
     verified = harness.index('YDT_ACTUAL="$(git -C ydotool rev-parse HEAD)"')
@@ -816,7 +844,7 @@ def test_deb_build_publishes_the_sources_of_its_components(tmp_path):
         if s.get("uses", "").startswith("actions/upload-artifact@")
     }
     assert (
-        uploads["deb-sources-${{ github.run_id }}-${{ github.run_attempt }}"]
+        uploads["deb-sources" + _ATTEMPT_SUFFIX]
         == "${{ runner.temp }}/package-sources/"
     )
 
@@ -952,24 +980,57 @@ def test_flatpak_install_inspects_its_elf_files_from_the_host():
 _ATTEST_ACTION = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"
 
 
-def _attested(workflow):
-    """Each provenance subject the attest job signs, as the path its build job wrote.
+def _package_downloads(workflow: dict, consumer: str) -> dict[str, dict]:
+    """Trace each download directory back to the upload that supplied its ID."""
+    jobs = workflow["jobs"]
+    job = jobs[consumer]
+    downloads = {}
+    for step in job["steps"]:
+        if not step.get("uses", "").startswith("actions/download-artifact@"):
+            continue
+        inputs = step["with"]
+        assert set(inputs) == {"artifact-ids", "path"}
+        reference = re.fullmatch(
+            r"\$\{\{ needs\.([\w-]+)\.outputs\.([\w-]+) \}\}", inputs["artifact-ids"]
+        )
+        assert reference
+        producer, output = reference.groups()
+        assert producer in job["needs"]
+        build = jobs[producer]
+        source = build["outputs"][output]
+        (upload,) = (
+            upload["with"]
+            for upload in build["steps"]
+            if upload.get("uses", "").startswith("actions/upload-artifact@")
+            and "id" in upload
+            and source == "${{ steps." + upload["id"] + ".outputs.artifact-id }}"
+        )
+        assert inputs["path"] not in downloads
+        downloads[inputs["path"]] = upload
+    return downloads
 
-    A subject is downloaded from a run artifact; mapping it back through that
-    artifact's upload names the file the build produced.
-    """
-    uploads = {
-        step["with"]["name"]: step["with"]["path"]
-        for job in workflow["jobs"].values()
-        for step in job["steps"]
-        if step.get("uses", "").startswith("actions/upload-artifact@")
-    }
+
+@pytest.mark.parametrize(
+    ("job", "channel"),
+    [
+        ("install-test", "deb"),
+        ("arch-install-test", "arch"),
+        ("flatpak-install-test", "flatpak"),
+    ],
+)
+def test_install_downloads_its_packages_by_build_id(job: str, channel: str) -> None:
+    workflow = yaml.safe_load((_ROOT / ".github/workflows/package.yml").read_text())
+    downloads = _package_downloads(workflow, job)
+    directory = "${{ runner.temp }}/package/"
+    assert set(downloads) == {directory}
+    assert downloads[directory]["path"] == directory
+    assert downloads[directory]["name"] == channel + _ATTEMPT_SUFFIX
+
+
+def _attested(workflow: dict) -> set[str]:
+    """Each provenance subject the attest job signs, as the path its build job wrote."""
+    downloads = _package_downloads(workflow, "attest")
     steps = workflow["jobs"]["attest"]["steps"]
-    downloads = {
-        step["with"]["path"]: uploads[step["with"]["name"]]
-        for step in steps
-        if step.get("uses", "").startswith("actions/download-artifact@")
-    }
     attested = set()
     for step in steps:
         if step.get("uses", "").startswith("actions/attest@") and set(step["with"]) == {
@@ -977,7 +1038,7 @@ def _attested(workflow):
         }:
             for subject in step["with"]["subject-path"].splitlines():
                 directory, name = subject.rsplit("/", 1)
-                attested.add(downloads[directory + "/"] + name)
+                attested.add(downloads[directory + "/"]["path"] + name)
     return attested
 
 
@@ -1013,7 +1074,6 @@ def test_only_the_attest_job_holds_the_signing_token():
 
 def test_the_attest_job_signs_the_four_release_packages_it_checked():
     workflow = yaml.safe_load((_ROOT / ".github/workflows/package.yml").read_text())
-    # The files the build jobs attested themselves before this job existed.
     assert _attested(workflow) == {
         "${{ runner.temp }}/package/*.deb",
         "${{ runner.temp }}/package-sources/quoth-deb-sources.tar.gz",
@@ -1021,16 +1081,15 @@ def test_the_attest_job_signs_the_four_release_packages_it_checked():
         "${{ runner.temp }}/package-sources/quoth-sources.flatpak",
     }
     steps = workflow["jobs"]["attest"]["steps"]
-    downloaded = [
-        step["with"]
-        for step in steps
-        if step.get("uses", "").startswith("actions/download-artifact@")
-        and "-sbom-" not in step["with"]["name"]
-    ]
-    assert sorted(d["name"] for d in downloaded) == sorted(
-        f"{name}-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
+    downloaded = {
+        path: upload["name"]
+        for path, upload in _package_downloads(workflow, "attest").items()
+        if "-sbom-" not in upload["name"]
+    }
+    assert downloaded == {
+        "${{ runner.temp }}/" + name + "/": name + _ATTEMPT_SUFFIX
         for name in ("deb", "deb-sources", "flatpak", "flatpak-sources")
-    )
+    }
     (check,) = (
         s for s in steps if s.get("name") == "Verify package and source identity"
     )
@@ -1048,7 +1107,7 @@ def test_the_attest_job_signs_the_four_release_packages_it_checked():
         check["run"],
     )
     assert sorted(checked.group(1).split()) == sorted(
-        d["path"].removeprefix("${{ runner.temp }}/").rstrip("/") for d in downloaded
+        path.removeprefix("${{ runner.temp }}/").rstrip("/") for path in downloaded
     )
 
 
@@ -1077,22 +1136,12 @@ def test_the_attest_job_attests_each_package_with_its_build_jobs_bill(
         "--output",
         f'"{output}"',
     ]
-    artifact = f"{channel}-sbom-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
-    (upload,) = (
-        s["with"]
-        for s in build
-        if s.get("uses", "").startswith("actions/upload-artifact@")
-        and s["with"]["name"] == artifact
-    )
+    directory = "${{ runner.temp }}/" + channel + "-sbom/"
+    upload = _package_downloads(workflow, "attest")[directory]
+    assert upload["name"] == channel + "-sbom" + _ATTEMPT_SUFFIX
     assert upload["path"] == output.replace("$RUNNER_TEMP", "${{ runner.temp }}")
     assert upload["if-no-files-found"] == "error"
     steps = workflow["jobs"]["attest"]["steps"]
-    (download,) = (
-        s["with"]
-        for s in steps
-        if s.get("uses", "").startswith("actions/download-artifact@")
-        and s["with"]["name"] == artifact
-    )
     (attestation,) = (
         s["with"]
         for s in steps
@@ -1101,7 +1150,30 @@ def test_the_attest_job_attests_each_package_with_its_build_jobs_bill(
         and s["with"]["subject-path"] == package
     )
     assert set(attestation) == {"subject-path", "sbom-path"}
-    assert attestation["sbom-path"] == download["path"] + f"quoth-{channel}.cdx.json"
+    assert attestation["sbom-path"] == directory + f"quoth-{channel}.cdx.json"
+
+
+def test_gtk_target_writes_the_full_buffer_on_every_change(
+    display: None, tmp_path: Path
+) -> None:
+    from gi.repository import Gtk
+
+    from scripts.gtk_dictation_target import activate
+
+    output = tmp_path / "gtk.txt"
+    app = Gtk.Application()
+    assert app.register(None)
+    activate(app, output)
+    (window,) = app.get_windows()
+    try:
+        buffer = window.get_child().get_buffer()
+        buffer.set_text("Ask not")
+        buffer.insert(buffer.get_end_iter(), " what")
+        assert output.read_text() == "Ask not what"
+        window.close()
+        assert output.read_text() == "Ask not what"
+    finally:
+        window.destroy()
 
 
 def test_install_jobs_fetch_fixtures_into_the_cached_directory():

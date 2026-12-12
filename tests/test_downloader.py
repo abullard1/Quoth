@@ -19,6 +19,8 @@ import stat
 import threading
 import time
 import urllib.error
+import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -236,7 +238,17 @@ class TestDownloadModel:
         dl.download_model(tmp_data_dir, "small", "CPU")
         assert calls == []
 
-    def test_ggml_hash_mismatch_raises_and_cleans_tmp(self, tmp_data_dir, monkeypatch):
+    @pytest.mark.parametrize(
+        "expected", ["00" * 32, "https://example.org/private-path"]
+    )
+    def test_ggml_hash_mismatch_raises_and_cleans_tmp(
+        self,
+        expected: str,
+        tmp_data_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level("DEBUG")
         monkeypatch.setattr(
             dl,
             "_download_file",
@@ -245,10 +257,13 @@ class TestDownloadModel:
             ),
         )
         monkeypatch.setattr(
-            dl, "_fetch_manifest", lambda tag, **_: {"ggml-small-q8_0.bin": "00" * 32}
+            dl,
+            "_fetch_manifest",
+            lambda tag, **_: {"ggml-small-q8_0.bin": expected},
         )
-        with pytest.raises(dl.IntegrityError):
+        with pytest.raises(dl.IntegrityError, match="SHA-256 mismatch"):
             dl.download_model(tmp_data_dir, "small", "CPU")
+        assert "private-path" not in caplog.text
         assert not (tmp_data_dir / "ggml-small-q8_0.bin").exists()
         assert not (tmp_data_dir / "ggml-small-q8_0.bin.tmp").exists()
 
@@ -500,6 +515,68 @@ class TestIntegrityPolicy:
 
 class TestSingleOrigin:
     """Every asset comes from the project release, manifest-verified."""
+
+    @pytest.mark.parametrize(
+        ("error", "diagnostic"),
+        [
+            (None, "Verified ggml-tiny-q8_0.bin"),
+            (urllib.error.HTTPError, "HTTPError: 403"),
+            (urllib.error.URLError, "retrying"),
+            (OSError, "discarding partial"),
+        ],
+    )
+    def test_download_logs_name_the_asset_but_not_the_mirror(
+        self,
+        tmp_data_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        error: type[OSError] | None,
+        diagnostic: str,
+    ) -> None:
+        mirror = "https://example.org/private-path?token=private-token"
+        monkeypatch.setattr(dl, "RELEASE_BASE_URL", mirror)
+        monkeypatch.setattr(
+            dl, "_fetch_manifest", lambda tag, **kwargs: _fake_manifest()
+        )
+        caplog.set_level("DEBUG")
+
+        def urlopen(request: urllib.request.Request, timeout: float) -> _FakeResponse:
+            url = request.full_url
+            assert url.startswith(mirror)
+            if error is urllib.error.HTTPError:
+                raise urllib.error.HTTPError(url, 403, url, {}, None)
+            if error is urllib.error.URLError:
+                raise urllib.error.URLError(OSError(url))
+            if error is OSError:
+                raise OSError(errno.EIO, url, url)
+            return _FakeResponse(200, {}, _GGML)
+
+        monkeypatch.setattr(dl.urllib.request, "urlopen", urlopen)
+        if error is None:
+            dl.download_model(tmp_data_dir, "tiny", "CPU")
+            assert f"{len(_GGML)} bytes" in caplog.text
+        else:
+            with pytest.raises(error):
+                dl.download_model(tmp_data_dir, "tiny", "CPU", cancel=_InstantBackoff())
+        assert "ggml-tiny-q8_0.bin" in caplog.text
+        assert "verify_required=False" in caplog.text
+        assert diagnostic in caplog.text
+        assert "private-path" not in caplog.text
+        assert "private-token" not in caplog.text
+
+    def test_a_malformed_mirror_does_not_reach_the_worker_as_raw_text(
+        self,
+        tmp_data_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(dl, "RELEASE_BASE_URL", "private-path?token=private-token")
+        caplog.set_level("DEBUG")
+        with pytest.raises(http.client.InvalidURL) as raised:
+            dl.download_model(tmp_data_dir, "tiny", "CPU")
+        assert str(raised.value) == "Invalid download URL"
+        assert "private-path" not in caplog.text
+        assert "private-token" not in caplog.text
 
     def test_ggml_url_uses_release_origin(self, tmp_data_dir, monkeypatch):
         urls = []

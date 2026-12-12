@@ -4,7 +4,7 @@
 """Tests for `typing_setup`. Each builds the real window, so each needs a display."""
 
 import threading
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import pytest
 
@@ -117,15 +117,38 @@ def test_a_setup_that_raises_still_ends_in_a_retry(open_dialog, caplog):
 
 
 @pytest.mark.parametrize("succeeds", [True, False])
-def test_the_outcome_is_read_out(open_dialog, succeeds):
+@patch("quoth.brand.announce")
+def test_the_outcome_is_read_out(announce, open_dialog, succeeds):
     # The button that had the focus goes insensitive, so nothing else leads a screen
     # reader to the outcome and its log-out step.
-    from gi.repository import Gtk
-
     dialog = open_dialog(lambda: succeeds, transcript_on_clipboard=False)
-    dialog._label.announce = Mock()
     dialog._btn.emit("clicked")
-    wait_until(lambda: dialog._label.announce.called)
-    dialog._label.announce.assert_called_once_with(
-        dialog._label.get_label(), Gtk.AccessibleAnnouncementPriority.MEDIUM
-    )
+    wait_until(lambda: announce.called)
+    announce.assert_called_once_with(dialog._label, dialog._label.get_label())
+
+
+@pytest.mark.parametrize("succeeds", [True, False])
+@patch("quoth.brand.announce")
+def test_closing_during_setup_discards_the_outcome(
+    announce, app, open_dialog, succeeds
+):
+    from queue import Queue
+
+    from gi.repository import GLib
+
+    from tests.support import button
+
+    open_dialog(lambda: succeeds, transcript_on_clipboard=False)
+    [window] = app.get_windows()
+    action = button(window, "Enable typing…")
+    status = action.get_next_sibling()
+    pending = Queue()
+    with patch.object(GLib, "idle_add", lambda *args: pending.put(args)):
+        action.emit("clicked")
+        complete, result = pending.get(timeout=2)
+    window.close()
+
+    assert complete(result) == GLib.SOURCE_REMOVE
+    assert status.get_label() == "Setting up…"
+    assert not action.get_sensitive()
+    announce.assert_not_called()

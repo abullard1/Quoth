@@ -614,16 +614,18 @@ def test_theme_flag_disables_pill_and_orb_decoration(display):
         window.destroy()
 
 
-def test_static_fixture_draws_even_when_cached_offscreen(display):
+def test_static_fixture_draws_even_outside_the_viewport(display):
     from unittest.mock import patch
 
     from quoth.pill_view import OrbView
     from quoth.theme import read_theme
 
     view = OrbView(read_theme(FIXTURES / "motion-4-still-control.toml"), size=32)
-    view._in_viewport = False
     cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 32, 32))
-    with patch.object(view._orb, "draw") as draw:
+    with (
+        patch.object(view, "_intersects_viewports", return_value=False),
+        patch.object(view._orb, "draw") as draw,
+    ):
         view._draw(None, cr, 32, 32)
     draw.assert_called_once()
 

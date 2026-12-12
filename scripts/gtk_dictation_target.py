@@ -12,25 +12,22 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
-output = Path(sys.argv[1])
-app = Gtk.Application(application_id="dev.quoth.QuothTestTarget")
 
-
-def activate(application):
+def activate(application: Gtk.Application, output: Path) -> None:
     window = Gtk.ApplicationWindow(application=application, title="Quoth GTK target")
     window.set_default_size(640, 480)
     view = Gtk.TextView()
     window.set_child(view)
 
-    def save(_window):
-        buffer = view.get_buffer()
-        output.write_text(buffer.get_text(*buffer.get_bounds(), False))
-        return False
+    def save(buf: Gtk.TextBuffer) -> None:
+        output.write_text(buf.get_text(*buf.get_bounds(), False))
 
-    window.connect("close-request", save)
+    view.get_buffer().connect("changed", save)
     window.present()
     view.grab_focus()
 
 
-app.connect("activate", activate)
-app.run([sys.argv[0]])
+if __name__ == "__main__":
+    app = Gtk.Application(application_id="dev.quoth.QuothTestTarget")
+    app.connect("activate", activate, Path(sys.argv[1]))
+    sys.exit(app.run([sys.argv[0]]))

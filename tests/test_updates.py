@@ -4,6 +4,7 @@
 """Tests for `updates`, the pure core of the opt-in update check."""
 
 import errno
+import urllib.error
 
 import pytest
 
@@ -39,10 +40,16 @@ class TestCheckForUpdate:
         result = updates.check_for_update("0.1.0", fetch=lambda: latest)
         assert result == updates.UpdateResult(version=version, reached=True)
 
-    def test_a_reached_check_reads_the_latest_release_tag(self, monkeypatch):
+    def test_a_reached_check_reads_the_latest_release_tag(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
         import contextlib
         import io
 
+        caplog.set_level("DEBUG")
+        monkeypatch.setattr(
+            updates, "API_URL", "https://example.org/private-path?token=private-token"
+        )
         requests = []
 
         def urlopen(request, timeout=None):
@@ -57,6 +64,9 @@ class TestCheckForUpdate:
         ((url, timeout),) = requests
         assert url == updates.API_URL
         assert timeout
+        assert "Update check" in caplog.text
+        assert "private-path" not in caplog.text
+        assert "private-token" not in caplog.text
 
     def test_a_release_without_a_tag_is_not_reached(self, monkeypatch):
         import contextlib
@@ -91,6 +101,21 @@ class TestCheckForUpdate:
         assert caplog.messages == [
             "Update check failed: OSError: [Errno 101] Network is unreachable"
         ]
+
+    def test_an_update_failure_does_not_log_the_endpoint(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        url = "https://example.org/private-path?token=private-token"
+        monkeypatch.setattr(updates, "API_URL", url)
+        caplog.set_level("DEBUG")
+
+        def unreachable() -> str:
+            raise urllib.error.URLError(OSError(errno.ENETUNREACH, url, url))
+
+        assert not updates.check_for_update(fetch=unreachable).reached
+        assert "Update check failed: URLError" in caplog.text
+        assert "private-path" not in caplog.text
+        assert "private-token" not in caplog.text
 
     def test_a_malformed_proxy_setting_never_reaches_the_log(
         self, malformed_proxy, caplog

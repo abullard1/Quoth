@@ -374,10 +374,7 @@ class _HeldKeys(Gtk.Stack):
                 cap.set_reveal_child(True)
         _fit_row(self._row, len(names) + 1, 3)
         self.set_visible_child_name("keys" if held else "keyboard")
-        self.announce(
-            "+".join(names) if names else "Press a key",
-            Gtk.AccessibleAnnouncementPriority.MEDIUM,
-        )
+        brand.announce(self, "+".join(names) if names else "Press a key")
 
 
 _ROW = {
