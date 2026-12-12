@@ -1,3 +1,15 @@
+quoth (0.3.2) unstable; urgency=medium
+
+  * Reliability, privacy and responsiveness fixes across capture, paste,
+    hotkeys, tray, overlay, onboarding, calibration and packaging checks:
+    bind audio chunks and interruptions to each take, avoid clobbering
+    unreadable selections, replace tray preview caches with layout digests,
+    register StatusNotifierItem asynchronously, unify overlay transitions,
+    reload Lottie clips on re-realise, serialise Flatpak autostart requests
+    and compute calibration verdicts strictly from current-run cells.
+
+ -- Samuel Ruairí Bullard <samuel.ruairi.bullard@gmail.com>  Sat, 12 Dec 2026 18:00:00 +0000
+
 quoth (0.3.1) unstable; urgency=medium
 
   * Bug-fix release for the custom dictionary, Settings editor and Whisper
