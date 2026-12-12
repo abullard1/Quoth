@@ -79,6 +79,17 @@
   </screenshots>
 
   <releases>
+    <release version="0.3.2" date="2026-12-12" type="stable">
+      <url type="details">https://github.com/abullard1/Quoth/releases/tag/v0.3.2</url>
+      <description>
+        <p>Reliability, privacy and responsiveness fixes across capture, paste, tray, overlay, onboarding and calibration.</p>
+        <ul>
+          <li>Audio chunks and microphone interruptions are bound to each recording take, warm model contexts verify weights per device, and hotkey presses pair cleanly across mode changes and rebinds</li>
+          <li>Clipboard paste avoids overwriting unreadable selections, skips automatic paste when PRIMARY cannot be read, and checks restores; tray state uses layout digests without caching dictated text and registers asynchronously</li>
+          <li>Screen-reader announcements, overlay reversals, Lottie re-realise reloads, onboarding demo recovery, Flatpak autostart requests, cancelled downloads and calibration winners all handle edge transitions cleanly</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-12" type="stable">
       <url type="details">https://github.com/abullard1/Quoth/releases/tag/v0.3.1</url>
       <description>
