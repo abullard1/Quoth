@@ -170,19 +170,19 @@ Ongoing and one-time contributions fund regular work on Quoth.
 <p align="center">
   <a href="https://quoth.dev/sponsors">
     <picture>
-      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset=".github/media/sponsors-mobile-dark.svg">
-      <source media="(max-width: 640px)" srcset=".github/media/sponsors-mobile-light.svg">
-      <source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors-dark.svg">
-      <img src=".github/media/sponsors-light.svg" alt="Support Quoth sponsor tiers: Supporter €5/mo, Backer €25/mo, Sponsor €100/mo, Company €250/mo, and One-time gift €25 at quoth.dev/sponsors." width="820">
+      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset=".github/media/sponsors-mobile-dark.webp">
+      <source media="(max-width: 640px)" srcset=".github/media/sponsors-mobile-light.webp">
+      <source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors-dark.webp">
+      <img src=".github/media/sponsors-light.webp" alt="Support Quoth sponsor tiers: Supporter €5/mo, Backer €25/mo, Sponsor €100/mo, Company €250/mo, plus one-time support via Polar, GitHub, or Buy Me a Coffee at quoth.dev/sponsors." width="820">
     </picture>
   </a>
 </p>
 
-- **Supporter, €5/mo:** A small monthly contribution to keep Quoth going. A thank you.
-- **Backer, €25/mo:** Helps pay for regular work on Quoth. Your name on quoth.dev/sponsors.
-- **Sponsor, €100/mo:** For people or companies who want to be listed as a sponsor. Name and link on quoth.dev/sponsors and in the README.
-- **Company, €250/mo:** For companies that want to show their support more visibly. Logo and link on quoth.dev/sponsors and in the README.
-- **One-time gift, €25:** A one-off contribution, no monthly commitment. A thank you.
+- **Supporter, €5/mo:** Animated Supporter badge, maintainer build notes on Polar, and opt-in founding patron mark.
+- **Backer, €25/mo:** Everything in Supporter, animated Backer badge, your name on quoth.dev/sponsors, and advisory roadmap polls.
+- **Sponsor, €100/mo:** Everything in Backer, animated Sponsor badge, name or logo + link on quoth.dev and README, and opt-in release notes credit.
+- **Company, €250/mo:** Everything in Sponsor, animated Corporate Sponsor seal, prominent logo on quoth.dev, README and releases, direct roadmap input and feature pitches, early pre-release test builds, and monthly VAT invoice via Polar.
+- **One-time support:** Any amount via Polar, GitHub Sponsors, or Buy Me a Coffee.
 
 [Sponsor Quoth →](https://quoth.dev/sponsors)
 
