@@ -186,6 +186,14 @@ Ongoing and one-time contributions fund regular work on Quoth.
 
 [Sponsor Quoth →](https://quoth.dev/sponsors)
 
+### Supported by
+
+Open-source and startup programs backing Quoth's infrastructure, research, and model training.
+
+<p align="center">
+  <a href="https://sentry.io"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/sentry-dark.svg"><img src=".github/media/sponsors/sentry-light.svg" alt="Sentry" height="48"></picture></a><a href="https://exa.ai"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/exa-dark.svg"><img src=".github/media/sponsors/exa-light.svg" alt="Exa" height="48"></picture></a><a href="https://www.mongodb.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/mongodb-dark.svg"><img src=".github/media/sponsors/mongodb-light.svg" alt="MongoDB" height="48"></picture></a><a href="https://cartesia.ai"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/cartesia-startups-dark.svg"><img src=".github/media/sponsors/cartesia-startups-light.svg" alt="Cartesia Startups" height="48"></picture></a><a href="https://pyai.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/pyai-dark.svg"><img src=".github/media/sponsors/pyai-light.svg" alt="PyAI" height="48"></picture></a>
+</p>
+
 ## Help and contribution
 
 - Text does not appear? See [Troubleshooting](SUPPORT.md#troubleshooting).
