@@ -1,8 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="123" height="48" viewBox="0 0 123 48" fill="none">
-  <g transform="translate(18 12) scale(0.375)">
-    <rect x="0" y="0" width="64" height="64" rx="14" fill="#0b0d10"/>
-    <circle cx="32" cy="32" r="22" fill="none" stroke="#1f9d55" stroke-opacity="0.30" stroke-width="3.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="176" height="40" viewBox="0 0 176 40" role="img" aria-labelledby="title description">
+  <title id="title">PyAI for Startups</title>
+  <desc id="description">A participating company in the PyAI for Startups program.</desc>
+
+  <rect x=".5" y=".5" width="175" height="39" rx="5.5" fill="#101713" stroke="#34483a"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#f5f7f2">
+    <g transform="translate(10 8) scale(0.375)">
+    <rect width="64" height="64" rx="14" fill="#0b0d10"/>
+    <circle class="pyai-program-ring" cx="32" cy="32" r="22" fill="none" stroke="#1f9d55" stroke-opacity=".3" stroke-width="3.5"/>
     <circle cx="32" cy="32" r="13" fill="#1f9d55"/>
-    <text x="82" y="45" font-family="Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-1" fill="#f2f0ea">PyAI</text>
+  </g>
+    <text x="43" y="26" font-size="18" font-weight="700" letter-spacing="-.7">PyAI</text>
+    <text x="91" y="25" font-size="12.5" letter-spacing="-.2">for Startups</text>
   </g>
 </svg>
