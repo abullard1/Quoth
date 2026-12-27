@@ -22,6 +22,12 @@
   <a href="#compatibility"><img src="https://img.shields.io/badge/Linux-Wayland_x86__64-3A3A42?style=flat-square&labelColor=08080A" alt="Linux Wayland x86_64" height="20"></a>
 </p>
 
+<p align="center"><strong>Supported by</strong></p>
+
+<p align="center">
+  <a href="https://sentry.io"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/sentry-dark.svg"><img src=".github/media/sponsors/sentry-light.svg" alt="Sentry" height="40"></picture></a><a href="https://exa.ai"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/exa-dark.svg"><img src=".github/media/sponsors/exa-light.svg" alt="Exa" height="40"></picture></a><a href="https://www.mongodb.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/mongodb-dark.svg"><img src=".github/media/sponsors/mongodb-light.svg" alt="MongoDB" height="40"></picture></a><a href="https://cartesia.ai"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/cartesia-startups-dark.svg"><img src=".github/media/sponsors/cartesia-startups-light.svg" alt="Cartesia Startups" height="40"></picture></a><a href="https://pyai.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/media/sponsors/pyai-dark.svg"><img src=".github/media/sponsors/pyai-light.svg" alt="PyAI" height="40"></picture></a>
+</p>
+
 <p align="center">
   <a href="https://itsfoss.com/quoth-review/"><img src=".github/media/itsfoss-local-ai-pick.svg" alt="It's FOSS Local AI Pick" width="240"></a>
   &nbsp;
